@@ -38,3 +38,7 @@ A separate reviewer session read milestone 1 and ran its own probes. Confirmed a
 - Config values that would break later (a worktree equal to the primary checkout, zero poll time, and others) are rejected; the session environment blocks more secret-looking names and passes proxy and certificate variables.
 
 Tests after the fixes: 108 passing, 10 of them on the real `bd`.
+
+### Queued: milestone 8 (received 2026-11-29 from the planning session)
+
+After milestones 1-7: `forge route` (manual model overrides and presets, 8a), `forge service` and a re-runnable `forge layout` (8b), Claude Code skills plus `forge skill install` (8c), then `docs/ROADMAP.md`. The full text is in `docs/BRIEF.md` under "How to work", item 8. Routing (milestone 4) is being built with an override layer so that 8a only adds commands.
