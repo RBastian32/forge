@@ -11,8 +11,6 @@ import os
 import shutil
 import stat
 import subprocess
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -100,7 +98,8 @@ def _tcheck(cfg: Config, online: bool) -> Check:
     t = cfg.telegram
     if not t.enabled:
         return _check("telegram", True, "disabled in forge.toml", required=False)
-    names = (t.token_env, t.chat_id_env, t.user_id_env)
+    # The sender id is optional: it defaults to the chat id (a private chat).
+    names = (t.token_env, t.chat_id_env)
     missing = [n for n in names if not os.environ.get(n)]
     if missing:
         return _check(
@@ -111,9 +110,7 @@ def _tcheck(cfg: Config, online: bool) -> Check:
             required=False,
         )
     try:
-        import importlib
-
-        importlib.import_module("forge.telegram.notify")
+        from forge.telegram.notify import Notifier
     except ImportError:
         return _check(
             "telegram",
@@ -125,14 +122,10 @@ def _tcheck(cfg: Config, online: bool) -> Check:
         return _check(
             "telegram", True, "variables are set (use --online to call getMe)", required=False
         )
-    url = f"{t.api_url.rstrip('/')}/bot{os.environ[t.token_env]}/getMe"
+    # Through the notifier, which never lets the token into a message.
     try:
-        with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310
-            ok = resp.status == 200
-        detail = "getMe works" if ok else f"getMe answered {resp.status}"
-    except urllib.error.HTTPError as exc:
-        ok, detail = False, f"getMe answered {exc.code}"
-    except (urllib.error.URLError, OSError) as exc:
+        ok, detail = Notifier(cfg).check()
+    except Exception as exc:  # noqa: BLE001 - whatever it is, its text may hold the URL
         ok, detail = False, f"getMe failed ({type(exc).__name__})"
     return _check("telegram", ok, detail, "check the bot token and the network", required=False)
 

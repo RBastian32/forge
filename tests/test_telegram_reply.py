@@ -197,10 +197,40 @@ def test_plan_review_replies_approve_or_reject(
     r = replies(tproject, tmp_path)
     assert r.notifier.report({"type": "state_changed", "bead": "tst-9", "target": "plan-review"})
     mid = json.loads(r.notifier.sent_path.read_text())["message_id"]
-    fake.queue_update(incoming("Approve please", reply_to=mid, message_id=8))
+    fake.queue_update(incoming("Approve.", reply_to=mid, message_id=8))
     fake.queue_update(incoming("split step 2", reply_to=mid, message_id=9))
-    assert r.poll_once(timeout=0) == 2
-    assert calls == [("approve", "tst-9"), ("reject", "tst-9", "split step 2")]
+    # "approve, but ..." asks for a change: it must not approve the plan
+    fake.queue_update(incoming("Approve, but split the parser", reply_to=mid, message_id=10))
+    assert r.poll_once(timeout=0) == 3
+    assert calls == [
+        ("approve", "tst-9"),
+        ("reject", "tst-9", "split step 2"),
+        ("reject", "tst-9", "Approve, but split the parser"),
+    ]
+
+
+def test_a_reply_that_could_not_be_applied_is_answered_not_dropped_silently(
+    tproject: Project, tmp_path: Path, fake: FakeTelegram, monkeypatch: pytest.MonkeyPatch
+):
+    from forge import actions
+
+    bead = escalated(tproject)
+    r = replies(tproject, tmp_path)
+    assert r.notifier.report(
+        {"type": "state_changed", "bead": bead, "target": "escalated", "reason": "?"}
+    )
+    mid = json.loads(r.notifier.sent_path.read_text())["message_id"]
+
+    def boom(*args: object, **kw: object) -> Result:
+        raise RuntimeError("bd is locked")
+
+    monkeypatch.setattr(actions, "decide", boom)
+    fake.queue_update(incoming("accept as is", reply_to=mid, message_id=21))
+    assert r.poll_once(timeout=0) == 0
+    texts = [
+        payload.get("text", "") for method, payload in fake.requests if method == "sendMessage"
+    ]
+    assert any("could not apply this reply (RuntimeError)" in text for text in texts)
 
 
 def test_offset_survives_a_restart_and_an_update_is_not_applied_twice(

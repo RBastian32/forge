@@ -128,6 +128,9 @@ class Project:
     human: str = ""
     gate: str = "uv run ruff check && uv run pytest -q"
     gate_timeout: str = "20m"
+    # Run the gate on the base branch whenever it moved by anything other than
+    # forge's own tested merge, and file the broken-main bug at once if it fails.
+    gate_main: bool = True
     setup: str = "uv sync"
     facts: str = ""
 

@@ -119,6 +119,8 @@ def harness_with(
     if replace:
         text = text.replace(*replace)
     (repo / "forge.toml").write_text(text + extra_toml)
+    # committed, so that the primary checkout is clean and can be merged into
+    git(repo, "commit", "-q", "--allow-empty", "-am", "test configuration")
     cfg = config_mod.load(repo / "forge.toml")
     path = cfg.primary / ".beads" / "fake.json"
     path.parent.mkdir(parents=True, exist_ok=True)

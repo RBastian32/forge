@@ -36,6 +36,7 @@ name = "demo"
 bead_prefix = "tst"
 human = "sam"
 gate = "test ! -f FAIL"
+gate_main = false
 setup = ""
 
 [ship]
@@ -43,6 +44,17 @@ mode = "local"
 
 [slots]
 coder = 2
+
+# Checks that have their own tests are off here, so that the other tests see
+# only what they are about.
+[tests]
+first = "off"
+
+[spec]
+check = "off"
+
+[context]
+pack = false
 
 [session]
 keep_awake = false

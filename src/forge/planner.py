@@ -13,6 +13,7 @@ hard tier.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from forge import actions, gitops
@@ -23,6 +24,7 @@ from forge.beads import (
     META_BRANCH,
     META_GATE,
     Bead,
+    NotFound,
     Update,
 )
 from forge.config import TIERS
@@ -66,6 +68,9 @@ PLAN_SCHEMA: dict[str, Any] = {
 }
 
 
+MAX_CHILDREN = 12
+
+
 class PlanError(ValueError):
     pass
 
@@ -96,6 +101,11 @@ def validate(data: Any) -> dict[str, Any]:
     raw = data.get("children")
     if not isinstance(raw, list) or len(raw) < 2:
         raise PlanError("a split needs at least two children (one piece is no split)")
+    if len(raw) > MAX_CHILDREN:
+        raise PlanError(
+            f"{len(raw)} children is too fine a split (at most {MAX_CHILDREN}); merge pieces "
+            "that belong together"
+        )
     children: list[dict[str, Any]] = []
     keys: set[str] = set()
     for index, item in enumerate(raw):
@@ -167,12 +177,37 @@ def request(project: Project, epic_id: str, *, why: str = "") -> Result:
         actions.transition(project, bead, "plan-request", "human", reason=why)
     except InvalidTransition as exc:
         return Result.fail(f"{epic_id}: {exc}", 2)
+    _set_aside(project, epic_id)
     return Result(
         True,
         f"{epic_id} is queued for planning. `forge run` starts the planner; you will be asked "
         "to review the plan.",
         data={"bead": epic_id, "state": "planning"},
     )
+
+
+def _set_aside(project: Project, epic_id: str) -> None:
+    """A new plan was asked for: the old one must not be mistaken for it.
+
+    The stored plan is renamed, and child beads an interrupted approve may have
+    created from it are closed, so that neither is reused.
+    """
+    path = plan_path(project, epic_id)
+    if path.exists():
+        path.rename(path.with_name(f"plan-replaced-{time.strftime('%Y%m%d-%H%M%S')}.json"))
+    created = project.store.bead_state(epic_id).get("children") or {}
+    for child_id in created.values():
+        try:
+            child = project.tracker.show(child_id)
+        except NotFound:
+            continue
+        if child.status != "closed":
+            project.tracker.update(
+                child_id,
+                Update(status="closed", note="Closed: the plan this piece came from was replaced."),
+            )
+    if created:
+        project.store.set_bead_state(epic_id, children={})
 
 
 def submit(project: Project, epic_id: str, data: Any, *, session: str = "") -> Result:
@@ -342,7 +377,23 @@ def children_left(project: Project, epic: Bead) -> list[Bead]:
 
 def ready_to_integrate(project: Project, epic: Bead) -> bool:
     created = project.store.bead_state(epic.id).get("children") or {}
-    return bool(created) and not children_left(project, epic)
+    return bool(created) and not children_left(project, epic) and not unmerged(project, epic)
+
+
+def unmerged(project: Project, epic: Bead) -> list[str]:
+    """Pieces that are closed (or gone) without ever having been merged into
+    the epic branch. An epic must not integrate around a missing piece."""
+    created = project.store.bead_state(epic.id).get("children") or {}
+    missing: list[str] = []
+    for key, child_id in created.items():
+        try:
+            child = project.tracker.show(child_id)
+        except NotFound:
+            missing.append(f"{child_id} ({key}) no longer exists")
+            continue
+        if child.status == "closed" and not project.store.bead_state(child_id).get("merged_sha"):
+            missing.append(f"{child_id} ({key}) was closed without being merged")
+    return missing
 
 
 def integrate(project: Project, epic: Bead) -> None:

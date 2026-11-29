@@ -238,7 +238,11 @@ def test_telegram_online_calls_getme_or_reports_not_installed(
             seen.append(self.path)
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b'{"ok": true}')
+            self.wfile.write(b'{"ok": true, "result": {"username": "forge_test_bot"}}')
+
+        def do_POST(self) -> None:  # the notifier posts
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.do_GET()
 
         def log_message(self, *a: object) -> None:
             pass

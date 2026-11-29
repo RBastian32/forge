@@ -96,6 +96,16 @@ def _problems(
             f"{directory / config_mod.CONFIG_NAME} already exists (use --force to run the "
             "remaining steps; the file is kept)"
         )
+    for doc in update.DOC_FILES:
+        path = directory / doc
+        if path.exists():
+            text = path.read_text(errors="replace")
+            has_block = "FORGE INTERACTIVE" in text
+            if has_block and not interactive.markers_intact(text):
+                problems.append(
+                    f"{path} has a damaged forge section (its BEGIN/END FORGE INTERACTIVE "
+                    "markers do not pair up); repair or remove the markers first"
+                )
     if (directory / ".git").exists():
         branch = gitops.git(directory, "symbolic-ref", "--short", "HEAD", check=False)
         has_commit = gitops.ok(directory, "rev-parse", "--verify", "--quiet", "HEAD")

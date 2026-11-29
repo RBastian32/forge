@@ -20,8 +20,6 @@ from dataclasses import dataclass
 from forge import actions, findings, gitops
 from forge.api import Project
 from forge.beads import META_BRANCH, Bead, sort_key
-from forge.config import parse_duration
-from forge.gate import run_gate
 from forge.states import InvalidTransition
 
 
@@ -79,6 +77,14 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
     if not branch or not gitops.branch_exists(primary, branch):
         return _park(project, bead, f"its branch {branch or '(unknown)'} does not exist")
     head = gitops.head(primary, branch)
+    if gitops.branch_exists(primary, base):
+        hits = actions.scan_for_secrets(project, primary, base, head)
+        if hits:
+            from forge import secretscan
+
+            return _park(
+                project, bead, "a possible secret is in the change. " + secretscan.describe(hits)
+            )
     reviewed = str(saved.get("reviewed_head") or "")
     if reviewed and reviewed != head:
         return _park(
@@ -93,6 +99,18 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
         busy = primary_busy_reason(project, base)
         if busy:
             return MergeOutcome("busy", busy)
+    if not in_primary:
+        # The base (an epic branch) will be moved by updating its ref. That
+        # must not happen under a worktree that has it checked out: its files
+        # would silently fall behind the branch.
+        for tree in gitops.worktrees(primary):
+            if tree.branch != base:
+                continue
+            if gitops.dirty_files(tree.path, untracked=True):
+                return MergeOutcome(
+                    "busy", f"{base} is checked out in {tree.path} with uncommitted changes"
+                )
+            gitops.checkout_detached(tree.path, "HEAD")
     base_sha = gitops.head(primary, base)
 
     # The trial merge, on a detached copy of the base.
@@ -122,12 +140,7 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
         listed = ", ".join(files[:8]) or "see git merge output"
         return _send_back(project, bead, "conflict", f"{branch} conflicts with {base} in: {listed}")
     trial = gitops.head(worktree)
-    gate = run_gate(
-        actions.gate_of(project, bead),
-        worktree,
-        timeout=parse_duration(cfg.project.gate_timeout),
-        sha=trial,
-    )
+    gate, _ = actions.gate_with_rerun(project, actions.gate_of(project, bead), worktree, sha=trial)
     store.event(
         "gate",
         bead=bead.id,

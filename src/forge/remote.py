@@ -159,7 +159,7 @@ class Remote:
             )
         except RemoteError:
             return None
-        return _pr(json.loads(proc.stdout or "{}"))
+        return _pr(_json(proc.stdout))
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> PullRequest:
         proc = self._run(
@@ -203,13 +203,28 @@ class Remote:
             )
         except RemoteError:
             return None
-        return _pr(json.loads(proc.stdout or "{}"))
+        return _pr(_json(proc.stdout))
 
     def fetch(self, base: str) -> None:
         self._run("forge", "fetch", ["git", "fetch", "--quiet", "origin", base])
 
 
-def _pr(data: dict[str, Any]) -> PullRequest | None:
+def _json(text: str) -> Any:
+    """gh's JSON output, or None when it printed something else (a warning, an
+    upgrade notice, nothing)."""
+    try:
+        return json.loads(text or "null")
+    except ValueError:
+        start = text.find("{")
+        if start < 0:
+            return None
+        try:
+            return json.loads(text[start : text.rfind("}") + 1])
+        except ValueError:
+            return None
+
+
+def _pr(data: Any) -> PullRequest | None:
     if not isinstance(data, dict) or not data.get("number"):
         return None
     return PullRequest(
@@ -314,7 +329,8 @@ def publish(remote: Remote, project: Project, bead: Bead) -> str:
     if not saved.get("pr"):
         base = actions.base_of(project, bead)
         pr = remote.find_pr(branch)
-        if pr is None:
+        if pr is None or pr.state == "CLOSED":
+            # None yet, or the old one was closed without merging: open one.
             summary_file = store.bead_dir(bead.id) / f"summary-r{max(bead.round, 1)}.md"
             summary = summary_file.read_text() if summary_file.exists() else ""
             pr = remote.create_pr(

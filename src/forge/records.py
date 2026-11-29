@@ -29,6 +29,7 @@ EVENT_TYPES = (
     "decision",
     "gate",
     "message",
+    "check",
 )
 
 

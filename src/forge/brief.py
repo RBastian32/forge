@@ -176,7 +176,36 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
     notes = _recent_notes(bead)
     if notes:
         lines += ["", "## Recent notes on the bead", ""] + [f"- {n}" for n in notes]
+    lines += _context(project, bead, ctx)
     return "\n".join(lines)
+
+
+def _context(project: Project, bead: Bead, ctx: Context) -> list[str]:
+    """What the project already knows that saves the coder turns: the files
+    the bead probably touches, and the lessons of earlier reviews."""
+    cfg = project.cfg
+    lines: list[str] = []
+    if cfg.context.pack and ctx.worktree is not None:
+        from forge import contextpack
+
+        try:
+            pack = contextpack.build(
+                ctx.worktree,
+                bead,
+                max_files=cfg.context.max_files,
+                test_patterns=cfg.tests.patterns,
+            )
+            text = contextpack.render(pack)
+        except Exception:  # noqa: BLE001 - a hint; never a reason not to start
+            text = ""
+        if text:
+            lines += ["", text]
+    from forge import lessons
+
+    learned = lessons.render(cfg)
+    if learned:
+        lines += ["", learned]
+    return lines
 
 
 def gitops_has_work(ctx: Context) -> bool:
@@ -239,6 +268,16 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             "",
             f"The planner's integration notes: {plan.get('integration', '(none)')}",
         ]
+    proof = saved.get("tests_first") or {}
+    if proof.get("status"):
+        words = {
+            "proved": "its new tests fail on the base commit, as they should",
+            "not-proved": "its new tests ALREADY PASS on the base commit, so they do not test "
+            "the change; look at what they really check",
+            "no-tests": "the change adds or changes no test file",
+            "error": "the check could not be run",
+        }.get(str(proof["status"]), str(proof["status"]))
+        lines += ["", f"Tests-first check by forge: {words}."]
     summary = bead_dir / f"summary-r{round_no}.md"
     if summary.exists():
         lines += ["", "## The coder's summary", "", summary.read_text().strip()]

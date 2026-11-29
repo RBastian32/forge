@@ -56,6 +56,7 @@ name = "demo"
 bead_prefix = "tst"
 human = "sam"
 gate = "test ! -f FAIL"
+gate_main = false
 setup = ""
 
 [ship]
@@ -76,6 +77,15 @@ base_url = "{ollama}"
 
 [dispatch]
 wake_check = "1s"
+
+[tests]
+first = "off"
+
+[spec]
+check = "off"
+
+[context]
+pack = false
 """
 
 

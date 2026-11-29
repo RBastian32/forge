@@ -393,3 +393,24 @@ def test_a_rule_can_be_given_and_a_parked_bead_adds_none(project, bead) -> None:
     actions.park(project, bead.id, "again", role="forge")
     actions.decide(project, bead.id, "fix it", outcome="fix", rule="Lengths are always in metres.")
     assert precedents.rules(project.cfg) == [f"Lengths are always in metres. ({bead.id})"]
+
+
+def test_the_same_diff_check_does_not_ignore_whitespace(repo: Path) -> None:
+    """`git patch-id` drops whitespace, so an indentation change (a statement
+    moved into another block) would look like the same change."""
+    from forge import gitops
+
+    commit_file(repo, "m.py", "def f(x):\n    if x:\n        pass\n", "base")
+    git(repo, "checkout", "-q", "-b", "outside")
+    commit_file(repo, "m.py", "def f(x):\n    if x:\n        pass\n    return 1\n", "outside")
+    git(repo, "checkout", "-q", "-b", "inside", "main")
+    commit_file(repo, "m.py", "def f(x):\n    if x:\n        pass\n        return 1\n", "inside")
+    assert gitops.patch_id(repo, "main", "outside") != gitops.patch_id(repo, "main", "inside")
+    # the same change on a moved base is still the same change
+    git(repo, "checkout", "-q", "main")
+    commit_file(repo, "other.txt", "unrelated\n", "main moves")
+    before = gitops.patch_id(repo, "main", "outside")
+    git(repo, "checkout", "-q", "outside")
+    git(repo, "rebase", "-q", "main")
+    assert gitops.patch_id(repo, "main", "outside") == before
+    assert gitops.patch_id(repo, "main", "main") == ""

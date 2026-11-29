@@ -182,18 +182,24 @@ def diff_size(cwd: Path, base: str, ref: str = "HEAD") -> tuple[int, int]:
 
 
 def patch_id(cwd: Path, base: str, ref: str = "HEAD") -> str:
-    """A hash of the diff ``base...ref`` that ignores line numbers and whitespace.
+    """A hash of what the diff ``base...ref`` changes, wherever it sits.
 
-    Two branches with the same patch id make the same change, which is how
-    forge tells a clean rebase from one that altered the work.
+    Only the changed lines count (no context, no line numbers, no blob ids),
+    so the same change rebased onto a newer base hashes the same. Whitespace
+    is kept: `git patch-id` drops it, and an indentation change can move a
+    statement into another block.
     """
-    diff = git(cwd, "diff", f"{base}...{ref}").stdout
+    import hashlib
+
+    diff = git(cwd, "diff", "--unified=0", "--no-color", f"{base}...{ref}").stdout
     if not diff.strip():
         return ""
-    proc = subprocess.run(
-        ["git", "patch-id", "--stable"], cwd=cwd, input=diff, capture_output=True, text=True
-    )
-    return proc.stdout.split()[0] if proc.stdout.split() else ""
+    digest = hashlib.sha256()
+    for line in diff.splitlines():
+        if line.startswith(("index ", "@@")):
+            continue
+        digest.update(line.encode("utf-8", "surrogateescape") + b"\n")
+    return digest.hexdigest()
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")

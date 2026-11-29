@@ -309,3 +309,62 @@ def test_the_base_branch_is_never_pushed(pr: Harness) -> None:
     r = remote.Remote(pr.project, "t")
     with pytest.raises(NotAllowed, match="no agent pushes to main"):
         r.push("main")
+
+
+# ---- regressions from the milestone 5-7 review ------------------------------------------------
+
+
+def test_gh_output_that_is_not_json_is_tolerated() -> None:
+    assert remote._json('{"number": 3, "state": "OPEN"}')["number"] == 3
+    noisy = 'A new release of gh is available\n{"number": 4, "url": "u", "state": "MERGED"}\n'
+    assert remote._pr(remote._json(noisy)).state == "MERGED"  # type: ignore[union-attr]
+    for junk in ("", "warning: something", "{not json"):
+        assert remote._pr(remote._json(junk)) is None
+
+
+def test_a_misbehaving_gh_does_not_hold_up_other_beads(
+    pr: Harness, hub: Hub, fake_bin: Path
+) -> None:
+    waiting = pr.bead("Waits on its pull request", priority=1)
+    pr.engines.plan(
+        {"match": {"role": "coder"}, "steps": coder_steps()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    pr.run()
+    assert pr.show(waiting.id).loop == "merge"
+    other = pr.bead("Other work", priority=2)
+    write_script(fake_bin / "gh", "raise SystemExit('gh exploded')\n")  # every call fails
+    d = pr.dispatcher(clock=lambda: 2_000_000_000.0)
+    d.remote = remote.Remote(pr.project, "token-of-octo")
+    assert d.run(once=True, max_sessions=1) == 0
+    assert any(c["bead"] == other.id for c in pr.engines.calls())  # the other bead still ran
+    assert "remote   " in pr.log()
+
+
+def test_after_a_closed_pull_request_a_resumed_bead_gets_a_new_one(pr: Harness, hub: Hub) -> None:
+    from forge import actions
+
+    bead = pr.bead()
+    pr.engines.plan(
+        {"match": {"role": "coder"}, "steps": coder_steps()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    pr.run()
+    hub.set(1, state="CLOSED")
+    now = {"t": 2_000_000_000.0}
+
+    def tick_once() -> None:
+        d = pr.dispatcher(clock=lambda: now["t"])
+        d.remote = remote.Remote(pr.project, "token-of-octo")
+        d.acquire_lock()
+        d.tick()
+        d.shutdown()
+
+    tick_once()
+    assert pr.show(bead.id).loop == "parked"
+    assert pr.project.store.bead_state(bead.id).get("pr") is None
+    assert actions.decide(pr.project, bead.id, "accept as is; I closed it by mistake").ok
+    now["t"] += 100
+    tick_once()
+    assert len(hub.state()["prs"]) == 2 and hub.pr(2)["state"] == "OPEN"
+    assert pr.project.store.bead_state(bead.id)["pr"] == 2

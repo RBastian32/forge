@@ -29,6 +29,9 @@ RETRY_SECONDS = 5
 ASK = "Reply to a decision message to answer a bead."
 
 
+APPROVALS = frozenset({"approve", "approved", "ok", "okay", "yes", "lgtm", "go ahead"})
+
+
 class Replies:
     def __init__(
         self,
@@ -109,10 +112,20 @@ class Replies:
             uid = update.get("update_id") if isinstance(update, dict) else None
             if not isinstance(uid, int):
                 continue
+            message = update.get("message")
             try:
-                applied += self.handle(update.get("message"))
+                applied += self.handle(message)
             except Exception as err:  # noqa: BLE001 - one bad update must not stop the reader
                 self.log(f"update {uid} failed: {type(err).__name__}")
+                # The reply was not applied. Say so, or the person believes
+                # their decision went through.
+                mid = message.get("message_id") if isinstance(message, dict) else None
+                if isinstance(mid, int):
+                    self.notifier.send_reply(
+                        f"forge could not apply this reply ({type(err).__name__}). Nothing "
+                        "changed. Please send it again, or use forge decide in a terminal.",
+                        mid,
+                    )
             self.save_offset(uid + 1)
         return applied
 
@@ -212,6 +225,8 @@ class Replies:
     def _plan(self, bead: str, text: str) -> Any:
         from forge import planner
 
-        if text.split(None, 1)[0].lower().strip(".,!:") == "approve":
+        # Only a bare "approve" approves. "Approve, but split the parser" asks
+        # for a change, so it goes back to the planner with those words.
+        if re.sub(r"[\W_]+", " ", text).strip().lower() in APPROVALS:
             return planner.approve(self.project, bead)
         return planner.reject(self.project, bead, text)

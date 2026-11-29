@@ -45,10 +45,12 @@ def cmd_run(args: argparse.Namespace) -> Result:
 
     notifier = Notifier(cfg, title=title)
 
-    def send(text: str, sound: bool = False, bead: str = "") -> None:
-        notifier.send(text, sound=sound, bead=bead)
+    from forge.telegram.outbox import Outbox
 
-    dispatcher = Dispatcher(project, notify=send, report=notifier.report)
+    # Messages are sent from their own thread: a slow or unreachable Telegram
+    # must never hold up the loop.
+    outbox = Outbox(notifier)
+    dispatcher = Dispatcher(project, notify=outbox.send, report=outbox.report)
     dispatcher.log(f"notifications {'on' if notifier.enabled else 'off'}")
     stop_replies = threading.Event()
     if notifier.enabled and not args.once:
@@ -65,12 +67,21 @@ def cmd_run(args: argparse.Namespace) -> Result:
     code = 1
     try:
         code = dispatcher.run(once=args.once, max_sessions=args.max_sessions)
-    except (AlreadyRunning, RemoteError) as exc:
+    except AlreadyRunning as exc:
+        if args.service:
+            # Started by launchd while a forge run you started by hand holds
+            # the project: leave cleanly, so that launchd does not start it
+            # again every 30 seconds.
+            code = 0
+            return Result(True, f"{exc} The service leaves it alone.", data={"sessions": 0})
+        return Result.fail(str(exc), 1)
+    except RemoteError as exc:
         return Result.fail(str(exc), 1)
     finally:
         stop_replies.set()
         if not args.once:
-            notifier.send(f"forge run stopped for {cfg.project.name} (exit {code})")
+            outbox.send(f"forge run stopped for {cfg.project.name} (exit {code})")
+        outbox.close()
     if code:
         return Result.fail("forge run stopped.", code, sessions=dispatcher.sessions_started)
     return Result(True, "", data={"sessions": dispatcher.sessions_started})
@@ -211,6 +222,11 @@ def register(add: Any) -> None:
         metavar="N",
         help="start at most N sessions, then finish the running ones",
     )
+    p.add_argument(
+        "--service",
+        action="store_true",
+        help="started by launchd: exit cleanly if a forge run already holds the project",
+    )
 
     p = add(
         "findings", cmd_findings, "Reviewer: submit findings. Human: list the non-blocking ones."
@@ -249,7 +265,7 @@ def register(add: Any) -> None:
     p.add_argument("action", nargs="?", default="show", choices=("show", "add", "seed"))
     p.add_argument("rule", nargs="?")
 
-    from forge import evaljudge, eventscli, routes, stats, watch
+    from forge import evaljudge, eventscli, routes, service, skillcli, stats, watch
     from forge.setup import cli as setup_cli
     from forge.setup import layoutcli
     from forge.telegram import cli as telegram_cli
@@ -262,6 +278,13 @@ def register(add: Any) -> None:
     eventscli.register(add)
     setup_cli.register(add)  # "init", "update", "doctor"
     layoutcli.register(add)  # "layout", "migrate"
+    service.register(add)
+    skillcli.register(add)
+    from forge import flaky, lessons, speccheck
+
+    flaky.register(add)
+    speccheck.register(add)  # "assign" and "spec"
+    lessons.register(add)
 
     p = add("prompt", cmd_prompt, "Show the prompt a session for a bead would get.")
     p.add_argument("bead")

@@ -76,6 +76,7 @@ class Report:
     cost_usd: float = 0.0
     sessions: int = 0
     skipped: list[str] = field(default_factory=list)  # beads not run (cap reached, errors)
+    unknown_costs: int = 0  # sessions whose engine reported no cost
     precedents: str = "seed"
     label: str = ""
 
@@ -95,6 +96,7 @@ class Report:
             "spec_questions": sum(o.ruling == "spec_question" for o in ruled),
             "no_ruling": len(self.outcomes) - len(ruled),
             "cost_usd": round(self.cost_usd, 4),
+            "unknown_costs": self.unknown_costs,
             "sessions": self.sessions,
             "skipped_beads": self.skipped,
             "precedents": self.precedents,
@@ -234,7 +236,7 @@ def run(
     """
     try:
         cases = load_cases(data_dir)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, LookupError) as exc:
         return Result.fail(f"Cannot load the evaluation data: {exc}", 2)
     if limit:
         cases = cases[:limit]
@@ -255,15 +257,21 @@ def run(
     engine_name = route.engine
     work = cfg.state_dir / "eval"
     for case in cases:
-        if report.cost_usd >= max_usd:
+        left = max_usd - report.cost_usd
+        if left < 0.05:
             report.skipped.append(case.bead)
             continue
-        budget = max(0.05, min(per_session_usd, max_usd - report.cost_usd))
+        budget = min(per_session_usd, left)
         result = _judge(cfg, case, build_prompt(case, rules, human), budget, work, engine_name)
         report.sessions += 1
         engine = engines.get(engine_name)
         cost, _ = engine.cost(result.totals, route, cfg)
-        report.cost_usd += cost or 0.0
+        if cost is None:
+            # An engine that reports no cost must not make the cap meaningless:
+            # count the session at its own cap.
+            report.unknown_costs += 1
+            cost = budget
+        report.cost_usd += cost
         rulings = _rulings(result.structured)
         for finding in case.findings:
             ruling, reason = rulings.get(finding.id, ("", ""))
@@ -353,6 +361,11 @@ def render(report: Report) -> str:
         f"  asked the human instead: {s['spec_questions']}    gave no ruling: {s['no_ruling']}",
         f"Cost: ${s['cost_usd']:.2f} est. in {s['sessions']} sessions",
     ]
+    if s["unknown_costs"]:
+        lines.append(
+            f"  ({s['unknown_costs']} sessions reported no cost; each is counted at its "
+            "per-session cap)"
+        )
     if s["skipped_beads"]:
         lines.append(
             f"Not run (spend cap reached): {len(s['skipped_beads'])} beads: "

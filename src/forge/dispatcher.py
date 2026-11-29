@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import json
 import os
 import queue
@@ -38,13 +39,22 @@ from forge import (
 )
 from forge import remote as remote_mod
 from forge.api import Project
-from forge.beads import Bead, StaleGuard, TrackerBusy, TrackerError, Update, sort_key
+from forge.beads import (
+    LABEL_BROKEN_MAIN,
+    LABEL_PLANNED,
+    Bead,
+    StaleGuard,
+    TrackerBusy,
+    TrackerError,
+    Update,
+    sort_key,
+)
 from forge.config import TIERS, Route, parse_duration
 from forge.engines.base import SessionSpec
 from forge.events import Event
 from forge.gate import run_gate
 from forge.ratelimit import Limits, format_wait, provider_of
-from forge.records import now_iso, write_json_atomic
+from forge.records import now_iso, read_json, write_json_atomic
 from forge.routing import Choice, Router
 from forge.runner import SessionResult, run_session
 from forge.states import NEW, InvalidTransition, state_of, tier_update
@@ -137,6 +147,9 @@ class Dispatcher:
         self.sessions_started = 0
         self.session_cap = 0  # 0: no cap on the number of sessions to start
         self.hold_merges = False  # leave passed beads in the merge queue
+        self._open: dict[str, Bead] = {}  # the open beads of the current pass, by id
+        self._merge_hold: dict[str, float] = {}  # bead -> do not retry its merge before
+        self._tested_main = ""  # the base commit forge's last merge produced and gated
         self.remote: remote_mod.Remote | None = None  # set in pr mode
         self.started_at = clock()
 
@@ -334,7 +347,7 @@ class Dispatcher:
         if moved:
             return did + moved
         if not self.stop.is_set():
-            did += self.start_merge(beads)
+            did += self.start_checks(beads) or self.start_merge(beads)
         if allow_start and not self.stop.is_set():
             did += self.schedule(beads, ready)
         self.write_run_state()
@@ -378,7 +391,8 @@ class Dispatcher:
                 if bead.id not in busy:
                     try:
                         moved += self.pr_step(self.remote, bead)
-                    except (remote_mod.RemoteError, InvalidTransition, StaleGuard) as exc:
+                    except Exception as exc:  # noqa: BLE001 - gh or the network misbehaving
+                        # must not hold up merges and sessions for other beads
                         self.say_once(f"remote:{bead.id}:{exc}", f"remote   {bead.id}: {exc}")
         return moved
 
@@ -394,6 +408,24 @@ class Dispatcher:
         saved = store.bead_state(bead.id)
         if not saved.get("head"):
             return 0
+        hits = actions.scan_for_secrets(
+            self.project, cfg.primary, cfg.project.base, str(saved["head"])
+        )
+        if hits:
+            from forge import secretscan
+
+            # Nothing is pushed. The message names the place, never the value.
+            self.park(
+                bead,
+                "a possible secret is in the change; nothing was pushed. "
+                + secretscan.describe(hits),
+            )
+            self.notify(
+                f"{bead.id} parked: a possible secret is in its diff; nothing was pushed",
+                sound=True,
+                bead=bead.id,
+            )
+            return 1
         done = remote_mod.publish(remote, self.project, bead)
         if done:
             self.log(f"remote   {bead.id}: {done}")
@@ -417,6 +449,8 @@ class Dispatcher:
             self.log(f"merged   {bead.id}: {pr.url}")
             return 1
         if pr.state == "CLOSED":
+            # Forget it: if the bead is resumed, a new pull request is opened.
+            store.set_bead_state(bead.id, pr=None, pr_url=None)
             self.park(bead, f"its pull request was closed without merging: {pr.url}")
             self.notify(f"{bead.id}: pull request closed without merging", bead=bead.id)
             return 1
@@ -451,6 +485,15 @@ class Dispatcher:
     def code_step(self, bead: Bead, state: str) -> int:
         """States handled entirely in code."""
         if state == "planned":
+            if planner.children_left(self.project, bead):
+                return 0
+            missing = planner.unmerged(self.project, bead)
+            if missing:
+                self.park(bead, "a piece of the plan is missing: " + "; ".join(missing))
+                self.notify(
+                    f"{bead.id} parked: a piece of its plan is missing", sound=True, bead=bead.id
+                )
+                return 1
             if planner.ready_to_integrate(self.project, bead):
                 planner.integrate(self.project, bead)
                 self.log(f"epic     {bead.id}: all pieces merged; integration review")
@@ -478,13 +521,195 @@ class Dispatcher:
             return 0 if verdict == "missing" else 1
         return 0
 
+    # ---- background checks that share the merge worktree -----------------------------
+    def _background(self, kind: str, bead: Bead, work: Callable[[], Any], line: str) -> int:
+        """Run ``work`` in a thread in the merge slot (one at a time: these all
+        use the merge worktree)."""
+        job = Job(kind, "forge", bead, actions.tier_of(bead), slot="merge")
+        job.started = self.clock()
+        self.running["merge"] = job
+        self.log(line)
+
+        def target() -> None:
+            try:
+                outcome: Any = work()
+            except BaseException as exc:  # noqa: BLE001 - reported by the main loop
+                outcome = exc
+            self.done.put((job, outcome))
+
+        threading.Thread(target=target, name=f"{kind}-{bead.id}", daemon=True).start()
+        return 1
+
+    def start_checks(self, beads: list[Bead]) -> int:
+        """Start a check that must run before the next merge, if one is due:
+        the gate on a base branch that moved, or mutation testing."""
+        if "merge" in self.running or self.hold_merges:
+            return 0
+        cfg = self.cfg
+        if cfg.project.gate_main:
+            started = self.check_main()
+            if started:
+                return started
+        if cfg.mutation.enabled:
+            from forge import mutation
+
+            busy = {job.bead.id for job in self.running.values()}
+            for bead in beads:
+                if bead.id in busy or state_of(bead) not in ("merge-wait", "merge"):
+                    continue
+                if not mutation.applies(cfg, actions.tier_of(bead)):
+                    continue
+                saved = self.store.bead_state(bead.id)
+                head = str(saved.get("reviewed_head") or saved.get("head") or "")
+                if not head or saved.get("mutation_head") == head:
+                    continue
+                return self._background(
+                    "mutation",
+                    bead,
+                    functools.partial(self.run_mutation, bead, head),
+                    f"mutation {bead.id}: testing the tests of a tier-{actions.tier_of(bead)} bead",
+                )
+        return 0
+
+    def run_mutation(self, bead: Bead, head: str) -> str:
+        """Mutation testing of a reviewed bead; survivors become findings that
+        do not block. Runs in the merge worktree, in its own thread."""
+        from forge import mutation
+
+        cfg, store = self.cfg, self.store
+        worktree = cfg.merge_worktree()
+        base = actions.base_of(self.project, bead)
+        gitops.ensure_worktree(cfg.primary, worktree, head)
+        gitops.git(worktree, "merge", "--abort", check=False)
+        gitops.git(worktree, "reset", "--quiet", "--hard")
+        gitops.git(worktree, "clean", "-fdq")
+        gitops.checkout_detached(worktree, head)
+        result = mutation.run(
+            worktree,
+            base,
+            command=cfg.mutation.command,
+            results=cfg.mutation.results,
+            timeout=parse_duration(cfg.mutation.timeout),
+            test_patterns=cfg.tests.patterns,
+        )
+        bead_dir = store.bead_dir(bead.id)
+        round_no = review.current_round(bead)
+        added = 0
+        if result.status == "ok" and result.survivors:
+            current = findings.load(bead_dir, round_no) or findings.Review(
+                bead=bead.id, round=round_no, head=head, base=base, reviewer="mutation testing"
+            )
+            new = mutation.as_findings(
+                result.survivors,
+                round_no=round_no,
+                start=len(current.findings) + 1,
+                max_findings=cfg.mutation.max_findings,
+            )
+            current.findings.extend(new)
+            findings.save(bead_dir, current)
+            added = len(new)
+            for f in new:
+                store.event(
+                    "finding",
+                    bead=bead.id,
+                    round=round_no,
+                    id=f.id,
+                    severity=f.severity,
+                    reported=f.reported_severity,
+                    proposed=False,
+                    where=f.where(),
+                    title=f.title,
+                    source="mutation",
+                )
+        store.set_bead_state(
+            bead.id,
+            mutation_head=head,
+            mutation={
+                "status": result.status,
+                "survivors": len(result.survivors),
+                "detail": result.detail[:500],
+            },
+        )
+        if result.status == "ok":
+            note = (
+                f"Mutation testing: {len(result.survivors)} mutant(s) survive; {added} "
+                f"non-blocking finding(s) added (forge findings list {bead.id})."
+                if result.survivors
+                else "Mutation testing: no mutant survives."
+            )
+            with contextlib.suppress(TrackerError):
+                self.tracker.update(bead.id, Update(note=note))
+        store.event(
+            "check",
+            bead=bead.id,
+            what="mutation",
+            status=result.status,
+            passed=result.status == "ok" and not result.survivors,
+            survivors=len(result.survivors),
+        )
+        return f"{result.status}, {len(result.survivors)} survivors"
+
+    def check_main(self) -> int:
+        """The base branch moved by something other than forge's own tested
+        merge (a commit by hand, a pull request merged on GitHub): run the gate
+        on it, and file the broken-main bug at once if it fails."""
+        cfg = self.cfg
+        base = cfg.project.base
+        try:
+            sha = gitops.head(cfg.primary, base)
+        except gitops.GitError:
+            return 0
+        path = cfg.state_dir / "main.json"
+        seen = read_json(path, {}) or {}
+        if seen.get("sha") == sha:
+            return 0
+        if sha == self._tested_main:
+            # forge's own merge: the gate ran on exactly this commit.
+            write_json_atomic(path, {"sha": sha, "passed": True, "by": "merge"})
+            return 0
+        marker = Bead(id=f"({base})", title=f"gate on {base}")
+
+        def work() -> str:
+            result = actions.verify_base(self.project, base, cfg.project.gate)
+            write_json_atomic(path, {"sha": sha, "passed": result.passed, "by": "gate"})
+            self.store.event(
+                "gate",
+                where="main",
+                passed=result.passed,
+                sha=sha,
+                seconds=round(result.seconds, 1),
+            )
+            if result.passed or result.timed_out:
+                return "passed" if result.passed else "timed out"
+            bug = actions.file_broken_main(
+                self.project,
+                base,
+                result,
+                f"Found by forge's gate on {base} after it moved to {sha[:9]}.",
+            )
+            self.notify(
+                f"{base} fails the gate at {sha[:9]}. {bug.id} is filed for it "
+                f"(assigned to {cfg.agents.coder}).",
+                sound=True,
+                bead=bug.id,
+            )
+            self.store.wake()
+            return f"FAILED; {bug.id}"
+
+        return self._background("maingate", marker, work, f"gate     {base} moved to {sha[:9]}")
+
     def start_merge(self, beads: list[Bead]) -> int:
         """Start the next merge, if none is running. Merges run one at a time
         in their own thread, because the gate on the merged tree takes a while."""
         if "merge" in self.running or self.hold_merges:
             return 0
         busy = {job.bead.id for job in self.running.values()}
+        now = self.clock()
         for bead in mergequeue.queue_order(self.project, beads):
+            hold = self._merge_hold.get(bead.id, 0.0)
+            if hold > now:
+                self._next_wake = hold if self._next_wake is None else min(self._next_wake, hold)
+                continue
             if bead.id in busy:
                 continue
             base = actions.base_of(self.project, bead)
@@ -529,11 +754,18 @@ class Dispatcher:
         self.log(f"merge    {bead.id}: {outcome.status}: {outcome.detail}")
         if outcome.status == "merged":
             self.store.set_bead_state(bead.id, merge_errors=0)
+            if actions.base_of(self.project, bead) == self.cfg.project.base:
+                self._tested_main = outcome.sha  # gated as part of the merge
         elif outcome.status == "parked":
             self.notify(
                 f"{bead.id} parked: cannot merge ({outcome.detail})", sound=True, bead=bead.id
             )
-        elif outcome.status == "busy":
+        elif outcome.status in ("busy", "retry"):
+            # Try again in a while, not on the very next pass: the thing in the
+            # way (a checkout in use, a base that just moved) needs time.
+            wait = 60.0 if outcome.status == "busy" else 5.0
+            self._merge_hold[bead.id] = self.clock() + wait
+        if outcome.status == "busy":
             self.say_once(
                 f"primary:{outcome.detail}", f"merge    waiting: {outcome.detail}", every=600
             )
@@ -554,6 +786,12 @@ class Dispatcher:
             tier = "hard"
             if state == "review" and role == "reviewer":
                 return Job("review", "reviewer", bead, tier, route_role="integration")
+        if LABEL_PLANNED in bead.labels and bead.parent and state in (NEW, "blocked"):
+            # A planned piece starts only once its plan is approved (an approve
+            # that was interrupted may have created it early).
+            parent = self._open.get(bead.parent)
+            if parent is None or state_of(parent) != "planned":
+                return None
         if state in (NEW, "blocked"):
             if role == "coder" and bead.status == "open" and bead.id in ready:
                 if bead.tier is None and not self.store.bead_state(bead.id).get("classified"):
@@ -587,6 +825,7 @@ class Dispatcher:
         return self.cfg.reviewer_worktree()
 
     def schedule(self, beads: list[Bead], ready: set[str]) -> int:
+        self._open = {b.id: b for b in beads}
         busy = {job.bead.id for job in self.running.values()}
         jobs = [j for b in beads if b.id not in busy and (j := self.job_for(b, ready))]
         jobs.sort(key=lambda j: (RANK.get(state_of(j.bead), 9), sort_key(j.bead)))
@@ -596,6 +835,8 @@ class Dispatcher:
                 break
             slot = self.free_slot(job)
             if slot is None:
+                continue
+            if self.spec_blocked(job):
                 continue
             choice = self.router.choose(job.route_role or job.role, job.tier)
             if choice.route is None:
@@ -616,6 +857,41 @@ class Dispatcher:
             if self.start(job):
                 started += 1
         return started
+
+    def spec_blocked(self, job: Job) -> bool:
+        """The spec check before a bead is started for the first time: numbered
+        acceptance criteria and the supported ranges. A bead that fails goes
+        back to the human with what is missing, before any session is paid for."""
+        cfg, bead = self.cfg, job.bead
+        if cfg.spec.check == "off" or job.kind not in ("code", "classify"):
+            return False
+        if state_of(bead) != NEW or bead.is_epic:
+            return False
+        if LABEL_PLANNED in bead.labels or LABEL_BROKEN_MAIN in bead.labels:
+            return False  # written by the planner, or by forge itself
+        from forge import speccheck
+
+        report = speccheck.check(bead, require_tier=False)
+        if report.ok:
+            return False
+        problems = " ".join(report.problems)
+        if cfg.spec.check == "warn":
+            if not self.store.bead_state(bead.id).get("spec_warned"):
+                self.store.set_bead_state(bead.id, spec_warned=True)
+                self.tracker.update(bead.id, Update(note=f"Spec check (warning): {problems}"))
+            return False
+        actions.transition(
+            self.project,
+            bead,
+            "park",
+            "forge",
+            status="open",
+            reason=f"the bead is not specified well enough to start. {problems} "
+            f"Fix it, then run: forge assign {bead.id}",
+        )
+        self.notify(f"{bead.id} was not started: its spec is incomplete. {problems}", bead=bead.id)
+        self.log(f"spec     {bead.id}: parked ({len(report.problems)} problems)")
+        return True
 
     def preflight(self, route: Route) -> str:
         """The engine's own start-up check (``fw --check``), cached for ten
@@ -971,7 +1247,13 @@ class Dispatcher:
     def _finish_safely(self, job: Job, result: Any) -> None:
         self.running.pop(job.slot, None)
         try:
-            if job.kind == "merge":
+            if job.kind in ("mutation", "maingate"):
+                self.log(
+                    f"{job.kind:<8} {job.bead.id}: {result!r}"
+                    if isinstance(result, BaseException)
+                    else f"{job.kind:<8} {job.bead.id}: {result}"
+                )
+            elif job.kind == "merge":
                 self.finish_merge(job, result)
             elif isinstance(result, BaseException):
                 self.log(

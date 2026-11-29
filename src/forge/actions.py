@@ -26,7 +26,7 @@ from forge.beads import (
     Update,
 )
 from forge.config import TIERS, parse_duration
-from forge.gate import GateResult, run_gate
+from forge.gate import GateResult
 from forge.records import read_json, write_json_atomic
 from forge.states import (
     NEW,
@@ -39,6 +39,7 @@ from forge.states import (
     tier_update,
 )
 
+SECRET_SCAN_COMMITS = 200  # the newest commits of a branch that are scanned
 META_REVIEW = "forge.review"  # "gate" for planned children: no model review
 GATE_FAILURES_BEFORE_PROMOTION = 2
 DEFAULT_TIER = "standard"
@@ -209,9 +210,30 @@ def handoff(
             '(forge dispute <finding> "<why>"), then run forge handoff again.',
             2,
         )
-    result = run_gate(
-        gate_of(project, bead), cwd, timeout=parse_duration(cfg.project.gate_timeout), sha=sha
-    )
+    # A secret in the diff stops here, before it can reach a reviewer, a
+    # remote or the base branch. The message never shows the value.
+    hits = scan_for_secrets(project, cwd, base)
+    if hits:
+        from forge import secretscan
+
+        store.event(
+            "check",
+            bead=bead_id,
+            what="secrets",
+            passed=False,
+            found=len(hits),
+            session=session or None,
+        )
+        return Result.fail(
+            f"{bead_id} was not handed off.\n"
+            + secretscan.describe(hits)
+            + "\nRemove it from the branch (amend or rewrite the commit that added it), then "
+            "run forge handoff again.",
+            2,
+            bead=bead_id,
+            secrets=len(hits),
+        )
+    result, rerun = gate_with_rerun(project, gate_of(project, bead), cwd, sha=sha)
     store.event(
         "gate",
         bead=bead_id,
@@ -220,9 +242,15 @@ def handoff(
         seconds=round(result.seconds, 1),
         sha=sha,
         session=session or None,
+        flaky=rerun.get("flaky") or None,
     )
     if not result.passed:
         return _gate_failed(project, bead, result, role=role, session=session)
+    proof_note = ""
+    if cfg.tests.first != "off" and state != "rebase":
+        refused, proof_note = tests_first(project, bead, cwd, base, session=session)
+        if refused is not None:
+            return refused
 
     short = sha[:9]
     planned = transition(
@@ -230,7 +258,7 @@ def handoff(
         bead,
         action,
         role,
-        reason=f"{branch} at {short}; gate passed.",
+        reason=f"{branch} at {short}; gate passed.{proof_note}",
         extra=Update(metadata={META_BRANCH: branch}),
         session=session,
     )
@@ -348,11 +376,134 @@ def verify_base(project: Project, base: str, gate: str) -> GateResult:
     gitops.ensure_worktree(cfg.primary, worktree, sha)
     gitops.git(worktree, "reset", "--quiet", "--hard")
     gitops.checkout_detached(worktree, sha)
-    result = run_gate(gate, worktree, timeout=parse_duration(cfg.project.gate_timeout), sha=sha)
+    # With a rerun: a test that passes the second time is flaky, and a flaky
+    # test must never get a broken-main bug filed.
+    result, _ = gate_with_rerun(project, gate, worktree, sha=sha)
     if not result.timed_out:
         cache = {key: result.__dict__, **dict(list(cache.items())[:20])}
         write_json_atomic(cache_path, cache)
     return result
+
+
+def gate_with_rerun(
+    project: Project, command: str, cwd: Path, *, sha: str = ""
+) -> tuple[GateResult, dict[str, Any]]:
+    """Run a gate; a failure is run once more before it is believed, and tests
+    that fail only the first time go on the project's flaky list."""
+    from forge import flaky
+
+    cfg = project.cfg
+    known = flaky.FlakyList(cfg.forge_dir / "flaky.json")
+    result, info = flaky.run_gate_with_rerun(
+        command,
+        cwd,
+        timeout=parse_duration(cfg.project.gate_timeout),
+        flaky=known,
+        rerun=cfg.flaky.rerun,
+        sha=sha,
+    )
+    if info.get("flaky"):
+        project.store.event(
+            "notice", text="flaky tests passed on a rerun: " + ", ".join(info["flaky"][:5])
+        )
+    return result, info
+
+
+def scan_for_secrets(project: Project, cwd: Path, base: str, ref: str = "HEAD") -> list[Any]:
+    """Possible secrets in the lines ``base...ref`` adds ([] when the scan is off)."""
+    cfg = project.cfg
+    if not cfg.secrets.scan:
+        return []
+    from forge import secretscan
+
+    # Commit by commit, not only the net diff: a secret that one commit adds
+    # and a later one removes is still in the history that gets merged or pushed.
+    try:
+        commits = gitops.out(cwd, "rev-list", "--reverse", f"{base}..{ref}").split()
+    except gitops.GitError:
+        return []
+    hits: list[Any] = []
+    seen: set[tuple[str, int, str]] = set()
+    for commit in commits[-SECRET_SCAN_COMMITS:]:
+        parent = f"{commit}^"
+        if not gitops.ok(cwd, "rev-parse", "--verify", "--quiet", parent):
+            continue
+        try:
+            found = secretscan.scan_diff(cwd, parent, commit, allow=cfg.secrets.allow)
+        except gitops.GitError:
+            continue
+        for hit in found:
+            key = (hit.file, hit.line, hit.kind)
+            if key not in seen:
+                seen.add(key)
+                hits.append(hit)
+    return hits
+
+
+def tests_first(
+    project: Project, bead: Bead, cwd: Path, base: str, *, session: str = ""
+) -> tuple[Result | None, str]:
+    """The proof that the bead's tests came first: on the base commit, with
+    only the new test files added, the tests must fail.
+
+    Returns (a refusal or None, a sentence for the handoff note).
+    """
+    from forge import testsfirst
+
+    cfg, store = project.cfg, project.store
+    proof = testsfirst.prove(
+        cwd,
+        base,
+        patterns=cfg.tests.patterns,
+        command=cfg.tests.command,
+        timeout=parse_duration(cfg.tests.timeout),
+        scratch=cfg.state_dir / "tmp",
+    )
+    store.set_bead_state(
+        bead.id, tests_first={"status": proof.status, "tests": proof.tests, "detail": proof.detail}
+    )
+    store.event(
+        "check",
+        bead=bead.id,
+        what="tests-first",
+        status=proof.status,
+        passed=proof.status == "proved",
+        tests=proof.tests or None,
+        session=session or None,
+    )
+    text = testsfirst.describe(proof)
+    if cfg.tests.first == "require" and proof.status in ("not-proved", "no-tests"):
+        why = (
+            "Write a test that fails without your change, commit it, and run forge handoff again."
+            if proof.status == "not-proved"
+            else "Add a test for what the bead asks, commit it, and run forge handoff again. "
+            'If the bead really cannot be tested, run: forge park "<why>"'
+        )
+        return Result.fail(
+            f"{bead.id} was not handed off. {text} {why}", 2, bead=bead.id, tests_first=proof.status
+        ), ""
+    return None, f" Tests first: {proof.status}."
+
+
+def file_broken_main(project: Project, base: str, result: GateResult, context: str) -> Bead:
+    """The open bug for a base branch that fails the gate; filed if there is none."""
+    bug = find_broken_main_bug(project)
+    if bug is not None:
+        return bug
+    first = next((line for line in context.splitlines() if line.strip()), "")
+    return project.tracker.create(
+        f"{base} fails the gate: {first.split(': ', 1)[-1][:80]}",
+        issue_type="bug",
+        description=(
+            f"`{result.command}` fails on {base} at {result.sha[:9]}.\n\n"
+            f"{context.strip()}\n\n"
+            f"End of the gate output:\n\n{result.tail}"
+        ),
+        acceptance=f"The gate passes on {base}.",
+        labels=[LABEL_BROKEN_MAIN, "tier:standard"],
+        assignee=project.cfg.agents.coder,
+        priority=0,
+    )
 
 
 def find_broken_main_bug(project: Project) -> Bead | None:
@@ -423,21 +574,9 @@ def resolve_block(
             bead=bead.id,
             base_passes=True,
         )
-    bug = find_broken_main_bug(project)
-    if bug is None:
-        bug = project.tracker.create(
-            f"{base} fails the gate: {what.strip()[:80]}",
-            issue_type="bug",
-            description=(
-                f"`{result.command}` fails on {base} at {result.sha[:9]}.\n\n"
-                f"Reported while working on {bead.id}: {what.strip()}\n\n"
-                f"End of the gate output:\n\n{result.tail}"
-            ),
-            acceptance=f"The gate passes on {base}.",
-            labels=[LABEL_BROKEN_MAIN, "tier:standard"],
-            assignee=project.cfg.agents.coder,
-            priority=0,
-        )
+    bug = file_broken_main(
+        project, base, result, f"Reported while working on {bead.id}: {what.strip()}"
+    )
     if bug.id != bead.id and all(d.id != bug.id for d in bead.dependencies):
         project.tracker.add_dep(bead.id, bug.id)
     transition(

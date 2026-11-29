@@ -305,6 +305,12 @@ def conclude_judge(project: Project, bead: Bead, *, session: str = "") -> str:
         session=session,
     )
     store.set_bead_state(bead.id, disputed=False)
+    # Each confirmed finding becomes a short rule the coder reads from now on.
+    from forge import lessons
+
+    learned = lessons.record_review(cfg, bead.id, review)
+    if learned:
+        store.event("notice", bead=bead.id, text=f"{len(learned)} lesson(s) recorded")
     actions.promote(project, project.tracker.show(bead.id), f"review round {review.round} failed")
     return "returned"
 

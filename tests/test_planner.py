@@ -362,3 +362,102 @@ def test_a_planner_with_no_usable_plan_is_retried_once_then_parked(h: Harness) -
     assert "Planner gave no usable plan" in got.notes
     assert [c["role"] for c in h.engines.calls()] == ["planner", "planner"]
     assert actions.status(h.project).ok
+
+
+# ---- regressions from the milestone 5-7 review ------------------------------------------------
+
+
+def test_a_rejected_plan_is_replaced_by_the_planners_next_answer(h: Harness) -> None:
+    epic = start_epic(h, child("a"), child("b"))
+    assert planner.reject(h.project, epic.id, "Three pieces, please.").ok
+    assert planner.load(h.project, epic.id) is None  # the old plan is set aside
+    assert len(list(h.project.store.bead_dir(epic.id).glob("plan-replaced-*.json"))) == 1
+    h.engines.plan(
+        {
+            "match": {"role": "planner"},
+            "steps": [{"result": {"structured": plan(child("c"), child("d"), child("e"))}}],
+        },
+    )
+    h.run()
+    new = planner.load(h.project, epic.id)
+    assert new is not None and [c["key"] for c in new["children"]] == ["c", "d", "e"]
+    assert h.show(epic.id).loop == "plan-review"
+
+
+def test_pieces_made_by_an_interrupted_approve_do_not_start_and_die_with_a_rejected_plan(
+    h: Harness,
+) -> None:
+    epic = start_epic(h, child("a"), child("b"))
+    real = h.project.tracker.create
+    calls = {"n": 0}
+
+    def flaky(*args, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("bd is locked")
+        return real(*args, **kw)
+
+    h.project.tracker.create = flaky  # type: ignore[method-assign]
+    with pytest.raises(OSError):
+        planner.approve(h.project, epic.id)
+    h.project.tracker.create = real  # type: ignore[method-assign]
+    (early,) = [k for k in h.project.tracker.list(parent=epic.id) if "forge:planned" in k.labels]
+    h.engines.plan({"match": {"role": "coder"}, "steps": piece("a")})
+    before = len(h.engines.calls())
+    h.run()
+    assert len(h.engines.calls()) == before  # the plan is not approved: nothing starts
+    assert h.show(early.id).loop is None
+    assert planner.reject(h.project, epic.id, "Start over.").ok
+    assert h.show(early.id).status == "closed"
+    assert h.project.store.bead_state(epic.id)["children"] == {}
+
+
+def test_an_epic_does_not_integrate_around_a_piece_that_was_closed_by_hand(h: Harness) -> None:
+    from forge.beads import Update
+
+    epic = start_epic(h, child("a"), child("b"))
+    planner.approve(h.project, epic.id)
+    kids = {k.title.split()[-1]: k for k in h.project.tracker.list(parent=epic.id)}
+    h.project.tracker.update(kids["b"].id, Update(status="closed", note="closed by hand"))
+    h.engines.plan(
+        {"match": {"role": "coder", "bead": kids["a"].id}, "steps": piece("a")},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run(merge=True)
+    got = h.show(epic.id)
+    assert (got.loop, got.assignee) == ("parked", "sam"), h.log()
+    assert "a piece of the plan is missing" in got.notes
+    assert f"{kids['b'].id} (b) was closed without being merged" in got.notes
+    assert not (h.project.cfg.primary / "a.txt").exists()  # nothing reached main
+    assert all(c["role"] != "reviewer" for c in h.engines.calls())
+
+
+def test_too_many_pieces_is_refused() -> None:
+    with pytest.raises(PlanError, match="too fine a split"):
+        validate(plan(*[child(f"k{i}") for i in range(13)]))
+
+
+def test_an_epic_branch_checked_out_elsewhere_is_not_moved_under_that_worktree(
+    h: Harness, tmp_path: Path
+) -> None:
+    from forge import mergequeue
+
+    epic = start_epic(h, child("a"), child("b"))
+    planner.approve(h.project, epic.id)
+    kids = {k.title.split()[-1]: k for k in h.project.tracker.list(parent=epic.id)}
+    primary = h.project.cfg.primary
+    elsewhere = tmp_path / "elsewhere"
+    git(primary, "worktree", "add", "-q", str(elsewhere), f"epic/{epic.id}")
+    (elsewhere / "scratch.txt").write_text("someone is working here\n")
+    h.engines.plan({"match": {"role": "coder", "bead": kids["a"].id}, "steps": piece("a")})
+    h.run(merge=True)
+    a = h.show(kids["a"].id)
+    assert a.loop == "merge-wait", h.log()  # it waits; the branch was not moved
+    assert "with uncommitted changes" in h.log()
+    (elsewhere / "scratch.txt").unlink()
+    outcome = mergequeue.merge_one(h.project, a)
+    assert outcome.status == "merged", outcome
+    # the worktree was detached first, so its files do not silently fall behind
+    assert git(elsewhere, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert git(elsewhere, "status", "--porcelain") == ""
+    assert "a.txt" in git(primary, "ls-tree", "--name-only", f"epic/{epic.id}")
