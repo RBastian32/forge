@@ -92,6 +92,13 @@ Ralph has run on local Qwen models through a tunnel on port 11435. Copies of the
 ### Safety of unattended sessions
 Today every engine runs with permission checks turned off. Keep the sessions unattended, but narrow what they can reach: use Claude Code's sandbox and a settings file with deny rules (as `~/.claude-local/settings.json` does for the local model), confine each session to its worktree plus the bd database, and never pass secrets (`TELEGRAM_*`, other tokens) into a session's environment. `GH_TOKEN` is the one exception, and only in `pr` mode.
 
+### Where this is going: a full app
+I want forge to become a full app eventually: a desktop or web interface where I can see every agent, bead, review and cost live, refine and assign beads, answer judge questions, and approve merges without a terminal. Don't build the app now. Build the CLI so that an app can sit on top of it later without a rewrite:
+- Keep the core (state machine, dispatcher, routing, engines, findings, stats) in a library with a clean Python API. The CLI is one thin front end on it, and an app will be another.
+- Give every command a `--json` output, and have the dispatcher write a structured event stream (session started, tool call, state change, finding, ruling, cost, rate limit) that a UI can follow live.
+- Keep all state in bd and in files under `.forge/`, never only in the memory of one process, so that a second front end can read it.
+- Write down in docs/ARCHITECTURE.md how an app would connect: what it reads, what it calls, and which actions need my approval.
+
 ## Where you run, and boundaries
 - You run in a cloud session while I'm travelling, so I can't answer questions. My Mac paths (`~/loop-engineering`, `~/projects/sandbox`, `~/.local/bin`, `~/.claude-local`) don't exist where you are. Clone loop-engineering from GitHub to read it, and use the copies in `docs/evidence/` for the rest. Keep the Mac paths as configurable defaults in the code, because forge will run on my Mac.
 - Work on the branch `build/forge` of this repository. Commit at the end of each milestone and push that branch, so the work survives if the session pauses at a usage limit. Don't push to `main`, don't open or merge pull requests, and don't push to any other repository. I'll review and merge when I'm back.
