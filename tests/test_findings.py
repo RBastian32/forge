@@ -162,3 +162,35 @@ def test_the_schemas_require_every_key_so_strict_engines_accept_them() -> None:
 
     check(findings.REVIEW_SCHEMA)
     check(findings.RULINGS_SCHEMA)
+
+
+def test_an_id_borrowed_for_a_finding_in_another_file_does_not_count_as_unfixed() -> None:
+    first = judged_first_round()
+    second = apply_policy(
+        review(
+            item(file="totally_other.py", line=900, refers_to="r1-1", title="borrowed id"),
+            round_no=2,
+        ),
+        first,
+        {"a.py": [(10, 12)]},
+    )
+    (f,) = second.findings
+    assert not f.proposed and f.refers_to == "" and "new in a later round" in f.demoted
+
+
+def test_a_follow_up_ruling_without_a_bead_stays_on_the_list(tmp_path: Path) -> None:
+    r = apply_policy(review(item()), None, None)
+    apply_rulings(r, {"rulings": [{"id": "r1-1", "ruling": "follow_up", "reason": "later"}]})
+    findings.save(tmp_path, r)
+    assert [f.id for f in findings.non_blocking_list(tmp_path)] == ["r1-1"]
+    r.findings[0].follow_up = "tst-9"
+    findings.save(tmp_path, r)
+    assert findings.non_blocking_list(tmp_path) == []
+
+
+def test_a_superseded_review_is_set_aside_not_deleted(tmp_path: Path) -> None:
+    findings.save(tmp_path, judged_first_round())
+    assert findings.supersede(tmp_path, 1) is True
+    assert findings.load(tmp_path, 1) is None and findings.load_all(tmp_path) == []
+    assert len(list(tmp_path.glob("superseded-r1-*.json"))) == 1
+    assert findings.supersede(tmp_path, 1) is False

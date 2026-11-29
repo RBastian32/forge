@@ -32,6 +32,7 @@ STATES: tuple[str, ...] = (
     "escalated",  # a spec question for the human
     "parked",  # needs the human for another reason
     "blocked",  # the base branch fails the gate
+    "planning",  # an epic waits for, or is in, a planner session
     "plan-review",  # an epic's plan waits for the human
     "planned",  # an epic whose children are being built
     "done",
@@ -52,6 +53,7 @@ WAITING_ON: dict[str, str] = {
     "escalated": "human",
     "parked": "human",
     "blocked": "coder",
+    "planning": "planner",
     "plan-review": "human",
     "planned": "forge",
     "done": "nobody",
@@ -130,7 +132,7 @@ RULES: tuple[Rule, ...] = (
             ("coder", ("coding", "returned", "rebase", NEW)),
             ("reviewer", ("review", "rebased", "merge-wait")),
             ("judge", ("judge",)),
-            ("planner", ("planned", "plan-review")),
+            ("planner", ("planning", "planned", "plan-review")),
         )
     ),
     Rule(
@@ -230,13 +232,30 @@ RULES: tuple[Rule, ...] = (
     ),
     # ---- epics ----
     Rule(
+        "plan-request",
+        (NEW, "plan-review", "parked"),
+        (HUMAN, FORGE),
+        "planning",
+        "planner",
+        status="open",
+        note="Planning requested. {reason}",
+    ),
+    Rule(
         "plan-submitted",
-        (NEW, "plan-review"),
+        ("planning",),
         (FORGE,),
         "plan-review",
         "human",
         status="open",
         note="Plan ready for {human}: {reason}",
+    ),
+    Rule(
+        "plan-single",
+        ("planning",),
+        (FORGE,),
+        "coding",
+        "coder",
+        note="The planner keeps this as one bead: {reason}",
     ),
     Rule(
         "plan-approved",
@@ -326,8 +345,13 @@ def plan(
     target = rule.target
     assignee_role = rule.assignee
     if target == PASS:
-        target = "merge-wait" if cfg.ship.mode == "local" else "merge"
-        assignee_role = "reviewer" if cfg.ship.mode == "local" else "human"
+        # In local mode forge merges itself. A bead whose base is not the
+        # project's base (a planned child of an epic) merges into that branch
+        # locally in every mode; only the epic itself becomes a pull request.
+        own_base = bead.metadata.get("forge.base") or cfg.project.base
+        local = cfg.ship.mode == "local" or own_base != cfg.project.base
+        target = "merge-wait" if local else "merge"
+        assignee_role = "reviewer" if local else "human"
     new_round = bead.round + rule.round_change
     assignee = bead.assignee if assignee_role == "keep" else cfg.agent_name(assignee_role)
 

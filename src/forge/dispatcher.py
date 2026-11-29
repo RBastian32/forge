@@ -23,7 +23,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from forge import actions, brief, engines, findings, gitops, ratelimit, review, sandbox
+from forge import (
+    actions,
+    brief,
+    engines,
+    findings,
+    gitops,
+    mergequeue,
+    ratelimit,
+    review,
+    sandbox,
+)
 from forge.api import Project
 from forge.beads import Bead, StaleGuard, TrackerBusy, TrackerError, Update, sort_key
 from forge.config import TIERS, Route, parse_duration
@@ -106,15 +116,17 @@ class Dispatcher:
         self._preflight: dict[tuple[str, str], tuple[float, str]] = {}
         self.stop = threading.Event()
         self.running: dict[str, Job] = {}  # by slot
-        self.done: queue.Queue[tuple[Job, SessionResult | BaseException]] = queue.Queue()
+        self.done: queue.Queue[tuple[Job, Any]] = queue.Queue()
         self._said: dict[str, float] = {}
         self._counter = 0
         self._next_wake: float | None = None
         self._tokens: tuple[float, float] = (0.0, 0.0)
         self._bd_down = False
+        self._loop_error = ""
         self._lock_fh: Any = None
         self.sessions_started = 0
         self.session_cap = 0  # 0: no cap on the number of sessions to start
+        self.hold_merges = False  # leave passed beads in the merge queue
         self.started_at = clock()
 
     # ---- talking ---------------------------------------------------------------
@@ -176,7 +188,16 @@ class Dispatcher:
         try:
             self.session_cap = max_sessions
             while not self.stop.is_set():
-                did = self.tick()
+                try:
+                    did = self.tick()
+                    self._loop_error = ""
+                except Exception as exc:  # noqa: BLE001 - the loop must outlive any one error
+                    did = 0
+                    self._loop_error = repr(exc)
+                    if self.say_once(
+                        f"loop:{exc!r}", f"error in the dispatcher loop: {exc!r}", every=300
+                    ):
+                        self.store.event("notice", text=f"dispatcher error: {exc!r}")
                 if did:
                     continue
                 if once and not self.running:
@@ -184,7 +205,10 @@ class Dispatcher:
                 self.wait()
         finally:
             self.shutdown()
-        return 130 if self.stop.is_set() else 0
+        if self.stop.is_set():
+            return 130
+        # A single pass that could not even read the beads did not succeed.
+        return 75 if once and (self._bd_down or self._loop_error) else 0
 
     def startup_line(self) -> str:
         cfg = self.cfg
@@ -263,6 +287,8 @@ class Dispatcher:
             moved = 0
         if moved:
             return did + moved
+        if not self.stop.is_set():
+            did += self.start_merge(beads)
         if allow_start and not self.stop.is_set():
             did += self.schedule(beads, ready)
         self.write_run_state()
@@ -294,6 +320,7 @@ class Dispatcher:
                     actions.transition(
                         self.project, bead, "rereview", "forge", reason="reassigned by the human"
                     )
+                    findings.supersede(self.store.bead_dir(bead.id), review.current_round(bead))
                     self.store.set_bead_state(bead.id, review_misses=0, crashes=0)
                     moved += 1
                 else:
@@ -303,8 +330,88 @@ class Dispatcher:
         return moved
 
     def code_step(self, bead: Bead, state: str) -> int:
-        """Hook for states handled entirely in code (merge queue, rebase check)."""
+        """States handled entirely in code."""
+        if state == "rebased":
+            verdict = mergequeue.check_rebased(self.project, bead)
+            self.log(f"rebased  {bead.id}: {verdict}")
+            return 1
+        if state in ("review", "judge"):
+            # Findings or rulings that are already stored for this commit (a
+            # session submitted them and something failed afterwards, or the
+            # human submitted a file) are acted on without another session.
+            stored = findings.load(self.store.bead_dir(bead.id), review.current_round(bead))
+            head = str(self.store.bead_state(bead.id).get("head") or "")
+            if stored is None or not head or stored.head != head:
+                return 0
+            if state == "review":
+                verdict = review.conclude_review(self.project, bead)
+            elif stored.judged:
+                verdict = review.conclude_judge(self.project, bead)
+            else:
+                return 0
+            self.log(f"{state:<8} {bead.id}: {verdict} (from stored findings)")
+            return 0 if verdict == "missing" else 1
         return 0
+
+    def start_merge(self, beads: list[Bead]) -> int:
+        """Start the next merge, if none is running. Merges run one at a time
+        in their own thread, because the gate on the merged tree takes a while."""
+        if "merge" in self.running or self.hold_merges:
+            return 0
+        busy = {job.bead.id for job in self.running.values()}
+        for bead in mergequeue.queue_order(self.project, beads):
+            if bead.id in busy:
+                continue
+            base = actions.base_of(self.project, bead)
+            if base == self.cfg.project.base:
+                reason = mergequeue.primary_busy_reason(self.project, base)
+                if reason:
+                    self.say_once(f"primary:{reason}", f"merge    waiting: {reason}", every=600)
+                    continue
+            job = Job("merge", "forge", bead, actions.tier_of(bead), slot="merge")
+            job.started = self.clock()
+            self.running["merge"] = job
+            self.log(f"merge    {bead.id}: trial merge into {base} and gate")
+
+            def target(job: Job = job) -> None:
+                try:
+                    outcome: Any = mergequeue.merge_one(self.project, job.bead)
+                except BaseException as exc:  # noqa: BLE001 - reported by the main loop
+                    outcome = exc
+                self.done.put((job, outcome))
+
+            threading.Thread(target=target, name=f"merge-{bead.id}", daemon=True).start()
+            return 1
+        return 0
+
+    def finish_merge(self, job: Job, outcome: Any) -> None:
+        bead = job.bead
+        if isinstance(outcome, BaseException):
+            self.log(f"merge    {bead.id}: error: {outcome!r}")
+            failures = int(self.store.bead_state(bead.id).get("merge_errors", 0)) + 1
+            self.store.set_bead_state(bead.id, merge_errors=failures)
+            if failures >= self.cfg.session.max_failures:
+                self.store.set_bead_state(bead.id, merge_errors=0)
+                self.park(
+                    self.tracker.show(bead.id), f"the merge failed {failures} times: {outcome}"
+                )
+                self.notify(
+                    f"{bead.id} parked: the merge keeps failing ({outcome})",
+                    sound=True,
+                    bead=bead.id,
+                )
+            return
+        self.log(f"merge    {bead.id}: {outcome.status}: {outcome.detail}")
+        if outcome.status == "merged":
+            self.store.set_bead_state(bead.id, merge_errors=0)
+        elif outcome.status == "parked":
+            self.notify(
+                f"{bead.id} parked: cannot merge ({outcome.detail})", sound=True, bead=bead.id
+            )
+        elif outcome.status == "busy":
+            self.say_once(
+                f"primary:{outcome.detail}", f"merge    waiting: {outcome.detail}", every=600
+            )
 
     # ---- choosing jobs ---------------------------------------------------------------
     def job_for(self, bead: Bead, ready: set[str]) -> Job | None:
@@ -406,21 +513,22 @@ class Dispatcher:
         return f"{stamp}-{self._counter:03d}-{job.role}-{job.bead.id}"
 
     def start(self, job: Job) -> bool:
+        """Prepare and start one session. Whatever goes wrong while preparing
+        (git, bd, a file that cannot be written) is counted against the bead,
+        never allowed to stop the loop."""
+        try:
+            return self._start(job)
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            if self.running.get(job.slot) is job:
+                self.running.pop(job.slot)
+            self.say_once(f"prepare:{job.bead.id}", f"cannot start {job.bead.id}: {exc}")
+            self._prepare_failed(job, str(exc) or repr(exc))
+            return False
+
+    def _start(self, job: Job) -> bool:
         cfg = self.cfg
         job.session_id = self.new_session_id(job)
-        try:
-            ctx = self.prepare(job)
-        except (
-            gitops.GitError,
-            TrackerError,
-            InvalidTransition,
-            StaleGuard,
-            OSError,
-            PrepareError,
-        ) as exc:
-            self.say_once(f"prepare:{job.bead.id}", f"cannot start {job.bead.id}: {exc}")
-            self._prepare_failed(job, str(exc))
-            return False
+        ctx = self.prepare(job)
         assert job.worktree is not None
         # After prepare(): claiming a new bead already moved it to "coding".
         job.state_before = state_of(job.bead)
@@ -517,6 +625,10 @@ class Dispatcher:
             self.done.put((job, outcome))
 
         threading.Thread(target=target, name=job.session_id, daemon=True).start()
+        # Only now is the start a success: the counter of failed starts is
+        # cleared here and nowhere earlier.
+        if self.store.bead_state(job.bead.id).get("prepare_failures"):
+            self.store.set_bead_state(job.bead.id, prepare_failures=0)
         return True
 
     def _prepare_failed(self, job: Job, why: str) -> None:
@@ -585,13 +697,19 @@ class Dispatcher:
     def save_stray_work(self, worktree: Path) -> None:
         """Commit whatever an earlier session left uncommitted, on its own
         branch, before the worktree is switched to another bead."""
+        # A rebase or merge a session left half-done is abandoned first; the
+        # branch's own commits are untouched by that.
+        for unfinished in ("rebase", "merge", "cherry-pick"):
+            if gitops.git(worktree, unfinished, "--abort", check=False).returncode == 0:
+                self.log(f"abandoned an unfinished {unfinished} in {worktree.name}")
         if not gitops.dirty_files(worktree, untracked=True):
             return
         branch = gitops.current_branch(worktree)
         if branch == "HEAD":
-            gitops.git(worktree, "reset", "--quiet", "--hard")
-            gitops.git(worktree, "clean", "-fdq")
-            return
+            # Detached: there is no branch to keep the work on, so make one.
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock()))
+            branch = f"forge/rescued-{worktree.name}-{stamp}"
+            gitops.git(worktree, "checkout", "--quiet", "-b", branch)
         gitops.git(worktree, "add", "-A")
         gitops.git(
             worktree,
@@ -631,7 +749,7 @@ class Dispatcher:
         if state_of(bead) in (NEW, "blocked"):
             actions.transition(self.project, bead, "claim", "forge", session=job.session_id)
             job.bead = self.tracker.show(bead.id)
-        self.store.set_bead_state(bead.id, slot=job.slot, branch=branch, prepare_failures=0)
+        self.store.set_bead_state(bead.id, slot=job.slot, branch=branch)
         job.worktree = worktree
         note = str(saved.get("session_note") or "")
         if saved.get("session_note"):
@@ -666,7 +784,6 @@ class Dispatcher:
         if job.kind == "review" and not saved.get(f"review_started_r{bead.round}"):
             self.tracker.update(bead.id, Update(note=f"Review round {bead.round} started"))
             self.store.set_bead_state(bead.id, **{f"review_started_r{bead.round}": True})
-        self.store.set_bead_state(bead.id, prepare_failures=0)
         job.worktree = worktree
         return brief.Context(
             role=job.role,
@@ -688,10 +805,12 @@ class Dispatcher:
             self._finish_safely(job, result)
             count += 1
 
-    def _finish_safely(self, job: Job, result: SessionResult | BaseException) -> None:
+    def _finish_safely(self, job: Job, result: Any) -> None:
         self.running.pop(job.slot, None)
         try:
-            if isinstance(result, BaseException):
+            if job.kind == "merge":
+                self.finish_merge(job, result)
+            elif isinstance(result, BaseException):
                 self.log(
                     f"error    {job.slot:<8} {job.bead.id} the session runner failed: {result!r}"
                 )
@@ -1032,8 +1151,8 @@ class Dispatcher:
                     "role": job.role,
                     "kind": job.kind,
                     "tier": job.tier,
-                    "label": job.route.label(),
-                    "effort": job.route.effort,
+                    "label": job.choice.route.label() if job.choice and job.choice.route else "",
+                    "effort": job.choice.route.effort if job.choice and job.choice.route else "",
                     "started": now_iso(job.started),
                     "pgid": job.pgid,
                     "worktree": str(job.worktree),

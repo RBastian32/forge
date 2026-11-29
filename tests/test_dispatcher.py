@@ -68,16 +68,20 @@ class Harness:
         self.lines: list[str] = []
         self.notes: list[tuple[str, bool]] = []
 
-    def dispatcher(self, **kw) -> Dispatcher:
-        return Dispatcher(
+    def dispatcher(self, *, merge: bool = False, **kw) -> Dispatcher:
+        """Merges are held unless a test asks for them, so that tests about
+        coding and review can look at the bead before it is merged."""
+        d = Dispatcher(
             self.project,
             log=self.lines.append,
             notify=lambda text, sound=False, bead="": self.notes.append((text, sound)),
             **kw,
         )
+        d.hold_merges = not merge
+        return d
 
-    def run(self, **kw) -> Dispatcher:
-        d = self.dispatcher()
+    def run(self, *, merge: bool = False, **kw) -> Dispatcher:
+        d = self.dispatcher(merge=merge)
         assert d.run(once=True, **kw) == 0
         return d
 
@@ -1016,6 +1020,405 @@ def test_simplify_is_off_by_default_and_can_be_turned_on_per_tier(repo: Path, en
     engines.plan({"match": {"role": "coder"}, "steps": [{"say": "x"}]})
     h.run(max_sessions=2)
     prompts = {c["bead"]: c["argv"][1] for c in engines.calls()}
+    assert set(prompts) == {"tst-001", "tst-002"}, h.log()
     standard, hard = prompts["tst-001"], prompts["tst-002"]
     assert "run `/simplify` on your diff" in standard
     assert "/simplify" not in hard
+
+
+# ---- the merge queue (local mode) ----------------------------------------------------------
+
+
+def full_plan(h: Harness, *extra: dict) -> None:
+    """Every bead: one coder session that commits a file named after the bead,
+    and a reviewer with no findings."""
+    h.engines.plan(
+        *extra,
+        {
+            "match": {"role": "coder"},
+            "steps": [{"run": ["sh", "-c", COMMIT_OWN_FILE]}, {"run": HANDOFF}],
+        },
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+
+
+COMMIT_OWN_FILE = (
+    'echo "work for $FORGE_BEAD" > "$FORGE_BEAD.txt" && git add -A && '
+    'git commit -q -m "[$FORGE_BEAD] work"'
+)
+
+
+def test_a_passed_bead_is_merged_into_main_closed_and_given_to_the_human(h: Harness) -> None:
+    bead = h.bead()
+    full_plan(h)
+    h.run(merge=True)
+    got = h.show(bead.id)
+    assert (got.loop, got.status, got.assignee) == ("accept", "closed", "sam")
+    primary = h.project.cfg.primary
+    assert (primary / f"{bead.id}.txt").read_text() == f"work for {bead.id}\n"
+    subject = git(primary, "log", "-1", "--format=%s")
+    assert subject == f"Merge feat/add-a-greeting-{bead.id}: Add a greeting [{bead.id}]"
+    assert len(git(primary, "log", "-1", "--format=%P").split()) == 2  # a real merge commit
+    assert "Merged into main." in got.notes and "merged as" in got.notes
+    (event,) = h.events("merge")
+    assert event["bead"] == bead.id and event["base"] == "main"
+    assert event["sha"] == git(primary, "rev-parse", "HEAD")
+    # the branch is gone and the coder worktree is free for the next bead
+    assert f"feat/add-a-greeting-{bead.id}" not in git(primary, "branch", "--list")
+    assert [e["where"] for e in h.events("gate")] == ["handoff", "merge"]
+
+
+def test_two_beads_from_parallel_slots_merge_one_after_the_other(h: Harness) -> None:
+    first, second = h.bead("First thing"), h.bead("Second thing")
+    full_plan(h)
+    h.run(merge=True)
+    assert h.show(first.id).loop == "accept" and h.show(second.id).loop == "accept"
+    primary = h.project.cfg.primary
+    assert (primary / f"{first.id}.txt").exists() and (primary / f"{second.id}.txt").exists()
+    merges = git(primary, "log", "--merges", "--format=%s").splitlines()
+    assert len(merges) == 2
+    assert git(primary, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_conflict_sends_the_bead_back_for_a_rebase_and_then_merges_without_a_new_review(
+    h: Harness,
+) -> None:
+    first, second = h.bead("First thing", priority=1), h.bead("Second thing", priority=2)
+    same_file = (
+        'echo "line from $FORGE_BEAD" > shared.txt && git add -A && '
+        'git commit -q -m "[$FORGE_BEAD] shared"'
+    )
+    rebase = (
+        "git rebase main >/dev/null 2>&1 || "
+        '{ echo "both lines" > shared.txt; git add -A; GIT_EDITOR=true git rebase --continue; }'
+    )
+    h.engines.plan(
+        {
+            "match": {"role": "coder", "n": 1},
+            "steps": [{"run": ["sh", "-c", same_file]}, {"run": HANDOFF}],
+        },
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+        {
+            "match": {"role": "coder", "n": 2},
+            "steps": [{"run": ["sh", "-c", rebase]}, {"run": HANDOFF}],
+        },
+    )
+    h.run(merge=True)
+    both = [h.show(first.id), h.show(second.id)]
+    assert [b.loop for b in both] == ["accept", "accept"], h.log()
+    # Either may reach the queue first; the other one conflicts and comes back.
+    (got,) = [b for b in both if "Rebase needed:" in b.notes]
+    assert "conflicts with main in: shared.txt" in got.notes
+    assert "The rebase did not change the diff" not in got.notes  # the diff did change
+    assert "Review round 1 resumed. The rebase changed the diff." in got.notes
+    assert (h.project.cfg.primary / "shared.txt").read_text() == "both lines\n"
+    coder_calls = [c for c in h.engines.calls() if c["bead"] == got.id and c["role"] == "coder"]
+    rebase_prompt = coder_calls[1]["argv"][1]
+    assert "no longer merges cleanly into `main`" in rebase_prompt
+    assert "The merge was not possible" in rebase_prompt
+    assert got.round == 1  # a rebase is not a new review round
+
+
+def run_until(h: Harness, bead_id: str, state: str, *, rounds: int = 400):
+    """Tick a dispatcher until the bead reaches ``state`` with nothing merging."""
+    import time
+
+    d = h.dispatcher()
+    d.acquire_lock()
+    try:
+        for _ in range(rounds):
+            d.tick()
+            if h.show(bead_id).loop == state and "merge" not in d.running:
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"{bead_id} never reached {state}: {h.log()}")
+    finally:
+        d.shutdown()
+
+
+def test_a_clean_rebase_goes_straight_back_to_the_merge_queue(h: Harness, repo: Path) -> None:
+    """main moves, the branch is rebased with the same diff: no second review."""
+    from forge import actions, mergequeue
+
+    from conftest import commit_file
+
+    bead = h.bead()
+    full_plan(h)
+    (repo / "README.md").write_text("# demo\n\nheld by hand so the merge waits\n")
+    h.run(merge=True)  # coded and reviewed; the dirty primary keeps it in merge-wait
+    assert h.show(bead.id).loop == "merge-wait"
+    git(repo, "checkout", "--", "README.md")
+    commit_file(repo, "unrelated.txt", "x\n", "main moves on")
+    actions.transition(h.project, bead.id, "need-rebase", "forge", reason="asked by the test")
+    worktree = h.project.cfg.coder_worktrees()[0]
+    git(worktree, "rebase", "-q", "main")
+    assert actions.handoff(h.project, bead.id, cwd=worktree).ok
+    assert h.show(bead.id).loop == "rebased"
+    assert mergequeue.check_rebased(h.project, h.show(bead.id)) == "pass"
+    got = h.show(bead.id)
+    assert got.loop == "merge-wait" and got.round == 1
+    assert "The rebase did not change the diff; no new review needed." in got.notes
+    reviews = [c for c in h.engines.calls() if c["role"] == "reviewer"]
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "accept"
+    assert len([c for c in h.engines.calls() if c["role"] == "reviewer"]) == len(reviews)
+
+
+def test_the_gate_failing_only_on_the_merged_tree_sends_the_bead_back(
+    h: Harness, repo: Path
+) -> None:
+    """The branch passes the gate alone, but not once merged with what main
+    has gained meanwhile (the gate here is `test ! -f FAIL`)."""
+    from forge import mergequeue
+
+    from conftest import commit_file
+
+    bead = h.bead()
+    full_plan(h)
+    (repo / "README.md").write_text("# demo\n\nheld by hand so the merge waits\n")
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "merge-wait"
+    git(repo, "checkout", "--", "README.md")
+    main_before = git(repo, "rev-parse", "HEAD")
+    # Make the merged tree fail without touching the branch: the gate now also
+    # forbids the file the branch adds.
+    stricter = (
+        (repo / "forge.toml")
+        .read_text()
+        .replace('gate = "test ! -f FAIL"', f'gate = "test ! -f FAIL && test ! -f {bead.id}.txt"')
+    )
+    commit_file(repo, "forge.toml", stricter, "a stricter gate on main")
+    main_before = git(repo, "rev-parse", "HEAD")
+    project = Project.for_config(config_mod.load(repo / "forge.toml"), tracker=h.project.tracker)
+    outcome = mergequeue.merge_one(project, project.tracker.show(bead.id))
+    assert outcome.status == "gate-failed", outcome
+    got = project.tracker.show(bead.id)
+    assert (got.loop, got.assignee) == ("rebase", "Ralph")
+    assert "fails once it is merged with main" in got.notes
+    assert git(repo, "rev-parse", "HEAD") == main_before  # main did not move
+
+
+def test_a_busy_primary_checkout_makes_the_queue_wait(h: Harness, repo: Path) -> None:
+    bead = h.bead()
+    full_plan(h)
+    (repo / "README.md").write_text("# demo\n\nedited by hand, not committed\n")
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "merge-wait"
+    assert "merge    waiting: the primary checkout has modified tracked files: README.md" in h.log()
+    git(repo, "checkout", "--", "README.md")
+    git(repo, "checkout", "-q", "-b", "scratch")
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "merge-wait"
+    assert "the primary checkout is on scratch, not main" in h.log()
+    git(repo, "checkout", "-q", "main")
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "accept"
+
+
+def test_changes_under_beads_and_forge_do_not_block_a_merge(h: Harness, repo: Path) -> None:
+    (repo / ".forge").mkdir(exist_ok=True)
+    (repo / ".forge" / "precedents.md").write_text("# Precedents\n")
+    git(repo, "add", "-f", ".forge/precedents.md")
+    git(repo, "commit", "-q", "-m", "track precedents")
+    (repo / ".forge" / "precedents.md").write_text("# Precedents\n\n- a new rule\n")
+    bead = h.bead()
+    full_plan(h)
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "accept"
+
+
+def test_a_branch_that_changed_after_review_is_not_merged(h: Harness, repo: Path) -> None:
+    from forge import mergequeue
+
+    bead = h.bead()
+    full_plan(h)
+    (repo / "README.md").write_text("# demo\n\nheld by hand so the merge waits\n")
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "merge-wait"
+    git(repo, "checkout", "--", "README.md")
+    worktree = h.project.cfg.coder_worktrees()[0]
+    (worktree / "sneaky.txt").write_text("added after the review\n")
+    git(worktree, "add", "-A")
+    git(worktree, "commit", "-q", "-m", "after review")
+    outcome = mergequeue.merge_one(h.project, h.show(bead.id))
+    assert outcome.status == "parked" and "changed after it was reviewed" in outcome.detail
+    assert h.show(bead.id).loop == "parked"
+    assert not (repo / "sneaky.txt").exists()
+
+
+# ---- regressions from the milestone 2-3 review ---------------------------------------------
+
+
+def test_a_limit_on_the_local_route_waits_too(h: Harness) -> None:
+    """A 429 from the local server must not start a session per tick."""
+    bead = h.bead(labels=["tier:trivial"])
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"replay": "claude-rate-limit.jsonl"}]})
+    d = h.dispatcher(router=local_router(h, up=True), clock=lambda: 1795836000.0)
+    d.router._clock = d.clock
+    assert d.run(once=True, max_sessions=6) == 0
+    # One try on the local model, one on the cloud route that stands in for it
+    # (which is limited as well in this test), and then it waits: not six.
+    calls = h.engines.calls()
+    assert len(calls) == 2
+    assert "ANTHROPIC_BASE_URL" in calls[0]["env"] and "ANTHROPIC_BASE_URL" not in calls[1]["env"]
+    assert h.sessions() == [] and h.show(bead.id).loop == "coding"
+    assert {e["provider"] for e in h.events("rate_limit")} == {"local", "claude"}
+    assert "waiting  " in h.log()
+
+
+def test_an_error_while_starting_a_session_does_not_stop_the_loop(h: Harness, monkeypatch) -> None:
+    from forge.engines.claude import ClaudeEngine
+
+    bad, good = h.bead("Cannot start", priority=0), h.bead("Fine", priority=1, labels=["tier:hard"])
+
+    real = ClaudeEngine.launch
+
+    def launch(self, spec):
+        if spec.bead == bad.id:
+            raise OSError(28, "No space left on device")
+        return real(self, spec)
+
+    monkeypatch.setattr(ClaudeEngine, "launch", launch)
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    for _ in range(3):  # the live loop retries on every pass; three failures park the bead
+        h.run()
+    assert "Handed off by Ralph" in h.show(good.id).notes  # the other bead was not held up
+    got = h.show(bad.id)
+    assert (got.loop, got.assignee) == ("parked", "sam")
+    assert "forge could not start a session" in got.notes and "No space left" in got.notes
+    assert any("could not start a session" in text and sound for text, sound in h.notes)
+
+
+def test_a_damaged_limits_file_is_ignored(h: Harness) -> None:
+    h.bead()
+    path = h.project.cfg.state_dir / "limits.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    for junk in (b'{"claude": "oops", "codex": {"until": "soon"}}', b"\xff\xfe\x00junk", b"[1, 2]"):
+        path.write_bytes(junk)
+        d = h.dispatcher()
+        assert d.limits.all_active() == {}
+        assert d.router.choose("coder", "standard").route is not None
+    h.run(max_sessions=1)
+    assert len(h.engines.calls()) == 1
+
+
+def test_a_single_pass_fails_when_bd_cannot_be_read(
+    bd_project: Project, engines: FakeEngines, tmp_path: Path, monkeypatch
+) -> None:
+    fail = tmp_path / "fail"
+    fail.write_text("50")
+    monkeypatch.setenv("FAKE_BD_FAIL", str(fail))
+    d = Harness(bd_project, engines).dispatcher()
+    assert d.run(once=True) == 75
+
+
+def test_stored_findings_are_acted_on_without_another_session(h: Harness) -> None:
+    """The reviewer submitted findings and then something failed: the next
+    pass concludes the review from the file instead of paying for a second one."""
+    from forge import review
+
+    bead = h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    h.run(max_sessions=1)
+    assert h.show(bead.id).loop == "review"
+    assert review.submit_findings(h.project, bead.id, NO_FINDINGS, reviewer="by hand").ok
+    h.run()
+    assert h.show(bead.id).loop == "merge-wait"
+    assert [c["role"] for c in h.engines.calls()] == ["coder"]
+
+
+def test_follow_ups_are_not_filed_twice_when_filing_fails_halfway(h: Harness, monkeypatch) -> None:
+    from forge import review
+
+    bead = h.bead()
+    review_plan(
+        h,
+        {
+            "match": {"role": "reviewer"},
+            "steps": review_with(
+                finding(title="First extra"), finding(title="Second extra", line=2)
+            ),
+        },
+        {"match": {"role": "judge"}, "steps": rule(("r1-1", "follow_up"), ("r1-2", "follow_up"))},
+    )
+    real = review.file_follow_up
+    calls = {"n": 0}
+
+    def flaky(project, bead, finding):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("bd is locked")
+        return real(project, bead, finding)
+
+    monkeypatch.setattr(review, "file_follow_up", flaky)
+    h.run()
+    monkeypatch.setattr(review, "file_follow_up", real)
+    h.run()
+    titles = sorted(b.title for b in h.project.tracker.list(labels=["forge:follow-up"]))
+    assert titles == ["First extra", "Second extra"]
+    assert h.show(bead.id).loop == "merge-wait"
+    assert [s["role"] for s in h.sessions()].count("judge") == 1
+
+
+def test_confirmed_findings_are_still_shown_after_a_park_and_a_plain_reassign(
+    repo: Path, engines
+) -> None:
+    from forge.beads import Update
+
+    h = harness_with(repo, engines, "\n[review]\nmax_rounds = 1\n")
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer"}, "steps": review_with(finding())},
+        {"match": {"role": "judge"}, "steps": rule(("r1-1", "blocks"))},
+        {"match": {"role": "coder", "n": 2}, "steps": [{"say": "looking"}]},
+    )
+    h.run()
+    assert h.show(bead.id).loop == "parked"
+    h.project.tracker.update(
+        bead.id, Update(assignee="Ralph", if_assignee="sam", note="sam: fix it")
+    )
+    h.run(max_sessions=1)
+    prompt = [c for c in engines.calls() if c["role"] == "coder"][1]["argv"][1]
+    assert "Review round 1 confirmed the findings below" in prompt
+    assert "**r1-1** [P0] `hello.txt:1`: Greets the wrong planet" in prompt
+    assert "sam: fix it" in prompt
+
+
+def test_work_left_in_a_detached_worktree_is_kept_on_a_rescue_branch(h: Harness) -> None:
+    cfg = h.project.cfg
+    worktree = cfg.coder_worktrees()[0]
+    git(cfg.primary, "worktree", "add", "-q", "--detach", str(worktree), "main")
+    (worktree / "precious.txt").write_text("not committed anywhere\n")
+    bead = h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    h.run(max_sessions=1)
+    rescued = [
+        b for b in git(cfg.primary, "branch", "--list", "forge/rescued-*").split() if b != "*"
+    ]
+    assert len(rescued) == 1
+    assert "precious.txt" in git(cfg.primary, "ls-tree", "--name-only", rescued[0])
+    assert "saved uncommitted work on forge/rescued-coder-1-" in h.log()
+    assert h.show(bead.id).loop == "review"
+
+
+def test_deciding_to_review_again_really_reviews_again(h: Harness) -> None:
+    from forge import actions
+
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {
+            "match": {"role": "judge"},
+            "steps": rule(("r1-1", "spec_question"), question="World or Mars?"),
+        },
+        {"match": {"role": "reviewer", "n": 2}, "steps": review_with()},
+    )
+    h.run()
+    assert h.show(bead.id).loop == "escalated"
+    assert actions.decide(h.project, bead.id, "The spec is fine; look again.", outcome="review").ok
+    h.run()
+    assert h.show(bead.id).loop == "merge-wait"
+    assert len([c for c in h.engines.calls() if c["role"] == "reviewer"]) == 2

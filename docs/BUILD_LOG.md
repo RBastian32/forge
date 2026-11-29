@@ -83,3 +83,26 @@ Built:
 - The `fw` engine (Claude Code on Fireworks, with `fw --check`) and `/simplify` as a per-tier option, both kept from loop-engineering (decisions D37, D38).
 
 Tests: 248 passing.
+
+### Milestones 2-3 review (fresh-context verifier) and fixes
+
+A second reviewer session probed milestones 2 and 3 and confirmed nine bugs. All are fixed, each with a regression test:
+- A limit reply from the local model was never waited on (the router skipped the limit check for that route), so a session started on every pass: the old loop's worst bug again, in one corner. Limits now apply to every route.
+- An error while building a session (for example a full disk when writing the settings file) stopped `forge run`. The loop now survives any error in a pass, counts failed starts against the bead and parks it after three. A damaged `limits.json` is ignored instead of crashing.
+- Follow-up beads could be filed twice if filing failed halfway; they are now saved one by one.
+- After a park at the round limit and a plain reassign, the coder's brief did not show the confirmed findings.
+- A later-round finding could borrow an earlier finding's id to count as "unfixed" from any file; it must now be in the same file.
+- A `follow_up` ruling vanished from the merge-time list when automatic follow-up beads were turned off.
+- Uncommitted work in a detached worktree was thrown away when the slot was reused; it now goes to a `forge/rescued-…` branch, and a half-done rebase is aborted and logged.
+- Every timeout waited the full grace period (60 s by default) even when the session stopped at once.
+- `forge run --once` exited 0 when bd could not be read; it now exits 75.
+- Also from its notes: stored findings or rulings are acted on without paying for another session; `decide --review` sets the old findings aside so the review really runs again; time zones such as "(UTC)" are parsed; hitting forge's own turn or budget cap is no longer mistaken for a provider limit.
+
+Reported but left as they are: escalations and round-limit parks do not call the notifier directly (milestone 6 reports every state change from the event stream); the Claude sandbox settings keys and `codex exec review --base … "<prompt>"` could not be checked without a real session (they are in the smoke test).
+
+### Milestone 5, part 1: the merge queue (2026-11-29)
+
+- `mergequeue.py`: one merge at a time; trial merge plus gate in the merge worktree; the base then moves to exactly the tested commit (fast-forward in the primary checkout after the old preconditions, or a ref update for an epic branch). A conflict, or a gate that fails only on the merged tree, sends the bead back as `rebase`. A rebase that leaves the diff unchanged skips review; a changed one is reviewed again in the same round. A branch that changed after review is not merged.
+- Merges run in their own thread, so a long gate does not hold up other sessions.
+
+Tests: 271 passing. Still to do in milestone 5: pull-request mode and epic planning.

@@ -144,3 +144,19 @@ def test_small_helpers() -> None:
     assert provider_of("claude-local") == "local" and provider_of("claude") == "claude"
     assert format_wait(7260) == "2h 01m" and format_wait(300) == "5m" and format_wait(20) == "20s"
     assert pytest.approx(1.0) == 1.0
+
+
+def test_time_zones_without_a_slash_are_understood() -> None:
+    utc = parse_reset("resets 1am (UTC)", NOW)
+    assert utc == datetime(2026, 11, 29, 1, 0, tzinfo=ZoneInfo("UTC")).timestamp()
+    assert parse_reset("resets 1am (Not_A_Zone)", NOW) is not None  # falls back to local time
+
+
+def test_hitting_forges_own_caps_is_not_a_provider_limit() -> None:
+    capped = Totals(
+        finished=True,
+        is_error=True,
+        subtype="error_max_turns",
+        result_text="stopped; the last tool output mentioned a rate limit of 429",
+    )
+    assert detect(capped, NOW) is None

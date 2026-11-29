@@ -122,6 +122,15 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
         if last is not None and last.blocking():
             lines += ["", "The findings that were confirmed before the decision:", ""]
             lines.append(findings.render(last.blocking()))
+    elif state == "coding" and last is not None and last.blocking() and last.round == bead.round:
+        # Parked or escalated after a review, then given back without a recorded
+        # decision: the confirmed findings of that review still stand.
+        lines.append(
+            f"Review round {last.round} confirmed the findings below and the bead came back "
+            "to you. Fix them (or dispute one that is wrong), then run `forge handoff`. Read "
+            "the recent notes at the end for what the human said."
+        )
+        lines += ["", findings.render(last.blocking())]
     elif gitops_has_work(ctx):
         lines.append(
             "This bead already has commits on its branch from an earlier session. Read "

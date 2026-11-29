@@ -233,3 +233,13 @@ def test_garbage_in_the_stream_does_not_stop_the_session(
     result = start(cfg, worktree, tmp_path)
     assert result.totals.finished and result.totals.turns == 2 and not result.crashed
     assert signal.SIGINT  # imported for the group tests above
+
+
+def test_a_session_that_stops_on_int_does_not_cost_the_whole_grace_period(
+    cfg: Config, worktree: Path, tmp_path: Path, engines
+) -> None:
+    engines.plan({"steps": [{"say": "working"}, {"sleep": 60}]})
+    began = time.time()
+    result = start(cfg, worktree, tmp_path, timeout=3, kill_grace=40)
+    assert result.timed_out
+    assert time.time() - began < 20  # not 3 s + 40 s

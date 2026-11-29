@@ -86,7 +86,7 @@ def write_json_atomic(path: Path, data: Any, mode: int = 0o644) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         return json.loads(path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, ValueError):  # missing, unreadable, not UTF-8, or not JSON
         return default
 
 

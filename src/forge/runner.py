@@ -57,14 +57,27 @@ class SessionResult:
         return self.exit_code != 0 or not self.totals.finished
 
 
-def stop_group(pgid: int, grace: float, *, sleep: Callable[[float], None] = time.sleep) -> None:
-    """INT the process group, then KILL it if it is still there after ``grace``."""
+def stop_group(
+    pgid: int,
+    grace: float,
+    *,
+    proc: subprocess.Popen[bytes] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """INT the process group, then KILL it if it is still there after ``grace``.
+
+    ``proc`` is the group's leader: it is reaped while waiting, because a
+    leader that has exited but not been reaped still counts as a live group
+    and would make every stop wait out the whole grace period.
+    """
     try:
         os.killpg(pgid, signal.SIGINT)
     except (ProcessLookupError, PermissionError):
         return
     deadline = time.time() + grace
     while time.time() < deadline:
+        if proc is not None:
+            proc.poll()
         if not group_alive(pgid):
             return
         sleep(0.2)
@@ -165,12 +178,12 @@ def run_session(
                 pass
             if timeout and clock() - started >= timeout:
                 timed_out = True
-                stop_group(pgid, kill_grace)
+                stop_group(pgid, kill_grace, proc=proc)
                 proc.wait()
                 break
             if stop is not None and stop.is_set():
                 interrupted = True
-                stop_group(pgid, min(kill_grace, 10.0))
+                stop_group(pgid, min(kill_grace, 10.0), proc=proc)
                 proc.wait()
                 break
         # Children the session left behind hold the pipe open; they are in the

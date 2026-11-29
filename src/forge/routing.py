@@ -150,9 +150,9 @@ class Router:
         now = self._clock()
         if route.engine == "claude-local":
             ok, why = self.local_ok()
-            return ("" if ok else f"the local model is unavailable: {why}"), (
-                None if ok else now + LOCAL_RECHECK
-            )
+            if not ok:
+                return f"the local model is unavailable: {why}", now + LOCAL_RECHECK
+        # Every provider can answer "too many requests", the local server too.
         provider = provider_of(route.engine)
         entry = self.limits.active(provider, now)
         if entry:

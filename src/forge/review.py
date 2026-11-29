@@ -7,6 +7,7 @@ engine cannot return structured output and submits a file instead.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from forge import actions, findings, gitops, precedents
@@ -105,7 +106,9 @@ def _pass(project: Project, bead: Bead, review: Review, reason: str, *, session:
             patch = gitops.patch_id(project.cfg.primary, actions.base_of(project, bead), head)
         except gitops.GitError:
             patch = ""
-    project.store.set_bead_state(bead.id, reviewed_head=head, reviewed_patch=patch)
+    project.store.set_bead_state(
+        bead.id, reviewed_head=head, reviewed_patch=patch, merge_wait_since=time.time()
+    )
 
 
 # ---- the judge -------------------------------------------------------------------
@@ -258,13 +261,12 @@ def conclude_judge(project: Project, bead: Bead, *, session: str = "") -> str:
     if review is None or not review.judged:
         return "missing"
     if cfg.review.auto_follow_up:
-        filed = False
         for f in review.findings:
             if f.ruling == "follow_up" and not f.follow_up:
                 f.follow_up = file_follow_up(project, bead, f)
-                filed = True
-        if filed:
-            findings.save(bead_dir, review)
+                # Saved after each one: if the next step fails and this runs
+                # again, the bead that exists is not filed a second time.
+                findings.save(bead_dir, review)
     blocks = review.blocking()
     questions = [f for f in review.findings if f.ruling == "spec_question"]
     if questions:

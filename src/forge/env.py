@@ -59,7 +59,7 @@ SECRET: tuple[str, ...] = (
     "*CREDENTIAL*",
     "*PRIVATE_KEY*",
     "AWS_*",
-    "UV_INDEX*",  # an index URL can carry a password
+    "UV_*INDEX*",  # an index URL can carry a password
     "UV_PUBLISH*",
 )
 

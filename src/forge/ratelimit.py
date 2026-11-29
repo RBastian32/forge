@@ -41,7 +41,7 @@ _CLOCK = re.compile(
     r"(?:(?P<mon>[A-Z][a-z]{2})[a-z]*\.? (?P<day>\d{1,2})(?:st|nd|rd|th)?,?(?: (?P<year>\d{4}))?"
     r"(?:,| at)? )?"
     r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>am|pm)?"
-    r"(?:\s*\((?P<tz>[A-Za-z_]+/[A-Za-z_/]+)\))?",
+    r"(?:\s*\((?P<tz>[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*)\))?",
     re.IGNORECASE,
 )
 _IN = re.compile(
@@ -124,6 +124,8 @@ def detect(totals: Totals, now: float | None = None) -> Limit | None:
     """The limit a session ran into, or None."""
     texts = [totals.result_text, *totals.errors]
     failed = totals.is_error or not totals.finished
+    if totals.subtype in ("error_max_turns", "error_max_budget_usd"):
+        return None  # the session hit forge's own caps, not the provider's limit
     rate = totals.rate
     text_limit = next((t for t in texts if is_limit_text(t)), "")
     if not failed:
@@ -149,8 +151,18 @@ class Limits:
         self.path = path
 
     def _read(self) -> dict[str, dict[str, Any]]:
-        data = read_json(self.path, {})
-        return data if isinstance(data, dict) else {}
+        """The file's entries; anything malformed in it is ignored."""
+        try:
+            data = read_json(self.path, {})
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(provider): entry
+            for provider, entry in data.items()
+            if isinstance(entry, dict) and isinstance(entry.get("until"), (int, float))
+        }
 
     def mark(self, provider: str, limit: Limit, now: float | None = None) -> dict[str, Any]:
         """Record a limit. Returns the entry; ``new`` is true when the provider

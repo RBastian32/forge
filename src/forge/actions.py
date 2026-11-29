@@ -9,6 +9,7 @@ the human use the same functions.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -236,6 +237,9 @@ def handoff(
     store.set_bead_state(
         bead_id, gate_failures=0, no_progress=0, crashes=0, head=sha, branch=branch
     )
+    if gate_only:
+        # No model review follows: the gate was the review.
+        store.set_bead_state(bead_id, reviewed_head=sha, merge_wait_since=time.time())
     _save_summary(project, bead_id, planned.round, summary)
     return Result(
         True,
@@ -533,6 +537,9 @@ def decide(
             planned = transition(
                 project, bead, action, "human", reason="after the decision", extra=extra
             )
+            from forge import findings
+
+            findings.supersede(project.store.bead_dir(bead_id), max(bead.round, 1))
         else:
             planned = transition(project, bead, action, "human", reason=reason)
     except InvalidTransition as exc:
@@ -551,6 +558,12 @@ def decide(
         no_progress=0,
         crashes=0,
     )
+    if outcome == "accept":
+        # The human accepted the handed-off commit as it is: that commit is
+        # what may be merged.
+        store.set_bead_state(
+            bead_id, reviewed_head=state.get("head", ""), merge_wait_since=time.time()
+        )
     precedent = ""
     if rule.strip() or state_of(bead) == "escalated":
         from forge import precedents

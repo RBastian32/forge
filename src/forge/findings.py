@@ -278,6 +278,11 @@ def _later_round_reason(
 ) -> str:
     """Why a P0 from a later round may not block, or "" if it may."""
     target = earlier.get(finding.refers_to)
+    if target is not None and target.file != finding.file:
+        # "Unfixed" means the same problem in the same place. A finding in
+        # another file that only borrows the id is a new finding.
+        target = None
+        finding.refers_to = ""
     if target is not None and (target.blocks or target.ruling == "spec_question"):
         finding.kind = "unfixed"
         return ""
@@ -354,6 +359,17 @@ def load(bead_dir: Path, round_no: int) -> Review | None:
     return Review(findings=findings, **data)
 
 
+def supersede(bead_dir: Path, round_no: int) -> bool:
+    """Set a round's stored review aside, so that the round is reviewed again
+    instead of being concluded from what is on disk. True if there was one."""
+    path = path_for(bead_dir, round_no)
+    if not path.exists():
+        return False
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path.rename(path.with_name(f"superseded-r{round_no}-{stamp}.json"))
+    return True
+
+
 def load_all(bead_dir: Path) -> list[Review]:
     reviews = []
     for path in sorted(bead_dir.glob("findings-r*.json")):
@@ -380,7 +396,7 @@ def non_blocking_list(bead_dir: Path) -> list[Finding]:
         f
         for review in load_all(bead_dir)
         for f in review.findings
-        if not f.blocks and f.ruling not in ("spec_question", "follow_up") and not f.follow_up
+        if not f.blocks and f.ruling != "spec_question" and not f.follow_up
     ]
 
 
