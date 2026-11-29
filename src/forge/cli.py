@@ -30,8 +30,20 @@ def _project(args: argparse.Namespace) -> Project:
 def _ctx(args: argparse.Namespace) -> SessionContext:
     ctx = SessionContext.from_env()
     if getattr(args, "as_role", None):
+        if ctx.in_session:
+            raise UsageError("--as is not available inside a forge session.")
         ctx.role = args.as_role
     return ctx
+
+
+def _human_only(args: argparse.Namespace, what: str) -> None:
+    """Decisions belong to the human: a forge session may not make them."""
+    ctx = _ctx(args)
+    if ctx.in_session or ctx.role != "human":
+        raise UsageError(
+            f"`forge {what}` is the human's command and cannot be run from a forge session. "
+            'If you need a decision, run: forge park "<the question>"'
+        )
 
 
 def _bead(args: argparse.Namespace, ctx: SessionContext) -> str:
@@ -113,15 +125,18 @@ def cmd_discovered(args: argparse.Namespace) -> Result:
 
 
 def cmd_decide(args: argparse.Namespace) -> Result:
+    _human_only(args, "decide")
     outcome = "accept" if args.accept else "fix" if args.fix else "review" if args.review else None
     return actions.decide(_project(args), args.bead, args.text, outcome=outcome)
 
 
 def cmd_done(args: argparse.Namespace) -> Result:
+    _human_only(args, "done")
     return actions.done(_project(args), args.bead)
 
 
 def cmd_tier(args: argparse.Namespace) -> Result:
+    _human_only(args, "tier")
     project = _project(args)
     return actions.set_tier(project, args.bead, args.tier, by=project.cfg.project.human)
 
@@ -247,6 +262,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = Result.fail(str(exc), 2)
     except ConfigError as exc:
         result = Result.fail(str(exc), 2)
+    except OSError as exc:
+        result = Result.fail(f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": "), 1)
     except KeyboardInterrupt:
         return 130
     return emit(result, as_json)

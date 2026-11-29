@@ -97,7 +97,8 @@ def test_config_check_show_and_facts(bd_project, repo) -> None:
 def test_bd_being_down_is_reported_not_treated_as_no_work(bd_project, repo, tmp_path) -> None:
     fail = tmp_path / "fail"
     fail.write_text("99")
-    proc = forge("status", cwd=repo, env={"FAKE_BD_FAIL": str(fail)})
+    env = {"FAKE_BD_FAIL": str(fail), "FORGE_BD_BACKOFF": "0"}
+    proc = forge("status", cwd=repo, env=env)
     assert proc.returncode == 1 and "bd is unavailable" in proc.stderr
 
 
@@ -114,3 +115,43 @@ def test_every_subcommand_accepts_json() -> None:
 def test_no_command_prints_help(capsys) -> None:
     assert cli.main([]) == 2
     assert "handoff" in capsys.readouterr().out
+
+
+def test_a_session_cannot_run_the_humans_commands(bd_project, bead, worktree, repo) -> None:
+    env = {
+        "FORGE_PROJECT": str(repo),
+        "FORGE_ROLE": "coder",
+        "FORGE_BEAD": bead.id,
+        "FORGE_SESSION": "s-9",
+    }
+    for args in (
+        ["decide", bead.id, "accept as is"],
+        ["done", bead.id],
+        ["tier", bead.id, "trivial"],
+        ["park", "x", "--as", "forge"],
+    ):
+        proc = forge(*args, cwd=worktree, env=env)
+        assert proc.returncode == 2, args
+        assert "forge session" in proc.stderr, args
+    assert bd_project.tracker.show(bead.id).loop == "coding"
+
+
+def test_handoff_works_through_the_bd_driver_as_the_holder(
+    bd_project, bead, worktree, repo
+) -> None:
+    """The dispatcher's actor is "forge", the bead is held by Ralph: the guarded
+    update must still be allowed to pass the bead to Alice."""
+    git(worktree, "checkout", "-q", "-b", f"feat/add-a-greeting-{bead.id}", "main")
+    commit_file(worktree, "hello.txt", "hello\n")
+    result = actions.handoff(bd_project, bead.id, cwd=worktree)
+    assert result.ok, result.message
+    assert bd_project.tracker.show(bead.id).assignee == "Alice"
+    actions.transition(bd_project, bead.id, "to-judge", "forge")
+    actions.transition(bd_project, bead.id, "return", "forge", reason="one finding")
+    assert bd_project.tracker.show(bead.id).assignee == "Ralph"
+
+
+def test_a_missing_summary_file_is_an_error_not_a_traceback(bd_project, bead, repo) -> None:
+    proc = forge("handoff", bead.id, "--summary-file", "/nope/missing.md", "--json", cwd=repo)
+    assert proc.returncode != 0 and "Traceback" not in proc.stderr
+    assert json.loads(proc.stdout)["ok"] is False

@@ -189,3 +189,46 @@ def test_a_worktree_shares_the_file_backed_tracker(tmp_path: Path) -> None:
     b.update(bead.id, Update(note="from another process"))
     assert a.show(bead.id).notes == "from another process"
     assert git  # imported for other tests in this module's fixtures
+
+
+def test_a_guarded_handover_of_an_in_progress_bead_works(tracker) -> None:
+    """bd lets only the holder reassign an in-progress bead; forge's guarded
+    update runs as that holder, so every handover in the state machine works."""
+    b = tracker.create("Handover", assignee="Ralph")
+    tracker.update(b.id, Update(status="in_progress", add_labels=("loop:coding",)))
+    got = tracker.update(
+        b.id,
+        Update(
+            assignee="Alice",
+            if_assignee="Ralph",
+            remove_labels=("loop:coding",),
+            add_labels=("loop:review",),
+            note="handed over",
+        ),
+    )
+    assert (got.assignee, got.loop, got.status) == ("Alice", "review", "in_progress")
+    back = tracker.update(b.id, Update(assignee="Ralph", if_assignee="Alice"))
+    assert back.assignee == "Ralph"
+    closed = tracker.update(b.id, Update(assignee="sam", if_assignee="Ralph", status="closed"))
+    assert (closed.assignee, closed.status) == ("sam", "closed")
+
+
+def test_titles_that_look_like_flags_are_fine(tracker) -> None:
+    assert tracker.create("-dash at the start").title == "-dash at the start"
+
+
+def test_bd_refusals_are_not_retried(fake_bd: Path, tmp_path: Path) -> None:
+    from forge.beads import TrackerError
+
+    slept: list[float] = []
+    tracker = BdTracker(tmp_path, bd=str(fake_bd), actor="forge", sleep=slept.append)
+    b = tracker.create("Held", assignee="Ralph")
+    tracker.update(b.id, Update(status="in_progress"))
+    with pytest.raises(TrackerError, match="cannot reassign") as exc:
+        tracker.update(b.id, Update(assignee="Alice"))  # not the holder, no guard
+    assert not isinstance(exc.value, TrackerBusy)
+    with pytest.raises(NotFound):
+        tracker.update("tst-missing", Update(note="x"))
+    with pytest.raises(NotFound):
+        tracker.add_dep("tst-missing", b.id)
+    assert slept == []

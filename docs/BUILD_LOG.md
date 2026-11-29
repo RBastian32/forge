@@ -24,3 +24,17 @@ Tests: 89 passing (`scripts/check.sh`: ruff format, ruff check, mypy strict, pyt
 Changed from the first design: the review round is never reset (the old loop reset it to 0 after a decision). `review.max_rounds` counts rounds since the human's last decision instead.
 
 Left: everything from milestone 2 on.
+
+### Milestone 1 review (fresh-context verifier) and fixes
+
+A separate reviewer session read milestone 1 and ran its own probes. Confirmed and fixed, each with a regression test:
+- The real `bd` refused every handover of an in-progress bead (see `docs/notes/bd-holder-reassign.md`). Transitions are now guarded and run as the holder.
+- `bd` refusals (bad id, invalid value) were retried for 12 s and reported as "busy". They now fail at once; only lock-type failures are retried.
+- A session could run the human's commands (`decide`, `done`, `tier`, `--as`). They are refused inside a session.
+- `handoff` accepted another bead's branch, and accepted a returned bead with no new commit (burning a review round).
+- `forge block` on the broken-main bug itself deadlocked it.
+- Setting one key of a `[routing...]` table wiped the other defaults in that table.
+- `decide`: "acceptance criteria are wrong" was read as "accept"; accepting a bead with no work was allowed; a refused `--review` left a stray note.
+- Config values that would break later (a worktree equal to the primary checkout, zero poll time, and others) are rejected; the session environment blocks more secret-looking names and passes proxy and certificate variables.
+
+Tests after the fixes: 108 passing, 10 of them on the real `bd`.

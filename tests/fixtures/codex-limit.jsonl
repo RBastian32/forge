@@ -1,0 +1,4 @@
+{"type": "thread.started", "thread_id": "01a21f7a-0000-79b3-a063-a0b57e8dd090"}
+{"type": "turn.started"}
+{"type": "error", "message": "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again in 2 hours 14 minutes."}
+{"type": "turn.failed", "error": {"message": "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again in 2 hours 14 minutes."}}

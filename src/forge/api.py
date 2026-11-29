@@ -76,6 +76,14 @@ class Project:
         who = actor or os.environ.get("BEADS_ACTOR") or "forge"
         return cls(
             cfg=cfg,
-            tracker=tracker or BdTracker(cfg.primary, actor=who),
+            tracker=tracker or BdTracker(cfg.primary, actor=who, backoff=_bd_backoff()),
             store=Store(cfg.state_dir),
         )
+
+
+def _bd_backoff() -> float:
+    """Seconds between retries when bd's database is locked (``FORGE_BD_BACKOFF``)."""
+    try:
+        return float(os.environ.get("FORGE_BD_BACKOFF", "2"))
+    except ValueError:
+        return 2.0

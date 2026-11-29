@@ -30,24 +30,46 @@ ALLOW: tuple[str, ...] = (
     "GOPATH",
     "NVM_DIR",
     "PICO_SDK_PATH",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "BEADS_DIR",
     "FORGE_*",
 )
 
 # Never passed, even when a project's env_pass names them.
+# Matched without regard to case.
 SECRET: tuple[str, ...] = (
-    "TELEGRAM_*",
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
-    "*_API_KEY",
+    "*TELEGRAM*",
+    "*TOKEN*",
+    "*API_KEY*",
+    "*APIKEY*",
     "*SECRET*",
     "*PASSWORD*",
+    "*PASSWD*",
+    "*CREDENTIAL*",
+    "*PRIVATE_KEY*",
     "AWS_*",
+    "UV_INDEX*",  # an index URL can carry a password
+    "UV_PUBLISH*",
 )
 
 
 def _matches(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def is_secret(name: str) -> bool:
+    return _matches(name.upper(), SECRET)
 
 
 def clean_env(
@@ -67,7 +89,7 @@ def clean_env(
     env = {
         name: value
         for name, value in source.items()
-        if _matches(name, allow) and not _matches(name, SECRET)
+        if _matches(name, allow) and not is_secret(name)
     }
     if add:
         env.update(add)
@@ -76,4 +98,4 @@ def clean_env(
 
 def secrets_in(env: Mapping[str, str]) -> list[str]:
     """Names in ``env`` that look like secrets (for tests and `forge doctor`)."""
-    return sorted(name for name in env if _matches(name, SECRET))
+    return sorted(name for name in env if is_secret(name))

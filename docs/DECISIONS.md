@@ -54,7 +54,7 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D21. Local engine = Claude Code with a different environment.** The `claude-local` engine is the Claude adapter plus the `ai-study` recipe (base URL, token `ollama`, every model variable, context size, `CLAUDE_CONFIG_DIR`). Before dispatching to it forge calls `/api/version` and checks `/api/tags` for the model; if the PC is down it runs the optional `connect_command`, and if that fails it routes the job to the `standard` coder and says so once per outage (log and Telegram). `ralph-auto` never fell back to the cloud; forge does, because promotion already bounds what a trivial bead can cost, and a stuck queue was the larger problem. Set `local.fallback = "wait"` to get the old behaviour.
 
-**D22. On a rate limit: wait by default, fall back if configured.** `[limits] on_limit = "wait" | "fallback"` and an ordered fallback list per role. Waiting sleeps until the parsed reset time (in short wall-clock steps, so a sleeping Mac wakes correctly). Usage thresholds (85 % of the 5-hour window, 95 % of the week, from `swap.py`) make forge switch before the limit when a fallback exists.
+**D22. On a rate limit: wait by default, fall back if configured.** `[rate_limits] on_limit = "wait" | "fallback"` and an ordered fallback list per role. Waiting sleeps until the parsed reset time (in short wall-clock steps, so a sleeping Mac wakes correctly). Usage thresholds (85 % of the 5-hour window, 95 % of the week, from `swap.py`) make forge switch before the limit when a fallback exists.
 
 ## Review
 

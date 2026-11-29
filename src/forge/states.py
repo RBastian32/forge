@@ -214,7 +214,7 @@ RULES: tuple[Rule, ...] = (
     # ---- the human decides ----
     Rule(
         "decide-fix",
-        ("escalated", "parked", "accept", "merge", "merge-wait"),
+        ("escalated", "parked", "blocked", "accept", "merge", "merge-wait"),
         (HUMAN,),
         "coding",
         "coder",
@@ -356,6 +356,7 @@ def plan(
     extra = extra or Update()
     update = Update(
         assignee=assignee if assignee != bead.assignee else None,
+        if_assignee=bead.assignee,
         status=new_status,
         add_labels=tuple(add) + extra.add_labels,
         remove_labels=tuple(remove) + extra.remove_labels,

@@ -11,7 +11,6 @@ import dataclasses
 import os
 import re
 import tomllib
-import types
 import typing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -369,13 +368,17 @@ def _type_name(tp: Any) -> str:
     )
 
 
-def _convert(tp: Any, value: Any, path: str, errors: list[str]) -> Any:
-    """``value`` as type ``tp``, or the sentinel ``_BAD`` after recording an error."""
+def _convert(tp: Any, value: Any, path: str, errors: list[str], default: Any = None) -> Any:
+    """``value`` as type ``tp``, or the sentinel ``_BAD`` after recording an error.
+
+    ``default`` is the value the key has when the file does not set it; a table
+    is merged over it, so setting one key of a route keeps the others.
+    """
     if dataclasses.is_dataclass(tp) and isinstance(tp, type):
         if not isinstance(value, dict):
             errors.append(f"{path}: expected a table")
             return _BAD
-        return _build(tp, value, path, errors)
+        return _build(tp, value, path, errors, default)
     origin = get_origin(tp)
     if origin is Literal:
         if value not in get_args(tp):
@@ -409,17 +412,18 @@ def _convert(tp: Any, value: Any, path: str, errors: list[str]) -> Any:
             errors.append(f"{path}: expected a string (got {value!r})")
             return _BAD
         return value
-    if isinstance(tp, types.UnionType) or tp is Path:  # pragma: no cover - not in schema
-        return value
     raise TypeError(f"unsupported schema type at {path}: {tp!r}")
 
 
 _BAD: Any = object()
 
 
-def _build(cls: type, data: dict[str, Any], path: str, errors: list[str]) -> Any:
+def _build(cls: type, data: dict[str, Any], path: str, errors: list[str], base: Any = None) -> Any:
+    """An instance of ``cls`` from ``data``, laid over ``base`` (default: ``cls()``)."""
     hints = typing.get_type_hints(cls)
     known = {f.name for f in dataclasses.fields(cls) if f.name != "primary"}
+    if base is None:
+        base = cls()
     kwargs: dict[str, Any] = {}
     for key, value in data.items():
         where = f"{path}.{key}" if path else key
@@ -427,10 +431,10 @@ def _build(cls: type, data: dict[str, Any], path: str, errors: list[str]) -> Any
             hint = _closest(key, known)
             errors.append(f"{where}: unknown key" + (f" (did you mean {hint}?)" if hint else ""))
             continue
-        converted = _convert(hints[key], value, where, errors)
+        converted = _convert(hints[key], value, where, errors, getattr(base, key))
         if converted is not _BAD:
             kwargs[key] = converted
-    return cls(**kwargs)
+    return dataclasses.replace(base, **kwargs)
 
 
 def _closest(key: str, known: set[str]) -> str | None:
@@ -480,8 +484,25 @@ def _check(cfg: Config, errors: list[str]) -> None:
         errors.append("agents: every agent name and project.human must be different")
     if cfg.ship.mode == "pr" and not cfg.ship.github_account:
         errors.append("ship.github_account: required in pr mode (the account the agents act as)")
-    if cfg.slots.coder < 1:
-        errors.append("slots.coder: must be at least 1")
+    if not p.base.strip():
+        errors.append("project.base: required (the branch work starts from and merges into)")
+    if not 1 <= cfg.slots.coder <= 16:
+        errors.append("slots.coder: must be at least 1 and at most 16")
+    if cfg.session.max_failures < 1:
+        errors.append("session.max_failures: must be at least 1")
+    if cfg.local.max_context_tokens < 1024:
+        errors.append("local.max_context_tokens: must be at least 1024")
+    if not cfg.local.base_url.startswith(("http://", "https://")):
+        errors.append(
+            f"local.base_url: must start with http:// or https:// (got {cfg.local.base_url!r})"
+        )
+    if not cfg.telegram.api_url.startswith(("http://", "https://")):
+        errors.append("telegram.api_url: must start with http:// or https://")
+    trees = [*cfg.coder_worktrees(), cfg.reviewer_worktree(), cfg.merge_worktree()]
+    if len(set(trees)) != len(trees):
+        errors.append("worktrees: every worktree needs its own directory")
+    if any(tree == cfg.primary.resolve() or tree == cfg.primary for tree in trees):
+        errors.append("worktrees: a worktree cannot be the primary checkout itself")
     if cfg.worktrees.coder and len(cfg.worktrees.coder) != cfg.slots.coder:
         errors.append(
             f"worktrees.coder: lists {len(cfg.worktrees.coder)} paths but slots.coder is "
@@ -490,9 +511,12 @@ def _check(cfg: Config, errors: list[str]) -> None:
     for section, key in _DURATION_KEYS:
         text = getattr(getattr(cfg, section), key)
         try:
-            parse_duration(text)
+            seconds = parse_duration(text)
         except ValueError as exc:
             errors.append(f"{section}.{key}: {exc}")
+            continue
+        if seconds == 0 and section == "dispatch":
+            errors.append(f"{section}.{key}: must be more than 0")
     if cfg.review.max_rounds < 1:
         errors.append("review.max_rounds: must be at least 1")
     for key in ("five_hour_threshold", "weekly_threshold"):

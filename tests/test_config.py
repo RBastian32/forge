@@ -169,3 +169,47 @@ def test_find_prefers_the_session_variable_then_walks_up(
     assert config_mod.find(worktree).resolve() == (repo / "forge.toml").resolve()
     monkeypatch.setenv("FORGE_PROJECT", str(tmp_path / "elsewhere"))
     assert config_mod.find(sub) == tmp_path / "elsewhere" / "forge.toml"
+
+
+def test_setting_one_key_of_a_route_keeps_the_other_defaults(tmp_path: Path) -> None:
+    cfg = load(
+        {
+            **MIN,
+            "routing": {
+                "trivial": {"coder": {"engine": "claude", "model": "claude-haiku-5-5"}},
+                "standard": {"coder": {"effort": "high"}},
+                "judge": {"effort": "high"},
+            },
+            "budget": {"coder": {"max_usd": 2.5}},
+        },
+        tmp_path,
+    )
+    r = cfg.routing
+    assert (r.trivial.reviewer.model, r.trivial.reviewer.mode) == ("claude-sonnet-5-5", "quick")
+    assert (r.standard.coder.model, r.standard.coder.effort) == ("claude-sonnet-5-5", "high")
+    assert (r.judge.model, r.judge.effort) == ("claude-opus-5-5", "high")
+    assert r.hard.reviewer.engine == "codex"
+    assert (cfg.budget.coder.max_turns, cfg.budget.coder.max_usd) == (80, 2.5)
+
+
+def test_values_that_would_break_later_are_rejected(tmp_path: Path) -> None:
+    found = errors(
+        {
+            **MIN,
+            "project": {**MIN["project"], "base": ""},
+            "worktrees": {"merge": ".", "reviewer": "../same", "coder": ["../same", "../b"]},
+            "session": {"max_failures": 0},
+            "dispatch": {"poll": "0"},
+            "local": {"base_url": "nonsense", "max_context_tokens": -5},
+            "slots": {"coder": 2},
+        },
+        tmp_path,
+    )
+    text = "\n".join(found)
+    assert "project.base: required" in text
+    assert "worktrees: every worktree needs its own directory" in text
+    assert "worktrees: a worktree cannot be the primary checkout itself" in text
+    assert "session.max_failures: must be at least 1" in text
+    assert "dispatch.poll: must be more than 0" in text
+    assert "local.base_url: must start with http" in text
+    assert "local.max_context_tokens: must be at least 1024" in text

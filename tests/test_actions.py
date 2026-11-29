@@ -295,3 +295,72 @@ def test_tier_can_be_set_by_hand(project, bead) -> None:
     assert actions.set_tier(project, bead.id, "trivial").ok
     assert project.tracker.show(bead.id).tier == "trivial"
     assert not actions.set_tier(project, bead.id, "epic").ok
+
+
+def test_handoff_refuses_another_beads_branch(project, bead, worktree) -> None:
+    git(worktree, "checkout", "-q", "-b", "feat/other-thing-tst-999", "main")
+    commit_file(worktree, "x.txt", "x\n")
+    result = actions.handoff(project, bead.id, cwd=worktree)
+    assert not result.ok and f"must end in -{bead.id}" in result.message
+    assert project.tracker.show(bead.id).loop == "coding"
+
+
+def test_a_returned_bead_needs_a_new_commit_or_a_dispute(project, bead, branch) -> None:
+    assert actions.handoff(project, bead.id, cwd=branch).ok
+    actions.transition(project, bead.id, "to-judge", "forge")
+    actions.transition(project, bead.id, "return", "forge", reason="1 finding blocks.")
+    result = actions.handoff(project, bead.id, cwd=branch)
+    assert not result.ok and "no new commit since that review" in result.message
+    assert project.tracker.show(bead.id).round == 1
+    commit_file(branch, "hello.txt", "hello, world\n", "fix")
+    assert actions.handoff(project, bead.id, cwd=branch).ok
+    assert project.tracker.show(bead.id).round == 2
+
+
+def test_the_broken_main_bug_cannot_block_itself(project, repo) -> None:
+    commit_file(repo, "FAIL", "broken\n", "break main")
+    work = project.tracker.create("Work", assignee="Ralph")
+    actions.transition(project, work, "claim", "forge")
+    actions.block(project, work.id, "FAIL on main", role="forge")
+    bug = actions.find_broken_main_bug(project)
+    actions.transition(project, bug, "claim", "forge")
+    result = actions.block(project, bug.id, "still failing", role="coder")
+    assert not result.ok and "cannot be blocked behind it" in result.message
+    assert project.tracker.show(bug.id).loop == "coding"
+
+
+def test_decisions_are_classified_by_their_first_words() -> None:
+    cd = actions.classify_decision
+    assert cd("accept as is; no further code changes") == "accept"
+    assert cd("Accepted. Merge it.") == "accept"
+    assert cd("non-blocking, both of them") == "accept"
+    assert cd("acceptance criteria are wrong; fix them") == "fix"
+    assert cd("Pass the tests but fix the offset") == "fix"
+    assert cd("fix both round-2 findings") == "fix"
+
+
+def test_accepting_needs_handed_off_work_and_a_refused_decision_leaves_no_note(
+    project, bead
+) -> None:
+    actions.park(project, bead.id, "what unit?", role="coder")
+    result = actions.decide(project, bead.id, "accept as is")
+    assert not result.ok and "no handed-off work to accept" in result.message
+    result = actions.decide(project, bead.id, "look again", outcome="review")
+    assert not result.ok
+    assert "Decision from" not in project.tracker.show(bead.id).notes
+
+
+def test_the_human_can_take_a_blocked_bead_back(project, bead, repo) -> None:
+    commit_file(repo, "FAIL", "broken\n", "break main")
+    actions.block(project, bead.id, "FAIL on main", role="forge")
+    assert actions.decide(project, bead.id, "ignore the base, carry on", outcome="fix").ok
+    assert project.tracker.show(bead.id).loop == "coding"
+
+
+def test_a_transition_is_guarded_against_a_concurrent_change(project, bead) -> None:
+    from forge.beads import StaleGuard
+
+    stale = project.tracker.show(bead.id)
+    project.tracker.update(bead.id, Update(assignee="Alice"))  # someone else moved it
+    with pytest.raises(StaleGuard):
+        actions.transition(project, stale, "park", "coder", reason="x")

@@ -121,10 +121,28 @@ def main(argv: list[str]) -> int:
             if args:
                 print(f"Error: unknown flag: {args[0]}", file=sys.stderr)
                 return 1
+            # The real bd lets only the holder reassign an in-progress bead.
+            current = tracker.show(bead_id)
+            actor = os.environ.get("BEADS_ACTOR", "")
+            if (
+                change.assignee is not None
+                and change.assignee != current.assignee
+                and current.status == "in_progress"
+                and current.assignee
+                and current.assignee != actor
+            ):
+                print(
+                    f'cannot reassign {bead_id}: held by "{current.assignee}" (in_progress)',
+                    file=sys.stderr,
+                )
+                return 1
             tracker.update(bead_id, change)
             print(f"✓ Updated issue: {bead_id}")
         elif cmd == "create":
-            title = args.pop(0)
+            title = _take(args, "--title") or ""
+            if not title:
+                print("Error: title required", file=sys.stderr)
+                return 1
             _flag(args, "--silent")
             _flag(args, "--no-inherit-labels")
             labels = [x for x in (_take(args, "--labels") or "").split(",") if x]
@@ -155,7 +173,7 @@ def main(argv: list[str]) -> int:
             return 1
         (db.parent / "last-touched").write_text(cmd)
     except NotFound as exc:
-        print(str(exc), file=sys.stderr)
+        print(f'Error resolving: no issue found matching "{exc}"', file=sys.stderr)
         if as_json:
             print(json.dumps({"error": "no issues found matching the provided IDs"}))
         return 1

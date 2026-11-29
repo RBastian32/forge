@@ -215,6 +215,19 @@ def sort_key(bead: Bead) -> tuple[int, str, str]:
     return (bead.priority, bead.created_at, bead.id)
 
 
+_NOT_FOUND = ("not found", "no issues found", "no issue found")
+_PERMANENT = (
+    "cannot reassign",
+    "invalid ",
+    " required",
+    "unknown flag",
+    "unknown command",
+    "unknown shorthand",
+    "if any flags in the group",
+    "accepts ",
+)
+
+
 class BdTracker:
     """Drives the ``bd`` CLI in the primary checkout.
 
@@ -242,9 +255,9 @@ class BdTracker:
         self._sleep = sleep
 
     # ---- plumbing --------------------------------------------------------
-    def _run(self, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    def _run(self, args: Sequence[str], actor: str = "") -> subprocess.CompletedProcess[str]:
         env = dict(os.environ)
-        env["BEADS_ACTOR"] = self.actor
+        env["BEADS_ACTOR"] = actor or self.actor
         env.pop("BD_LAST_TOUCHED_FALLBACK", None)
         return subprocess.run(
             [self.bd, *args],
@@ -255,11 +268,11 @@ class BdTracker:
             stdin=subprocess.DEVNULL,
         )
 
-    def _call(self, args: Sequence[str]) -> str:
+    def _call(self, args: Sequence[str], actor: str = "") -> str:
         last = ""
         for attempt in range(self.retries):
             try:
-                proc = self._run(args)
+                proc = self._run(args, actor)
             except FileNotFoundError:
                 raise TrackerError(f"{self.bd} is not installed or not on PATH") from None
             if proc.returncode == 0:
@@ -268,8 +281,11 @@ class BdTracker:
             if proc.returncode == 13:
                 raise StaleGuard(last)
             lowered = last.lower()
-            if "not found" in lowered or "no issues found" in lowered:
+            if any(text in lowered for text in _NOT_FOUND):
                 raise NotFound(last)
+            if any(text in lowered for text in _PERMANENT):
+                # bd understood the request and refused it; a retry cannot help.
+                raise TrackerError(f"bd {args[0]} refused: {last}")
             if attempt + 1 < self.retries:
                 self._sleep(self.backoff * (attempt + 1))
         raise TrackerBusy(f"bd {' '.join(args[:2])} failed after {self.retries} tries: {last}")
@@ -319,8 +335,6 @@ class BdTracker:
             args += ["--assignee", change.assignee]
         if change.status is not None:
             args += ["--status", change.status]
-            if change.status == "closed":
-                args.append("--force")
         for label in change.remove_labels:
             args += ["--remove-label", label]
         for label in change.add_labels:
@@ -342,7 +356,10 @@ class BdTracker:
         if change.priority is not None:
             args += ["--priority", str(change.priority)]
         if len(args) > 2 and not change.is_empty():
-            self._call(args)
+            # bd lets only the current holder reassign an in-progress bead, so a
+            # guarded reassignment runs as the holder named in the guard.
+            holder = change.if_assignee if change.assignee is not None else ""
+            self._call(args, actor=holder or "")
         return self.show(bead_id)
 
     def create(
@@ -360,7 +377,8 @@ class BdTracker:
         blocked_by: Sequence[str] = (),
         metadata: dict[str, str] | None = None,
     ) -> Bead:
-        args = ["create", title, "--silent", "--type", issue_type, "--priority", str(priority)]
+        args = ["create", "--title", title, "--silent", "--type", issue_type]
+        args += ["--priority", str(priority)]
         if description:
             args += ["--description", description]
         if design:

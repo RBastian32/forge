@@ -8,6 +8,7 @@ the human use the same functions.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,11 @@ def base_of(project: Project, bead: Bead) -> str:
 
 def gate_of(project: Project, bead: Bead) -> str:
     return bead.metadata.get(META_GATE) or project.cfg.project.gate
+
+
+def branch_belongs(branch: str, bead_id: str) -> bool:
+    """A bead's work branch is ``feat/<slug>-<id>``; an epic's is ``epic/<id>``."""
+    return branch.endswith(f"-{bead_id}") or branch == f"epic/{bead_id}"
 
 
 def tier_of(bead: Bead) -> str:
@@ -165,6 +171,17 @@ def handoff(
         return Result.fail(
             f"You are on '{branch}', not on the bead's work branch. Check it out first.", 2
         )
+    expected = bead.metadata.get(META_BRANCH, "")
+    if expected and branch != expected:
+        return Result.fail(
+            f"{bead_id} is being built on '{expected}', but you are on '{branch}'. "
+            "Check out the bead's branch first.",
+            2,
+        )
+    if not expected and not branch_belongs(branch, bead_id):
+        return Result.fail(
+            f"'{branch}' is not {bead_id}'s branch (its name must end in -{bead_id}).", 2
+        )
     dirty = gitops.dirty_files(cwd)
     if dirty:
         listed = ", ".join(dirty[:8])
@@ -183,6 +200,14 @@ def handoff(
         )
 
     sha = gitops.head(cwd)
+    saved = store.bead_state(bead_id)
+    if state == "returned" and saved.get("head") == sha and not saved.get("disputed"):
+        return Result.fail(
+            f"{bead_id} was returned with findings to fix, and the branch has no new commit "
+            "since that review. Fix the findings and commit, or dispute one you think is wrong "
+            '(forge dispute <finding> "<why>"), then run forge handoff again.',
+            2,
+        )
     result = run_gate(
         gate_of(project, bead), cwd, timeout=parse_duration(cfg.project.gate_timeout), sha=sha
     )
@@ -353,6 +378,12 @@ def block(
         plan(bead, "block", role, project.cfg)
     except InvalidTransition as exc:
         return Result.fail(f"{bead_id}: {exc}", 2)
+    if LABEL_BROKEN_MAIN in bead.labels:
+        return Result.fail(
+            f"{bead_id} is the bug for the broken base branch: fixing that failure is this "
+            "bead's work, so it cannot be blocked behind it.",
+            2,
+        )
     if in_session:
         project.store.set_bead_state(bead_id, block_request=what)
         project.store.wake()
@@ -370,8 +401,8 @@ def resolve_block(
 ) -> Result:
     """Check the base; block the bead behind a broken-main bug if it fails."""
     base = base_of(project, bead)
-    project.store.set_bead_state(bead.id, block_request=None)
     result = verify_base(project, base, gate_of(project, bead))
+    project.store.set_bead_state(bead.id, block_request=None)
     project.store.event(
         "gate",
         bead=bead.id,
@@ -453,9 +484,15 @@ def discovered(
 
 def classify_decision(text: str) -> str:
     """ "accept" when the decision accepts the work as it is, else "fix"."""
-    head = text.strip().lower()
-    accept_starts = ("accept", "non-blocking", "nonblocking", "merge as is", "pass ", "ship it")
-    return "accept" if head.startswith(accept_starts) else "fix"
+    return "accept" if _ACCEPTS.match(text.strip()) else "fix"
+
+
+# "accept as is", "accepted", "non-blocking", "merge as is", "ship it"; but not
+# "acceptance criteria are wrong".
+_ACCEPTS = re.compile(
+    r"(accept(ed)?\b(?!\s+criteri)|non-?blocking\b|merge (it )?as[- ]is\b|ship it\b)",
+    re.IGNORECASE,
+)
 
 
 def decide(
@@ -481,13 +518,17 @@ def decide(
     if action is None:
         return Result.fail("outcome must be accept, fix or review", 2)
     reason = f"({via}) {text.strip()}" if via else text.strip()
+    if outcome in ("accept", "review") and not bead.metadata.get(META_BRANCH):
+        return Result.fail(
+            f"{bead_id} has no handed-off work to {outcome}. Use --fix to send it to the coder.", 2
+        )
     try:
         if action == "rereview":
-            # The note still starts with "Decision from <human>".
-            project.tracker.update(
-                bead_id, Update(note=f"Decision from {cfg.project.human}: {reason}")
+            # The note still starts with "Decision from <human>", as a decision does.
+            extra = Update(note=f"Decision from {cfg.project.human}: {reason}")
+            planned = transition(
+                project, bead, action, "human", reason="after the decision", extra=extra
             )
-            planned = transition(project, bead_id, action, "human", reason="after the decision")
         else:
             planned = transition(project, bead, action, "human", reason=reason)
     except InvalidTransition as exc:

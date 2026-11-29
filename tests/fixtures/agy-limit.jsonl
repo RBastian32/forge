@@ -1,0 +1,2 @@
+{"event": "init", "conversation_id": "b9d9f3a8-0ebf-4473-b138-2f92a58836d8", "init": {"model": "gemini-4-neon-high", "cwd": "/work"}}
+{"event": "result", "result": {"conversation_id": "b9d9f3a8-0ebf-4473-b138-2f92a58836d8", "status": "ERROR", "response": "RESOURCE_EXHAUSTED: quota exceeded for Gemini models. Resets in 3h 20m."}}
