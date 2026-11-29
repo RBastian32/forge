@@ -1,0 +1,256 @@
+"""The ``forge`` command: parse arguments, call the library, print the result.
+
+No logic lives here. Every subcommand accepts ``--json`` and then prints one
+JSON object, so another front end can run the same commands.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from forge import __version__, actions
+from forge import config as config_mod
+from forge.api import Project, Result, SessionContext
+from forge.config import TIERS, ConfigError
+
+Handler = Callable[[argparse.Namespace], Result]
+
+
+def _project(args: argparse.Namespace) -> Project:
+    start = Path(args.project) if getattr(args, "project", None) else None
+    if start is not None:
+        return Project.for_config(config_mod.load(start / config_mod.CONFIG_NAME))
+    return Project.open()
+
+
+def _ctx(args: argparse.Namespace) -> SessionContext:
+    ctx = SessionContext.from_env()
+    if getattr(args, "as_role", None):
+        ctx.role = args.as_role
+    return ctx
+
+
+def _bead(args: argparse.Namespace, ctx: SessionContext) -> str:
+    bead = getattr(args, "bead", None) or ctx.bead
+    if not bead:
+        raise UsageError("Name the bead (this is not a forge session, so there is no default).")
+    return str(bead)
+
+
+class UsageError(Exception):
+    pass
+
+
+def _text_arg(args: argparse.Namespace, name: str) -> str:
+    """A text argument, or the contents of ``--<name>-file`` (``-`` is stdin)."""
+    file_value = getattr(args, f"{name}_file", None)
+    if file_value:
+        return sys.stdin.read() if file_value == "-" else Path(file_value).read_text()
+    return str(getattr(args, name, "") or "")
+
+
+# ---- handlers ---------------------------------------------------------------
+
+
+def cmd_handoff(args: argparse.Namespace) -> Result:
+    ctx = _ctx(args)
+    project = _project(args)
+    role = ctx.role if ctx.role != "human" else "coder"
+    return actions.handoff(
+        project,
+        _bead(args, ctx),
+        role=role,
+        cwd=Path.cwd(),
+        summary=_text_arg(args, "summary"),
+        session=ctx.session,
+    )
+
+
+def cmd_park(args: argparse.Namespace) -> Result:
+    ctx = _ctx(args)
+    role = ctx.role if ctx.role != "human" else "forge"
+    return actions.park(
+        _project(args), _bead(args, ctx), args.why, role=role, cwd=Path.cwd(), session=ctx.session
+    )
+
+
+def cmd_block(args: argparse.Namespace) -> Result:
+    ctx = _ctx(args)
+    role = ctx.role if ctx.role != "human" else "forge"
+    return actions.block(
+        _project(args),
+        _bead(args, ctx),
+        args.what,
+        role=role,
+        in_session=ctx.in_session,
+        session=ctx.session,
+    )
+
+
+def cmd_note(args: argparse.Namespace) -> Result:
+    ctx = _ctx(args)
+    project = _project(args)
+    actor = project.cfg.agent_name(ctx.role) if ctx.role != "human" else project.cfg.project.human
+    return actions.note(project, _bead(args, ctx), args.text, actor=actor)
+
+
+def cmd_discovered(args: argparse.Namespace) -> Result:
+    ctx = _ctx(args)
+    project = _project(args)
+    actor = project.cfg.agent_name(ctx.role) if ctx.role != "human" else project.cfg.project.human
+    return actions.discovered(
+        project,
+        _bead(args, ctx),
+        args.title,
+        issue_type=args.type,
+        description=args.description or "",
+        actor=actor,
+    )
+
+
+def cmd_decide(args: argparse.Namespace) -> Result:
+    outcome = "accept" if args.accept else "fix" if args.fix else "review" if args.review else None
+    return actions.decide(_project(args), args.bead, args.text, outcome=outcome)
+
+
+def cmd_done(args: argparse.Namespace) -> Result:
+    return actions.done(_project(args), args.bead)
+
+
+def cmd_tier(args: argparse.Namespace) -> Result:
+    project = _project(args)
+    return actions.set_tier(project, args.bead, args.tier, by=project.cfg.project.human)
+
+
+def cmd_status(args: argparse.Namespace) -> Result:
+    return actions.status(_project(args))
+
+
+def cmd_config(args: argparse.Namespace) -> Result:
+    project = _project(args)
+    cfg = project.cfg
+    if args.what == "facts":
+        return Result(
+            True,
+            config_mod.render_facts(cfg).rstrip(),
+            data={"facts": config_mod.render_facts(cfg)},
+        )
+    if args.what == "show":
+        import dataclasses
+
+        data = dataclasses.asdict(cfg)
+        data["primary"] = str(cfg.primary)
+        return Result(True, json.dumps(data, indent=2), data={"config": data})
+    return Result(
+        True,
+        f"{cfg.primary / config_mod.CONFIG_NAME}: ok ({cfg.project.name}, ship mode "
+        f"{cfg.ship.mode}, {cfg.slots.coder} coder slots)",
+        data={"path": str(cfg.primary / config_mod.CONFIG_NAME)},
+    )
+
+
+# ---- parser -----------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="print one JSON object")
+    common.add_argument(
+        "--project", metavar="DIR", help="the primary checkout (default: found from the cwd)"
+    )
+    common.add_argument("--as", dest="as_role", metavar="ROLE", help=argparse.SUPPRESS)
+
+    parser = argparse.ArgumentParser(
+        prog="forge",
+        description="Plan, code, review, judge and ship work through beads.",
+    )
+    parser.add_argument("--version", action="version", version=f"forge {__version__}")
+    sub = parser.add_subparsers(dest="command", metavar="<command>")
+
+    def add(name: str, handler: Handler, help: str) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=help, description=help, parents=[common])
+        p.set_defaults(handler=handler)
+        return p
+
+    p = add("handoff", cmd_handoff, "Coder: run the gate and hand the bead on for review.")
+    p.add_argument("bead", nargs="?")
+    p.add_argument("--summary", default="", help="what changed and why, in a few lines")
+    p.add_argument("--summary-file", help="read the summary from a file (- for stdin)")
+
+    p = add("park", cmd_park, "Stop work on a bead and ask the human, with the reason.")
+    p.add_argument("why")
+    p.add_argument("--bead")
+
+    p = add("block", cmd_block, "Report that the base branch itself fails the gate.")
+    p.add_argument("what")
+    p.add_argument("--bead")
+
+    p = add("note", cmd_note, "Append a note to a bead.")
+    p.add_argument("text")
+    p.add_argument("--bead")
+
+    p = add("discovered", cmd_discovered, "File work you found but should not do in this bead.")
+    p.add_argument("title")
+    p.add_argument("--type", default="task")
+    p.add_argument("--description")
+    p.add_argument("--bead")
+
+    p = add("decide", cmd_decide, "Human: decide an escalated or parked bead.")
+    p.add_argument("bead")
+    p.add_argument("text")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--accept", action="store_true", help="accept the work as it is")
+    group.add_argument("--fix", action="store_true", help="send it to the coder")
+    group.add_argument("--review", action="store_true", help="run the review again")
+
+    p = add("done", cmd_done, "Human: mark a merged bead as accepted.")
+    p.add_argument("bead")
+
+    p = add("tier", cmd_tier, "Set a bead's difficulty tier.")
+    p.add_argument("bead")
+    p.add_argument("tier", choices=TIERS)
+
+    add("status", cmd_status, "Show every open bead, grouped by who it waits on.")
+
+    p = add("config", cmd_config, "Check or show forge.toml.")
+    p.add_argument("what", nargs="?", default="check", choices=("check", "show", "facts"))
+
+    from forge import cli_more
+
+    cli_more.register(add)
+    return parser
+
+
+def emit(result: Result, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(result.to_json(), indent=2, default=str))
+    elif result.message:
+        print(result.message, file=sys.stdout if result.ok else sys.stderr)
+    code = result.code if not result.ok else 0
+    return code if code or result.ok else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "handler", None):
+        parser.print_help()
+        return 2
+    as_json = bool(getattr(args, "json", False))
+    try:
+        result = actions.safe(args.handler, args)
+    except UsageError as exc:
+        result = Result.fail(str(exc), 2)
+    except ConfigError as exc:
+        result = Result.fail(str(exc), 2)
+    except KeyboardInterrupt:
+        return 130
+    return emit(result, as_json)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

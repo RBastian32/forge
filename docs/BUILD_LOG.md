@@ -8,3 +8,19 @@ One short entry per milestone: what was built, the test count, what is left. The
 - Probed the real tools on the Mac without calling a model: `bd` 1.3.4 (atomic `bd update`, JSON shapes, worktree sharing, which files change on a write), Claude Code 2.1.332 flags (`--max-turns` exists though it is not in `--help`), Codex 0.172.0, agy 1.5.20, `herdr-app`.
 - Wrote `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
 - Next: milestone 1 (config, bd wrapper, state machine, the `forge` state subcommands).
+
+## Milestone 1: config, bd wrapper, state machine, state commands (2026-11-29)
+
+Built:
+- `forge.toml` loading and validation (`config.py`): every problem reported with its key path, unknown keys rejected with a "did you mean", the brief's routing defaults, the project facts for prompts.
+- The bd driver (`beads.py`): one atomic `bd update` per transition, retries on the single-writer lock, "bd is down" kept apart from "no work".
+- The state machine as one table (`states.py`), with the `loop:` / `round:` / `tier:` labels.
+- The state commands (`actions.py`, `cli.py`): `forge handoff` (runs the gate; first failure lets the same session fix it, second promotes the tier), `park`, `block` (code checks that the base really fails before filing the broken-main bug), `note`, `discovered`, `decide`, `done`, `tier`, `status`, `config`. Every command has `--json`.
+- The event stream, per-bead state files and the wake file (`records.py`); the scrubbed environment (`env.py`); git and gate helpers.
+- Test doubles: an in-memory tracker and a fake `bd` binary, with a contract test that runs the same checks against the real `bd` 1.3.4.
+
+Tests: 89 passing (`scripts/check.sh`: ruff format, ruff check, mypy strict, pytest). 8 of them run the real `bd`.
+
+Changed from the first design: the review round is never reset (the old loop reset it to 0 after a decision). `review.max_rounds` counts rounds since the human's last decision instead.
+
+Left: everything from milestone 2 on.

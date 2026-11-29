@@ -1,0 +1,605 @@
+"""The state commands: the only way a bead moves.
+
+Each function validates the transition against ``states.RULES``, does the git
+and gate work the step needs, and applies one atomic update. Agents reach
+these through ``forge handoff``, ``forge park`` and so on; the dispatcher and
+the human use the same functions.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from forge import gitops
+from forge.api import Project, Result
+from forge.beads import (
+    LABEL_BROKEN_MAIN,
+    META_BASE,
+    META_BRANCH,
+    META_GATE,
+    Bead,
+    StaleGuard,
+    TrackerError,
+    Update,
+)
+from forge.config import TIERS, parse_duration
+from forge.gate import GateResult, run_gate
+from forge.records import read_json, write_json_atomic
+from forge.states import (
+    NEW,
+    WAITING_ON,
+    InvalidTransition,
+    Planned,
+    next_tier,
+    plan,
+    state_of,
+    tier_update,
+)
+
+META_REVIEW = "forge.review"  # "gate" for planned children: no model review
+GATE_FAILURES_BEFORE_PROMOTION = 2
+DEFAULT_TIER = "standard"
+
+
+def base_of(project: Project, bead: Bead) -> str:
+    return bead.metadata.get(META_BASE) or project.cfg.project.base
+
+
+def gate_of(project: Project, bead: Bead) -> str:
+    return bead.metadata.get(META_GATE) or project.cfg.project.gate
+
+
+def tier_of(bead: Bead) -> str:
+    return bead.tier if bead.tier in TIERS else DEFAULT_TIER
+
+
+def transition(
+    project: Project,
+    bead: Bead | str,
+    action: str,
+    role: str,
+    *,
+    reason: str = "",
+    actor: str = "",
+    status: str | None = None,
+    extra: Update | None = None,
+    session: str = "",
+) -> Planned:
+    """Apply one transition, record it in the event stream, wake the dispatcher.
+
+    Raises ``InvalidTransition`` when the state machine refuses it.
+    """
+    if isinstance(bead, str):
+        bead = project.tracker.show(bead)
+    planned = plan(
+        bead, action, role, project.cfg, reason=reason, actor=actor, status=status, extra=extra
+    )
+    project.tracker.update(bead.id, planned.update)
+    project.store.event(
+        "state_changed",
+        bead=bead.id,
+        action=action,
+        by=role,
+        source=planned.source,
+        target=planned.target,
+        round=planned.round,
+        assignee=planned.assignee,
+        reason=reason.strip() or None,
+        session=session or None,
+    )
+    project.store.wake()
+    return planned
+
+
+# ---- promotion ---------------------------------------------------------------
+
+
+def promote(project: Project, bead: Bead, why: str) -> str | None:
+    """Move ``bead`` up one tier. Returns the new tier, or None at the top."""
+    old = tier_of(bead)
+    new = next_tier(old)
+    if new is None:
+        return None
+    note = f"Promoted from tier {old} to {new}: {why}"
+    project.tracker.update(bead.id, tier_update(bead, new, note))
+    project.store.set_bead_state(bead.id, gate_failures=0, no_progress=0)
+    project.store.event("promotion", bead=bead.id, source=old, target=new, reason=why)
+    project.store.wake()
+    return new
+
+
+def set_tier(project: Project, bead_id: str, tier: str, *, by: str = "human") -> Result:
+    if tier not in TIERS:
+        return Result.fail(f"tier must be one of {', '.join(TIERS)} (got {tier!r})", 2)
+    bead = project.tracker.show(bead_id)
+    project.tracker.update(bead_id, tier_update(bead, tier, f"Tier set to {tier} by {by}."))
+    project.store.event("notice", bead=bead_id, text=f"tier set to {tier} by {by}")
+    project.store.wake()
+    return Result(True, f"{bead_id}: tier {tier}", data={"bead": bead_id, "tier": tier})
+
+
+# ---- handoff -----------------------------------------------------------------
+
+
+def _save_summary(project: Project, bead_id: str, round_no: int, summary: str) -> None:
+    if summary.strip():
+        folder = project.store.bead_dir(bead_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"summary-r{round_no}.md").write_text(summary.strip() + "\n")
+
+
+def handoff(
+    project: Project,
+    bead_id: str,
+    *,
+    role: str = "coder",
+    cwd: Path,
+    summary: str = "",
+    session: str = "",
+) -> Result:
+    """The coder's last step: check the branch, run the gate, hand the bead on.
+
+    Exit codes: 0 handed off; 2 refused or the gate failed once (fix it and run
+    the command again); 3 stop now (the bead was promoted or parked).
+    """
+    cfg, tracker, store = project.cfg, project.tracker, project.store
+    bead = tracker.show(bead_id)
+    state = state_of(bead)
+    gate_only = bead.metadata.get(META_REVIEW) == "gate" and state != "rebase"
+    action = "handoff-gate-only" if gate_only else "handoff"
+    try:
+        plan(bead, action, role, cfg)
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+
+    base = base_of(project, bead)
+    if not gitops.is_repo(cwd):
+        return Result.fail(f"{cwd} is not a git checkout", 2)
+    if gitops.is_primary(cwd):
+        return Result.fail(
+            "This is the primary checkout. Work and hand off from your worktree, never here.", 2
+        )
+    branch = gitops.current_branch(cwd)
+    if branch in ("HEAD", base):
+        return Result.fail(
+            f"You are on '{branch}', not on the bead's work branch. Check it out first.", 2
+        )
+    dirty = gitops.dirty_files(cwd)
+    if dirty:
+        listed = ", ".join(dirty[:8])
+        return Result.fail(f"Commit your work first. Uncommitted changes: {listed}", 2)
+    if gitops.commits_ahead(cwd, base) == 0:
+        return Result.fail(
+            f"{branch} has no commits beyond {base}, so there is nothing to hand off. "
+            'If the bead needs no change or cannot be done, run: forge park "<why>"',
+            2,
+        )
+    if state == "rebase" and not gitops.is_ancestor(cwd, base, "HEAD"):
+        return Result.fail(
+            f"{branch} does not contain the tip of {base} yet. Rebase onto {base}, then run "
+            "forge handoff again.",
+            2,
+        )
+
+    sha = gitops.head(cwd)
+    result = run_gate(
+        gate_of(project, bead), cwd, timeout=parse_duration(cfg.project.gate_timeout), sha=sha
+    )
+    store.event(
+        "gate",
+        bead=bead_id,
+        where="handoff",
+        passed=result.passed,
+        seconds=round(result.seconds, 1),
+        sha=sha,
+        session=session or None,
+    )
+    if not result.passed:
+        return _gate_failed(project, bead, result, role=role, session=session)
+
+    short = sha[:9]
+    planned = transition(
+        project,
+        bead,
+        action,
+        role,
+        reason=f"{branch} at {short}; gate passed.",
+        extra=Update(metadata={META_BRANCH: branch}),
+        session=session,
+    )
+    store.set_bead_state(
+        bead_id, gate_failures=0, no_progress=0, crashes=0, head=sha, branch=branch
+    )
+    _save_summary(project, bead_id, planned.round, summary)
+    return Result(
+        True,
+        f"{bead_id} handed off: {planned.source} -> {planned.target}. Gate passed on {short}. "
+        "Your work on this bead is done; end the session.",
+        data={"bead": bead_id, "state": planned.target, "round": planned.round, "sha": sha},
+    )
+
+
+def _gate_failed(
+    project: Project, bead: Bead, result: GateResult, *, role: str, session: str
+) -> Result:
+    store = project.store
+    failures = int(store.bead_state(bead.id).get("gate_failures", 0)) + 1
+    store.set_bead_state(bead.id, gate_failures=failures, last_gate_tail=result.tail)
+    data: dict[str, Any] = {"bead": bead.id, "gate": "failed", "failures": failures}
+    if failures < GATE_FAILURES_BEFORE_PROMOTION:
+        return Result.fail(
+            f"The gate failed ({result.summary()}), so {bead.id} was not handed off.\n"
+            f"--- end of the gate output ---\n{result.tail}\n---\n"
+            "Fix it, commit, and run forge handoff again. If the failure is not caused by your "
+            'changes (the base branch is broken), run: forge block "<what fails>"',
+            2,
+            **data,
+        )
+    old = tier_of(bead)
+    new = promote(project, bead, "the gate failed twice at handoff")
+    if new is not None:
+        return Result.fail(
+            f"The gate failed again ({result.summary()}). {bead.id} moves from tier {old} to "
+            f"{new}; a stronger model will continue from your commits. Stop now: do not change "
+            "anything else and end the session.",
+            3,
+            promoted=new,
+            **data,
+        )
+    transition(
+        project,
+        bead,
+        "park",
+        role,
+        reason="the gate failed twice at handoff on the hard tier; see the gate output in "
+        f".forge/state/beads/{bead.id}/state.json",
+        session=session,
+    )
+    store.set_bead_state(bead.id, gate_failures=0)
+    return Result.fail(
+        f"The gate failed again ({result.summary()}) and {bead.id} is already on the hard tier, "
+        "so it is parked for the human. Stop now and end the session.",
+        3,
+        parked=True,
+        **data,
+    )
+
+
+# ---- park, block, notes ------------------------------------------------------
+
+
+def park(
+    project: Project,
+    bead_id: str,
+    why: str,
+    *,
+    role: str,
+    cwd: Path | None = None,
+    session: str = "",
+) -> Result:
+    if not why.strip():
+        return Result.fail('Say why: forge park "<the reason, and what you need to continue>"', 2)
+    bead = project.tracker.show(bead_id)
+    # A bead with no branch and no work goes back to "open", as in loop-engineering.
+    has_work = bool(bead.metadata.get(META_BRANCH)) or (
+        gitops.find_branch(project.cfg.primary, bead_id) is not None
+        if gitops.is_repo(project.cfg.primary)
+        else False
+    )
+    try:
+        planned = transition(
+            project,
+            bead,
+            "park",
+            role,
+            reason=why,
+            status="in_progress" if has_work else "open",
+            session=session,
+        )
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+    return Result(
+        True,
+        f"{bead_id} is parked for {project.cfg.project.human}. End the session.",
+        data={"bead": bead_id, "state": planned.target},
+    )
+
+
+def verify_base(project: Project, base: str, gate: str) -> GateResult:
+    """Run the gate on the tip of ``base`` in the merge worktree (cached per commit)."""
+    cfg = project.cfg
+    sha = gitops.head(cfg.primary, base)
+    cache_path = cfg.state_dir / "gate-cache.json"
+    cache = read_json(cache_path, {}) or {}
+    key = f"{sha}:{gate}"
+    if key in cache:
+        return GateResult(**cache[key])
+    worktree = cfg.merge_worktree()
+    gitops.ensure_worktree(cfg.primary, worktree, sha)
+    gitops.git(worktree, "reset", "--quiet", "--hard")
+    gitops.checkout_detached(worktree, sha)
+    result = run_gate(gate, worktree, timeout=parse_duration(cfg.project.gate_timeout), sha=sha)
+    if not result.timed_out:
+        cache = {key: result.__dict__, **dict(list(cache.items())[:20])}
+        write_json_atomic(cache_path, cache)
+    return result
+
+
+def find_broken_main_bug(project: Project) -> Bead | None:
+    bugs = project.tracker.list(labels=[LABEL_BROKEN_MAIN])
+    return bugs[0] if bugs else None
+
+
+def block(
+    project: Project,
+    bead_id: str,
+    what: str,
+    *,
+    role: str,
+    in_session: bool = False,
+    session: str = "",
+) -> Result:
+    """Report that the base branch fails the gate.
+
+    Inside a session the claim is only recorded: the session cannot write in
+    the merge worktree, so the dispatcher checks the base when the session
+    ends. Outside a session the check runs now.
+    """
+    if not what.strip():
+        return Result.fail('Say what fails: forge block "<the failing check on the base>"', 2)
+    bead = project.tracker.show(bead_id)
+    try:
+        plan(bead, "block", role, project.cfg)
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+    if in_session:
+        project.store.set_bead_state(bead_id, block_request=what)
+        project.store.wake()
+        return Result(
+            True,
+            f"Recorded. forge will run the gate on {base_of(project, bead)} when this session "
+            "ends, and block the bead if the base really fails. Stop now and end the session.",
+            data={"bead": bead_id, "requested": True},
+        )
+    return resolve_block(project, bead, what, role=role, session=session)
+
+
+def resolve_block(
+    project: Project, bead: Bead, what: str, *, role: str = "forge", session: str = ""
+) -> Result:
+    """Check the base; block the bead behind a broken-main bug if it fails."""
+    base = base_of(project, bead)
+    project.store.set_bead_state(bead.id, block_request=None)
+    result = verify_base(project, base, gate_of(project, bead))
+    project.store.event(
+        "gate",
+        bead=bead.id,
+        where="base",
+        passed=result.passed,
+        sha=result.sha,
+        seconds=round(result.seconds, 1),
+    )
+    if result.passed:
+        return Result.fail(
+            f"{base} passes the gate at {result.sha[:9]}, so {bead.id} is not blocked: the "
+            "failure comes from the branch.",
+            2,
+            bead=bead.id,
+            base_passes=True,
+        )
+    bug = find_broken_main_bug(project)
+    if bug is None:
+        bug = project.tracker.create(
+            f"{base} fails the gate: {what.strip()[:80]}",
+            issue_type="bug",
+            description=(
+                f"`{result.command}` fails on {base} at {result.sha[:9]}.\n\n"
+                f"Reported while working on {bead.id}: {what.strip()}\n\n"
+                f"End of the gate output:\n\n{result.tail}"
+            ),
+            acceptance=f"The gate passes on {base}.",
+            labels=[LABEL_BROKEN_MAIN, "tier:standard"],
+            assignee=project.cfg.agents.coder,
+            priority=0,
+        )
+    if bug.id != bead.id and all(d.id != bug.id for d in bead.dependencies):
+        project.tracker.add_dep(bead.id, bug.id)
+    transition(
+        project, bead, "block", role, reason=f"Waiting for {bug.id}. {what}", session=session
+    )
+    return Result(
+        True,
+        f"{bead.id} is blocked behind {bug.id} ({base} fails the gate).",
+        data={"bead": bead.id, "bug": bug.id, "state": "blocked"},
+    )
+
+
+def note(project: Project, bead_id: str, text: str, *, actor: str) -> Result:
+    if not text.strip():
+        return Result.fail("The note is empty.", 2)
+    project.tracker.update(bead_id, Update(note=f"{actor}: {text.strip()}"))
+    return Result(True, f"Note added to {bead_id}.", data={"bead": bead_id})
+
+
+def discovered(
+    project: Project,
+    bead_id: str,
+    title: str,
+    *,
+    issue_type: str = "task",
+    description: str = "",
+    actor: str,
+) -> Result:
+    """File work found while doing something else. It is not started: the new
+    bead is unassigned until the human refines and assigns it."""
+    if issue_type not in ("task", "bug", "feature", "chore"):
+        return Result.fail("--type must be task, bug, feature or chore", 2)
+    new = project.tracker.create(
+        title,
+        issue_type=issue_type,
+        description=(
+            description.strip() + f"\n\nDiscovered by {actor} while working on {bead_id}."
+        ).strip(),
+        labels=["forge:discovered"],
+    )
+    project.tracker.update(bead_id, Update(note=f"{actor} filed {new.id}: {title}"))
+    project.store.event("notice", bead=bead_id, text=f"discovered work filed as {new.id}")
+    return Result(True, f"Filed {new.id}. Carry on with {bead_id}.", data={"created": new.id})
+
+
+# ---- the human's commands ----------------------------------------------------
+
+
+def classify_decision(text: str) -> str:
+    """ "accept" when the decision accepts the work as it is, else "fix"."""
+    head = text.strip().lower()
+    accept_starts = ("accept", "non-blocking", "nonblocking", "merge as is", "pass ", "ship it")
+    return "accept" if head.startswith(accept_starts) else "fix"
+
+
+def decide(
+    project: Project,
+    bead_id: str,
+    text: str,
+    *,
+    outcome: str | None = None,
+    via: str = "",
+) -> Result:
+    """Record the human's decision on an escalated or parked bead and route it.
+
+    ``outcome``: "accept" sends the work to merge as it is, "fix" sends it to
+    the coder with the decision in the brief, "review" restarts the review.
+    When not given, it is read from the first words of the text.
+    """
+    if not text.strip():
+        return Result.fail("The decision is empty.", 2)
+    cfg = project.cfg
+    bead = project.tracker.show(bead_id)
+    outcome = outcome or classify_decision(text)
+    action = {"accept": "decide-accept", "fix": "decide-fix", "review": "rereview"}.get(outcome)
+    if action is None:
+        return Result.fail("outcome must be accept, fix or review", 2)
+    reason = f"({via}) {text.strip()}" if via else text.strip()
+    try:
+        if action == "rereview":
+            # The note still starts with "Decision from <human>".
+            project.tracker.update(
+                bead_id, Update(note=f"Decision from {cfg.project.human}: {reason}")
+            )
+            planned = transition(project, bead_id, action, "human", reason="after the decision")
+        else:
+            planned = transition(project, bead, action, "human", reason=reason)
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+    store = project.store
+    state = store.bead_state(bead_id)
+    decisions = [
+        *state.get("decisions", []),
+        {"text": text.strip(), "outcome": outcome, "round": bead.round},
+    ]
+    store.set_bead_state(
+        bead_id,
+        decisions=decisions,
+        rounds_base=bead.round,
+        gate_failures=0,
+        no_progress=0,
+        crashes=0,
+    )
+    store.event(
+        "decision",
+        bead=bead_id,
+        outcome=outcome,
+        text=text.strip(),
+        via=via or None,
+        round=bead.round,
+    )
+    return Result(
+        True,
+        f"{bead_id}: decision recorded ({outcome}); now {planned.target}, with {planned.assignee}.",
+        data={"bead": bead_id, "outcome": outcome, "state": planned.target},
+    )
+
+
+def done(project: Project, bead_id: str) -> Result:
+    try:
+        planned = transition(project, bead_id, "done", "human")
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+    return Result(True, f"{bead_id} is done.", data={"bead": bead_id, "state": planned.target})
+
+
+# ---- status ------------------------------------------------------------------
+
+
+def status(project: Project) -> Result:
+    """Every open bead, grouped by who it is waiting on."""
+    cfg = project.cfg
+    try:
+        beads = project.tracker.list()
+        ready = project.tracker.ready_ids()
+    except TrackerError as exc:
+        return Result.fail(f"bd is unavailable: {exc}", 1)
+    rows = []
+    for bead in beads:
+        state = state_of(bead)
+        role = cfg.role_of(bead.assignee)
+        if state == NEW and role != "coder":
+            waiting = "refine" if not bead.is_epic else "plan"
+        else:
+            waiting = WAITING_ON.get(state, "?")
+        if state == NEW and bead.status == "open" and bead.id not in ready:
+            waiting = "blockers"
+        rows.append(
+            {
+                "id": bead.id,
+                "title": bead.title,
+                "state": state,
+                "round": bead.round,
+                "tier": bead.tier or "",
+                "assignee": bead.assignee,
+                "status": bead.status,
+                "priority": bead.priority,
+                "type": bead.issue_type,
+                "waiting_on": waiting,
+            }
+        )
+    order = ["human", "coder", "reviewer", "judge", "forge", "plan", "refine", "blockers"]
+    lines: list[str] = []
+    for who in order:
+        group = [r for r in rows if r["waiting_on"] == who]
+        if not group:
+            continue
+        title = {
+            "human": f"Waiting for {cfg.project.human}",
+            "coder": f"Coder ({cfg.agents.coder})",
+            "reviewer": f"Reviewer ({cfg.agents.reviewer})",
+            "judge": "Judge",
+            "forge": "Merge queue and checks",
+            "plan": "Epics not planned yet",
+            "refine": "Not assigned to an agent",
+            "blockers": "Waiting for other beads",
+        }[who]
+        lines.append(f"{title}:")
+        for r in group:
+            tier = f" {r['tier']}" if r["tier"] else ""
+            rnd = f" r{r['round']}" if r["round"] else ""
+            lines.append(
+                f"  {r['id']:<14} {r['state']:<11}{tier}{rnd}  P{r['priority']}  {r['title']}"
+            )
+    if not lines:
+        lines.append("No open beads.")
+    return Result(True, "\n".join(lines), data={"beads": rows})
+
+
+def safe(func: Any, *args: Any, **kwargs: Any) -> Result:
+    """Run a command function, turning tracker and git failures into a Result."""
+    try:
+        result: Result = func(*args, **kwargs)
+        return result
+    except StaleGuard as exc:
+        return Result.fail(f"The bead changed while the command ran; nothing was written. {exc}", 1)
+    except TrackerError as exc:
+        return Result.fail(f"bd error: {exc}", 1)
+    except gitops.GitError as exc:
+        return Result.fail(str(exc), 1)

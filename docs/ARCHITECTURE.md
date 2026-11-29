@@ -49,11 +49,12 @@ This document describes the modules, the bead state machine and the data flow. T
 | `remote.py` | `pr` mode: the pinned GitHub account, the allowed remote actions per role, PR bodies and review comments rendered from structured data. |
 | `planner.py` | `forge plan`: the split decision, child beads with contracts on an epic branch, plan approval, and the integration review. |
 | `dispatcher.py` | The `forge run` loop: jobs from bead states, slots, session start, outcome handling, failures, rate-limit waits, wake on change. |
-| `records.py` | `.forge/state/sessions.jsonl` (one cost record per real session) and `events.jsonl` (transitions, rulings, promotions, limit waits). |
+| `records.py` | `.forge/state/sessions.jsonl` (one cost record per real session), `events.jsonl` (the structured event stream a UI can follow) and `run.json` (what is running now). |
+| `api.py` | The library surface: the `Project` context and the functions behind every command. The CLI and a future app are both thin front ends on it. |
 | `telegram/` | `notify.py` and `reply.py`, ported, running inside `forge run`. |
 | `watch.py`, `stats.py`, `evaljudge.py` | The live view and summary, the statistics, and the judge replay. |
 | `setup/` | `init`, `update`, `doctor`, `layout`, `migrate`. |
-| `cli.py` | The `forge` command and its subcommands. |
+| `cli.py` | The `forge` command: argument parsing and printing only. Every command has `--json`. |
 
 ## Files in a project
 
@@ -64,7 +65,8 @@ This document describes the modules, the bead state machine and the data flow. T
     precedents.md            the human's rulings as short rules (commit it when you like)
     state/                   runtime state, ignored by git
       sessions.jsonl         one record per real session (cost, turns, outcome)
-      events.jsonl           transitions, rulings, promotions, limit waits
+      events.jsonl           the event stream: sessions, tool calls, state changes, findings, rulings, costs, limits
+      run.json               what the dispatcher is running now (slots, sessions, waits)
       beads/<id>/            findings-r<n>.json, rulings-r<n>.json, disputes, summary
       limits.json            per-provider limit state
       telegram/              sent.jsonl, offset, reply.lock
@@ -127,7 +129,7 @@ stateDiagram-v2
 | `blocked` | `forge block`, once code confirms the base fails the gate | coder | `open` |
 | `done` | `forge done`, or code when the PR is merged | unchanged | `closed` |
 
-Rounds: the round goes up by one each time a bead enters `review` from `coding` or `returned`. A rebase keeps the round. A decision from the human that asks for code changes resets the round to 0, as today.
+Rounds: the round goes up by one each time a bead enters `review` from `coding` or `returned`. A rebase keeps the round. The round is never reset; `review.max_rounds` counts the rounds since the human's last decision on the bead.
 
 ## One bead, start to finish
 
@@ -155,6 +157,39 @@ A limit reply is recognised from the result event (`is_error` with a 429 or a "h
 ## Safety of sessions
 
 Sessions stay unattended but are confined: a per-session Claude Code settings file turns on the sandbox, forbids unsandboxed commands, limits writes to the worktree, the shared git directory, the bd database and `.forge/state`, limits the network, and adds deny rules for `~/.ssh`, shell profiles and tool configuration. The environment passed to a session is built from an allow-list, so `TELEGRAM_*` and other tokens never reach it. In `pr` mode the dispatcher itself pushes, opens PRs and posts comments, so sessions do not need `GH_TOKEN`.
+
+## How an app would connect
+
+forge will get a desktop or web interface later. Nothing in the core assumes a terminal, so the app is a second front end beside the CLI, not a rewrite.
+
+**The layers.** `forge.cli` only parses arguments and prints. Every command calls a function in the library (`forge.api` re-exports them) that takes a `Project` (the loaded config, the tracker and the paths) and returns a plain dataclass. The CLI prints that as text, or as JSON with `--json`. An app written in Python imports the same functions; an app in another language runs `forge <command> --json`.
+
+**What an app reads.** All state is in bd or in files under `.forge/`; the dispatcher keeps nothing only in memory.
+
+| To show | Read |
+|---|---|
+| Beads, their state, round, tier, assignee, notes | `forge status --json`, or bd directly (`loop:`, `round:`, `tier:` labels) |
+| What is running now: slots, sessions, pids, routes, waits | `.forge/state/run.json`, rewritten by the dispatcher on every change |
+| Everything that happens, live | `.forge/state/events.jsonl`, append-only, one JSON object per line: `session_started`, `tool_call`, `session_ended` (with cost), `state_changed`, `finding`, `ruling`, `promotion`, `rate_limit`, `merge`, `notice`. Follow it like `tail -f`, or run `forge events --follow --json`. Every event has `ts`, `type`, and `bead` and `session` where they apply. |
+| One session in full | `.forge/logs/<session>.jsonl` (the engine's raw stream after a header line), or `forge watch --json` for the parsed form |
+| Findings, rulings, the non-blocking list | `.forge/state/beads/<id>/`, or `forge findings list <id> --json` |
+| Costs and statistics | `.forge/state/sessions.jsonl`, or `forge stats --json` |
+| Precedents | `.forge/precedents.md` |
+
+**What an app calls.** The same library functions the CLI calls: refine and assign a bead (bd), `plan`, `plan approve`, `decide`, `followup`, `done`, `tier set`, and starting or stopping the dispatcher. Each state command touches `.forge/state/wake`, so a running dispatcher reacts at once; the app never needs a socket to it.
+
+**Which actions need the human's approval.** These are the points where forge stops and waits, and an app would show them as an inbox:
+
+| Waiting for the human | Bead state | The approving action |
+|---|---|---|
+| A spec question from the judge | `escalated` | `forge decide <bead> "<answer>"` |
+| A parked bead (unclear design, repeated failure, review could not run) | `parked` | `forge decide`, or reassign after fixing the cause |
+| A plan for an epic | `plan-review` on the epic | `forge plan approve <epic>` (or edit the children first) |
+| A pull request that passed review (`pr` mode) | `merge` | Approve and merge on GitHub; forge notices the merge |
+| Merged work to look over, with its non-blocking findings (`local` mode) | `accept` | `forge done <bead>`, and `forge followup <bead> <finding>` for anything worth a bead |
+| A broken base branch | `blocked` plus a `broken-main` bug | Fix or assign the bug |
+
+Everything else (routing, promotion, rate-limit waits, merges in `local` mode, follow-up beads from the judge) happens without approval and is visible in the event stream.
 
 ## Testing
 

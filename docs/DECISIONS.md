@@ -86,6 +86,14 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D33. Three wake sources and a slow poll.** A session ending sets an event in the dispatcher. Every state-changing `forge` command touches `.forge/state/wake`. The dispatcher also watches the modification time of bd's database files, which change when the human edits a bead with `bd` directly (a read touches them too; a spurious wake costs one `bd list`). Checking these is a `stat` call every two seconds. A full poll every two minutes is the fallback. This replaces the 30-second poll-and-sleep.
 
+## Ready for an app
+
+**D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.
+
+**D35. One structured event stream.** `.forge/state/events.jsonl` is append-only and carries everything a live view needs: session started and ended (with cost), tool calls, state changes, findings, rulings, promotions, rate limits, merges. `forge watch`, `forge stats` and Telegram reports read it too, so there is one source instead of one per consumer. Tool calls are in it (one short line each) because a UI that shows "what is the agent doing now" needs them and the raw engine logs differ per engine.
+
+**D36. No state only in memory.** The dispatcher writes `.forge/state/run.json` (slots, running sessions with pids, current waits) whenever it changes, and rebuilds its picture from bd and `.forge/state/` at start. Stopping and restarting `forge run`, or opening a second front end, loses nothing. Front ends talk to a running dispatcher through bd and the wake file, not through a socket, so there is no protocol to keep compatible.
+
 ## Keep what works (the brief's list)
 
 | Item | In forge |

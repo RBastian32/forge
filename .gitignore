@@ -1,3 +1,10 @@
 .DS_Store
 __pycache__/
 .venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+.forge/state/
+.forge/logs/

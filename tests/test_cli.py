@@ -1,0 +1,116 @@
+"""The CLI as a process: text and JSON output, session defaults, exit codes."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from forge import actions, cli
+from forge.api import Project
+
+from conftest import commit_file, git
+
+
+def forge(*args: str, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    full = {**os.environ, **(env or {})}
+    return subprocess.run(
+        [sys.executable, "-m", "forge", *args], cwd=cwd, env=full, capture_output=True, text=True
+    )
+
+
+@pytest.fixture
+def bead(bd_project: Project):
+    b = bd_project.tracker.create("Add a greeting", assignee="Ralph", labels=["tier:standard"])
+    actions.transition(bd_project, b, "claim", "forge")
+    return bd_project.tracker.show(b.id)
+
+
+def test_handoff_from_a_session_uses_the_environment(bd_project, bead, worktree, repo) -> None:
+    git(worktree, "checkout", "-q", "-b", f"feat/add-a-greeting-{bead.id}", "main")
+    commit_file(worktree, "hello.txt", "hello\n")
+    env = {
+        "FORGE_PROJECT": str(repo),
+        "FORGE_ROLE": "coder",
+        "FORGE_BEAD": bead.id,
+        "FORGE_SESSION": "s-1",
+    }
+    proc = forge("handoff", "--summary", "Adds a greeting.", cwd=worktree, env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert "handed off: coding -> review" in proc.stdout
+    assert bd_project.tracker.show(bead.id).loop == "review"
+    changed = [e for e in bd_project.store.events() if e["type"] == "state_changed"]
+    assert changed[-1]["session"] == "s-1"
+
+
+def test_json_output_and_exit_code_on_refusal(bd_project, bead, repo) -> None:
+    proc = forge("handoff", bead.id, "--json", cwd=repo)
+    assert proc.returncode == 2
+    data = json.loads(proc.stdout)
+    assert data["ok"] is False and "primary checkout" in data["message"]
+
+
+def test_a_session_role_cannot_use_another_roles_command(bd_project, bead, worktree, repo) -> None:
+    env = {
+        "FORGE_PROJECT": str(repo),
+        "FORGE_ROLE": "reviewer",
+        "FORGE_BEAD": bead.id,
+        "FORGE_SESSION": "s-2",
+    }
+    proc = forge("handoff", cwd=worktree, env=env)
+    assert proc.returncode == 2 and "reviewer cannot handoff" in proc.stderr
+    proc = forge("park", "cannot review", cwd=worktree, env=env)
+    assert proc.returncode == 2 and "cannot park a bead in state 'coding'" in proc.stderr
+
+
+def test_park_and_status_from_the_terminal(bd_project, bead, repo) -> None:
+    proc = forge("park", "needs a decision", "--bead", bead.id, cwd=repo)
+    assert proc.returncode == 0, proc.stderr
+    proc = forge("status", "--json", cwd=repo)
+    rows = json.loads(proc.stdout)["beads"]
+    assert [(r["id"], r["state"], r["waiting_on"]) for r in rows] == [(bead.id, "parked", "human")]
+    text = forge("status", cwd=repo).stdout
+    assert "Waiting for sam:" in text and bead.id in text
+    proc = forge("decide", bead.id, "go on, use option A", cwd=repo)
+    assert proc.returncode == 0 and "now coding" in proc.stdout
+
+
+def test_commands_need_a_bead_outside_a_session(bd_project, repo) -> None:
+    proc = forge("note", "hello", cwd=repo)
+    assert proc.returncode == 2 and "Name the bead" in proc.stderr
+
+
+def test_config_check_show_and_facts(bd_project, repo) -> None:
+    assert "ok (demo, ship mode local, 2 coder slots)" in forge("config", cwd=repo).stdout
+    shown = json.loads(forge("config", "show", "--json", cwd=repo).stdout)
+    assert shown["config"]["agents"]["coder"] == "Ralph"
+    assert "# Project facts" in forge("config", "facts", cwd=repo).stdout
+    (repo / "forge.toml").write_text("[project]\nbead_prefix = 'tst'\n")
+    proc = forge("config", cwd=repo)
+    assert proc.returncode == 2 and "project.human: required" in proc.stderr
+
+
+def test_bd_being_down_is_reported_not_treated_as_no_work(bd_project, repo, tmp_path) -> None:
+    fail = tmp_path / "fail"
+    fail.write_text("99")
+    proc = forge("status", cwd=repo, env={"FAKE_BD_FAIL": str(fail)})
+    assert proc.returncode == 1 and "bd is unavailable" in proc.stderr
+
+
+def test_every_subcommand_accepts_json() -> None:
+    parser = cli.build_parser()
+    sub = next(a for a in parser._actions if a.dest == "command")
+    assert sub.choices, "no subcommands registered"
+    for name, p in sub.choices.items():
+        flags = {s for a in p._actions for s in a.option_strings}
+        assert "--json" in flags, f"forge {name} has no --json"
+        assert "--project" in flags, f"forge {name} has no --project"
+
+
+def test_no_command_prints_help(capsys) -> None:
+    assert cli.main([]) == 2
+    assert "handoff" in capsys.readouterr().out

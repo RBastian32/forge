@@ -1,0 +1,145 @@
+"""Shared fixtures: scratch git projects, trackers, and fake tools on PATH."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from forge import config as config_mod
+from forge.api import Project
+from forge.beads import BdTracker
+from forge.config import Config
+from forge.testing import MemoryTracker
+
+TESTS = Path(__file__).parent
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.com",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+}
+
+BASE_TOML = """
+[project]
+name = "demo"
+bead_prefix = "tst"
+human = "sam"
+gate = "test ! -f FAIL"
+setup = ""
+
+[ship]
+mode = "local"
+
+[slots]
+coder = 2
+"""
+
+
+@pytest.fixture(autouse=True)
+def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No test sees the developer's forge session, tokens or git identity."""
+    for name in list(os.environ):
+        if name.startswith(("FORGE_", "TELEGRAM_", "BEADS_", "FAKE_")) or name in (
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+        ):
+            monkeypatch.delenv(name, raising=False)
+    for key, value in GIT_ENV.items():
+        monkeypatch.setenv(key, value)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def write_script(path: Path, body: str) -> Path:
+    """An executable Python script that can import forge and the test helpers."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    src = TESTS.parent / "src"
+    path.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.path[:0] = [{str(src)!r}, {str(TESTS)!r}]\n{body}"
+    )
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def make_repo(root: Path, toml: str = BASE_TOML) -> Path:
+    """A primary checkout with one commit on main and a forge.toml."""
+    root.mkdir(parents=True, exist_ok=True)
+    git(root, "init", "-q", "-b", "main")
+    (root / "forge.toml").write_text(toml)
+    (root / ".gitignore").write_text(".forge/state/\n.forge/logs/\n.beads/\n")
+    (root / "README.md").write_text("# demo\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    return make_repo(tmp_path / "demo")
+
+
+@pytest.fixture
+def cfg(repo: Path) -> Config:
+    return config_mod.load(repo / "forge.toml")
+
+
+@pytest.fixture
+def project(cfg: Config) -> Project:
+    """A project on an in-memory tracker."""
+    return Project.for_config(cfg, tracker=MemoryTracker())
+
+
+@pytest.fixture
+def worktree(repo: Path, cfg: Config) -> Path:
+    """The first coder worktree, detached at main."""
+    path = cfg.coder_worktrees()[0]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, "worktree", "add", "-q", "--detach", str(path), "main")
+    return path
+
+
+@pytest.fixture
+def fake_bin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A directory at the front of PATH for fake tools."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return bin_dir
+
+
+@pytest.fixture
+def fake_bd(fake_bin: Path) -> Path:
+    return write_script(fake_bin / "bd", "import fakebd\nsys.exit(fakebd.main(sys.argv[1:]))\n")
+
+
+@pytest.fixture
+def bd_project(cfg: Config, fake_bd: Path) -> Project:
+    """A project whose tracker runs the fake bd binary (shared across processes)."""
+    tracker = BdTracker(cfg.primary, bd=str(fake_bd), backoff=0.0)
+    return Project.for_config(cfg, tracker=tracker)
+
+
+def commit_file(cwd: Path, name: str, text: str, message: str = "work") -> str:
+    (cwd / name).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / name).write_text(text)
+    git(cwd, "add", "-A")
+    git(cwd, "commit", "-q", "-m", message)
+    return git(cwd, "rev-parse", "HEAD")
+
+
+REAL_BD = shutil.which("bd")
