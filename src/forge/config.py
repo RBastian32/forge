@@ -73,6 +73,11 @@ class TierRoutes:
     # handing off, as loop-engineering did. Off by default: the coder reviews
     # its own diff once in the same session instead.
     simplify: bool = False
+    # A review tool the reviewer must run first and report from, as the old
+    # loop's review methods did: "/code-review" on Claude Code, "agy-review" on
+    # agy. Empty: the reviewer reviews by its own reading (Codex's full review
+    # uses `codex exec review` either way).
+    review_skill: str = ""
 
 
 def _trivial() -> TierRoutes:
@@ -272,6 +277,7 @@ class Paths:
     herdr_usage: str = "~/.cache/herdr-usage/claude.json"
     codex_sessions: str = "~/.codex/sessions"
     prices: str = ""  # default: the prices.json shipped with forge
+    logs: str = ""  # where session logs go (default: .forge/logs in the project)
 
 
 @dataclass(frozen=True)
@@ -400,6 +406,8 @@ class Config:
 
     @property
     def logs_dir(self) -> Path:
+        if self.paths.logs:
+            return _resolve(self.paths.logs, self.primary)
         return self.forge_dir / "logs"
 
     @property

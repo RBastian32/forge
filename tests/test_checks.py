@@ -369,3 +369,261 @@ def test_forges_own_merge_is_not_gated_a_second_time(repo: Path, engines: FakeEn
     assert where.count("merge") == 1
     seen = json.loads((h.project.cfg.state_dir / "main.json").read_text())
     assert seen["sha"] == git(repo, "rev-parse", "HEAD") and seen["by"] == "merge"
+
+
+# ---- pause, drain, quiet hours -------------------------------------------------------------
+
+
+def test_pause_stops_new_sessions_but_not_merges(h: Harness, repo: Path) -> None:  # noqa: F811
+    from forge import control
+
+    done = h.bead("Already reviewed", priority=0)
+    h.engines.plan(
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run()  # merges are held by the harness: the bead waits in the queue
+    assert h.show(done.id).loop == "merge-wait"
+    waiting = h.bead("Not started yet", priority=1)
+    assert control.pause(h.project, "going to lunch").ok
+    before = len(h.engines.calls())
+    h.run(merge=True)
+    assert len(h.engines.calls()) == before  # nothing new was started
+    assert h.show(done.id).loop == "accept"  # the merge still happened
+    assert "paused: going to lunch; no new sessions start" in h.log()
+    assert control.resume(h.project).ok
+    h.run(merge=True, max_sessions=1)
+    assert h.engines.calls()[-1]["bead"] == waiting.id
+
+
+def test_drain_lets_forge_run_stop_by_itself(h: Harness) -> None:  # noqa: F811
+    from forge import control
+
+    h.bead()
+    assert control.drain(h.project).ok
+    d = h.dispatcher()
+    assert d.run(once=False) == 0  # not --once: it leaves because it is drained
+    assert "drained" in h.log() and h.engines.calls() == []
+    assert control.read(h.project.store).drain is False  # the next run starts normally
+
+
+def test_quiet_hours_can_hold_sessions_and_always_mute_the_sound(
+    repo: Path, engines: FakeEngines
+) -> None:
+    import time
+
+    h = harness_with(repo, engines, '\n[quiet]\nhours = "23:00-07:00"\npause_sessions = true\n')
+    bead = h.bead()
+    engines.plan({"match": {"role": "coder"}, "steps": code()})
+    night = time.mktime((2026, 11, 29, 2, 30, 0, 0, 0, -1))
+    d = h.dispatcher(clock=lambda: night)
+    assert d.run(once=True) == 0
+    assert engines.calls() == [] and "quiet hours (23:00-07:00)" in h.log()
+    d.notify("something needs you", sound=True)
+    assert h.notes[-1] == ("something needs you", False)  # delivered, silently
+    noon = time.mktime((2026, 11, 29, 12, 0, 0, 0, 0, -1))
+    d2 = h.dispatcher(clock=lambda: noon)
+    d2.notify("now with sound", sound=True)
+    assert h.notes[-1] == ("now with sound", True)
+    assert d2.run(once=True, max_sessions=1) == 0
+    assert [c["bead"] for c in engines.calls()] == [bead.id]
+
+
+# ---- budgets ---------------------------------------------------------------------------------
+
+
+def budget_harness(repo: Path, engines: FakeEngines, tmp_path: Path, extra: str) -> Harness:
+    ledger = tmp_path / "shared-ledger.jsonl"
+    return harness_with(repo, engines, f'\n[spend]\nledger = "{ledger}"\n{extra}')
+
+
+def test_every_session_is_written_to_the_shared_ledger(
+    repo: Path, engines: FakeEngines, tmp_path: Path
+) -> None:
+    h = budget_harness(repo, engines, tmp_path, "")
+    bead = h.bead()
+    engines.plan({"match": {"role": "coder"}, "steps": [*code(), {"result": {"cost": 0.4}}]})
+    h.run(max_sessions=1)
+    (row,) = [json.loads(x) for x in (tmp_path / "shared-ledger.jsonl").read_text().splitlines()]
+    assert row["bead"] == bead.id and row["provider"] == "claude" and row["cost_usd"] == 0.4
+    assert row["project"] == str(h.project.cfg.primary)
+
+
+def test_a_bead_over_its_budget_is_parked_for_the_human(
+    repo: Path, engines: FakeEngines, tmp_path: Path
+) -> None:
+    h = budget_harness(repo, engines, tmp_path, "per_bead_usd = 1.0\n")
+    bead = h.bead()
+    engines.plan(
+        {"match": {"role": "coder"}, "steps": [{"say": "thinking"}, {"result": {"cost": 1.2}}]}
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.assignee) == ("parked", "sam")
+    assert "budget:" in got.notes and "of its $1.00 budget" in got.notes
+    assert len(engines.calls()) == 1  # one session, then the cap
+    assert any("parked" in text and sound for text, sound in h.notes)
+
+
+def test_a_daily_cap_makes_forge_wait_and_warns_before_it_is_reached(
+    repo: Path, engines: FakeEngines, tmp_path: Path
+) -> None:
+    from forge.spend import Ledger
+
+    h = budget_harness(repo, engines, tmp_path, "claude_day_usd = 10.0\nwarn_at = 0.8\n")
+    bead = h.bead()
+    engines.plan({"match": {"role": "coder"}, "steps": code()})
+    ledger = Ledger(tmp_path / "shared-ledger.jsonl")
+    ledger.append(project="/another/project", bead="x-1", provider="claude", cost_usd=8.5)
+    h.run(max_sessions=1)
+    assert len(engines.calls()) == 1  # still allowed, with a warning
+    assert any(text.startswith("Budget warning: claude") for text, _ in h.notes)
+    ledger.append(project="/another/project", bead="x-2", provider="claude", cost_usd=2.0)
+    other = h.bead("Another bead")
+    h.run()
+    assert all(c["bead"] != other.id for c in engines.calls())  # the account's day is used up
+    assert "budget   " in h.log() and "until tomorrow" in h.log()
+    assert any(text.startswith("Budget reached:") for text, _ in h.notes)
+    assert h.show(other.id).loop is None and bead
+
+
+def test_a_hard_bead_does_not_start_on_a_window_that_is_nearly_full(
+    repo: Path, engines: FakeEngines, tmp_path: Path
+) -> None:
+    import os
+
+    h = budget_harness(repo, engines, tmp_path, "")
+    home = Path(os.environ["HOME"])
+    (home / ".cache" / "herdr-usage").mkdir(parents=True)
+    (home / ".cache" / "herdr-usage" / "claude.json").write_text(
+        json.dumps({"rate_limits": {"five_hour": {"used_percentage": 92}}})
+    )
+    heavy = h.bead("Heavy", labels=["tier:hard"], priority=0)
+    light = h.bead("Light", priority=1)
+    engines.plan({"match": {"role": "coder"}, "steps": [{"say": "x"}]})
+    h.run(max_sessions=1)
+    assert [c["bead"] for c in engines.calls()] == [light.id]
+    assert f"waiting  {heavy.id}: a hard bead does not start while claude's" in h.log()
+
+
+# ---- the dry run, the live configuration and the small commands ------------------------
+
+
+def test_a_dry_run_lists_the_jobs_and_a_forecast_and_starts_nothing(
+    repo: Path, fast_project: Project, engines: FakeEngines, capsys
+) -> None:
+    from forge import cli
+
+    fast_project.tracker.create("First", assignee="Ralph", labels=["tier:standard"])
+    fast_project.tracker.create("Second", assignee="Ralph", labels=["tier:hard"])
+    fast_project.tracker.create("Third", assignee="Ralph", labels=["tier:standard"])
+    assert cli.main(["run", "--dry-run", "--project", str(repo), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [j["kind"] for j in data["jobs"]] == ["code", "code", "code"]
+    assert [bool(j["slot"]) for j in data["jobs"]] == [True, True, False]  # two coder slots
+    assert data["jobs"][2]["wait"] == "waits for a free slot"
+    assert data["jobs"][1]["label"] == "cc/claude-opus-5-5"
+    assert "est." in data["message"] and "3 job(s) would be considered" in data["message"]
+    assert engines.calls() == []
+    assert all(b.loop is None for b in fast_project.tracker.list())  # nothing was claimed
+
+
+def test_an_edited_forge_toml_applies_from_the_next_job(h: Harness, repo: Path) -> None:  # noqa: F811
+    import os
+
+    h.bead("One", priority=0)
+    h.bead("Two", priority=1)
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"say": "x"}]})
+    d = h.dispatcher()
+    d.session_cap = 1
+    d.acquire_lock()
+    d.tick()
+    text = (repo / "forge.toml").read_text()
+    (repo / "forge.toml").write_text(
+        text + '\n[routing.standard.coder]\nmodel = "claude-haiku-5-5"\n'
+    )
+    os.utime(repo / "forge.toml", (2_000_000_000, 2_000_000_000))
+    d.session_cap = 2
+    for _ in range(100):
+        d.tick()
+        if len(h.engines.calls()) >= 2:
+            break
+        d.wait()
+    (repo / "forge.toml").write_text("[project\n")  # broken: the running settings are kept
+    os.utime(repo / "forge.toml", (2_000_000_100, 2_000_000_100))
+    d.tick()
+    d.shutdown()
+    models = [c["argv"][c["argv"].index("--model") + 1] for c in h.engines.calls()]
+    assert models[0] == "claude-sonnet-5-5" and "claude-haiku-5-5" in models[1:]
+    assert "the new settings apply from the next job" in h.log()
+    assert "does not load; keeping the old settings" in h.log()
+    assert d.cfg.routing.standard.coder.model == "claude-haiku-5-5"
+
+
+def test_each_slot_has_a_current_log_link_and_the_start_line_names_the_version(
+    h: Harness,  # noqa: F811
+) -> None:
+    from forge import __version__
+
+    h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    h.run(max_sessions=1)
+    link = h.project.cfg.logs_dir / "current-coder-1.jsonl"
+    assert link.is_symlink() and link.read_text().startswith('{"type": "forge.session"')
+    assert f"forge {__version__} run: demo" in h.lines[0] and "logs " in h.lines[0]
+
+
+def test_stop_drains_or_with_force_signals_the_dispatcher(
+    repo: Path, fast_project: Project, capsys
+) -> None:
+    import subprocess
+
+    from forge import cli, control
+
+    assert cli.main(["stop", "--project", str(repo)]) == 0
+    assert control.read(fast_project.store).drain is True
+    assert "forge stop --force" in capsys.readouterr().out
+    assert cli.main(["stop", "--force", "--project", str(repo)]) == 1  # nothing is running
+    victim = subprocess.Popen(["sleep", "60"])
+    try:
+        fast_project.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        (fast_project.cfg.state_dir / "run.lock").write_text(str(victim.pid))
+        assert cli.main(["stop", "--force", "--project", str(repo)]) == 0
+        assert victim.wait(timeout=10) == -15  # SIGTERM
+    finally:
+        victim.kill()
+
+
+def test_config_get_roles_and_export(repo: Path, fake_bd: Path, capsys) -> None:
+    from forge import cli
+
+    base = ["--project", str(repo)]
+    assert cli.main(["config", "get", "ship.mode", *base]) == 0
+    assert capsys.readouterr().out.strip() == "local"
+    assert cli.main(["config", "get", "routing.hard.coder.model", *base]) == 0
+    assert capsys.readouterr().out.strip() == "claude-opus-5-5"
+    assert cli.main(["config", "get", "nope.key", *base]) == 2
+    capsys.readouterr()
+    assert cli.main(["config", "roles", *base]) == 0
+    roles = capsys.readouterr().out
+    assert (
+        "coder     Ralph        cc/claude-sonnet-5-5 @medium" in roles and "human     sam" in roles
+    )
+    assert cli.main(["config", "export", *base]) == 0
+    exported = dict(line.split("=", 1) for line in capsys.readouterr().out.strip().splitlines())
+    assert exported["CODER"] == "Ralph" and exported["SHIP_MODE"] == "local"
+    assert exported["BEAD_PREFIX"] == "tst" and exported["PRIMARY"] == str(repo.resolve())
+    assert exported["CODER_WORKTREE"].endswith("demo-forge/coder-1")
+
+
+def test_a_review_method_can_be_named_per_tier(repo: Path, engines: FakeEngines) -> None:
+    h = harness_with(repo, engines, '\n[routing.standard]\nreview_skill = "/code-review"\n')
+    h.bead()
+    engines.plan(
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run(max_sessions=2)
+    reviewer = next(c for c in engines.calls() if c["role"] == "reviewer")
+    assert "run `/code-review` on the change first" in reviewer["argv"][1]
+    assert 'forge park "Review not run: <the error>"' in reviewer["argv"][1]

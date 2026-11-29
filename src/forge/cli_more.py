@@ -36,6 +36,23 @@ def cmd_run(args: argparse.Namespace) -> Result:
 
     project = cli._project(args)
     cfg = project.cfg
+    if args.dry_run:
+        # Nothing starts and nothing changes: what would run, where, and a cost
+        # forecast from this project's own history.
+        from forge import forecast
+
+        jobs = Dispatcher(project, log=lambda text: None).preview()
+        result = forecast.forecast(project, jobs)
+        lines = [f"{len(jobs)} job(s) would be considered (nothing was started):"]
+        for job in jobs:
+            where = f"{job['label']}{' @' + job['effort'] if job['effort'] else ''}"
+            state = f"waits: {job['wait']}" if job["wait"] else f"starts in {job['slot']}"
+            lines.append(
+                f"  {job['bead']:<14} {job['kind']:<8} tier {job['tier']:<8} {where:<32} {state}"
+            )
+        result.message = "\n".join(lines) + ("\n\n" + result.message if result.message else "")
+        result.data["jobs"] = jobs
+        return result
 
     def title(bead_id: str) -> str:
         try:
@@ -85,6 +102,39 @@ def cmd_run(args: argparse.Namespace) -> Result:
     if code:
         return Result.fail("forge run stopped.", code, sessions=dispatcher.sessions_started)
     return Result(True, "", data={"sessions": dispatcher.sessions_started})
+
+
+def cmd_stop(args: argparse.Namespace) -> Result:
+    """swap.py's ``stop``: without --force forge finishes what is running and
+    then exits (a drain); with it, the dispatcher is told to stop now, which
+    interrupts the sessions the way Ctrl-C does."""
+    import os
+    import signal
+
+    from forge import cli, control
+
+    cli._human_only(args, "stop")
+    project = cli._project(args)
+    if not args.force:
+        result = control.drain(project)
+        result.message += " Use `forge stop --force` to interrupt the running sessions."
+        return result
+    lock = project.cfg.state_dir / "run.lock"
+    try:
+        pid = int(lock.read_text().strip())
+    except (OSError, ValueError):
+        return Result.fail("forge run does not seem to be running for this project.", 1)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return Result.fail("forge run is not running (its last process is gone).", 1)
+    except PermissionError:
+        return Result.fail(f"forge run (pid {pid}) belongs to another user.", 1)
+    return Result(
+        True,
+        f"Told forge run (pid {pid}) to stop; its sessions are interrupted.",
+        data={"pid": pid},
+    )
 
 
 def cmd_findings(args: argparse.Namespace) -> Result:
@@ -223,6 +273,11 @@ def register(add: Any) -> None:
         help="start at most N sessions, then finish the running ones",
     )
     p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would start and a cost forecast; start nothing",
+    )
+    p.add_argument(
         "--service",
         action="store_true",
         help="started by launchd: exit cleanly if a forge run already holds the project",
@@ -280,11 +335,18 @@ def register(add: Any) -> None:
     layoutcli.register(add)  # "layout", "migrate"
     service.register(add)
     skillcli.register(add)
-    from forge import flaky, lessons, speccheck
+    from forge import control, flaky, inbox, lessons, showbead, speccheck, spend
 
     flaky.register(add)
     speccheck.register(add)  # "assign" and "spec"
     lessons.register(add)
+    spend.register(add)
+    inbox.register(add)
+    showbead.register(add)  # "show"
+    control.register(add)  # "pause", "resume", "drain"
+
+    p = add("stop", cmd_stop, "Stop forge run: after the running sessions, or now with --force.")
+    p.add_argument("--force", action="store_true", help="interrupt the running sessions")
 
     p = add("prompt", cmd_prompt, "Show the prompt a session for a bead would get.")
     p.add_argument("bead")

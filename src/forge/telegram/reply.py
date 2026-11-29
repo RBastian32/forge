@@ -195,6 +195,11 @@ class Replies:
             return 0
         original = message.get("reply_to_message")
         if not isinstance(original, dict):
+            words = message.get("text")
+            if isinstance(words, str) and words.strip().lower() in ("inbox", "/inbox"):
+                from forge import inbox
+
+                n.send(inbox.inbox(self.project).message)
             return 0
         record = self.find_record(original.get("message_id"))
         text = message.get("text")

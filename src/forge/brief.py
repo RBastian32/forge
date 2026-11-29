@@ -268,6 +268,15 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             "",
             f"The planner's integration notes: {plan.get('integration', '(none)')}",
         ]
+    skill = project.cfg.routing.tier(ctx.tier).review_skill.strip()
+    if skill:
+        lines += [
+            "",
+            f"This project's review method for this tier: run `{skill}` on the change first, "
+            "then check what it reports yourself and return only the findings that hold, in "
+            f"the format below. If `{skill}` cannot run, do not review by hand instead: run "
+            f'`forge park "Review not run: <the error>"`.',
+        ]
     proof = saved.get("tests_first") or {}
     if proof.get("status"):
         words = {

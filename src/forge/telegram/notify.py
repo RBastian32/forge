@@ -185,6 +185,8 @@ class Notifier:
     def _send(self, text: str, *, sound: bool, bead: str, decision: bool) -> bool:
         if not self.enabled:
             return False
+        if sound and self._quiet():
+            sound = False  # quiet hours: the message still arrives, silently
         message: dict[str, Any] = {"text": truncate(text)}
         if not sound:
             message["disable_notification"] = True
@@ -196,6 +198,14 @@ class Notifier:
         if decision:
             self._record(result, bead, message["text"])
         return True
+
+    def _quiet(self) -> bool:
+        hours = self.cfg.quiet.hours
+        if not hours:
+            return False
+        from forge import control
+
+        return control.in_quiet_hours(hours)
 
     def _deliver(self, message: dict[str, Any]) -> dict[str, Any] | None:
         payload = {"chat_id": self.chat_id, **message}

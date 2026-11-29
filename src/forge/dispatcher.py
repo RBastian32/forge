@@ -150,6 +150,11 @@ class Dispatcher:
         self._open: dict[str, Bead] = {}  # the open beads of the current pass, by id
         self._merge_hold: dict[str, float] = {}  # bead -> do not retry its merge before
         self._tested_main = ""  # the base commit forge's last merge produced and gated
+        self.draining = False  # `forge drain`: stop once the running sessions are done
+        from forge.spend import Ledger
+
+        self.ledger = Ledger(Path(self.cfg.spend.ledger).expanduser())
+        self._config_seen = self._config_mtime()
         self.remote: remote_mod.Remote | None = None  # set in pr mode
         self.started_at = clock()
 
@@ -167,7 +172,12 @@ class Dispatcher:
         return True
 
     def notify(self, text: str, *, sound: bool = False, bead: str = "") -> None:
-        """One message to the human (Telegram when configured). Never raises."""
+        """One message to the human (Telegram when configured). Never raises.
+        During quiet hours it is delivered without sound."""
+        from forge import control
+
+        if sound and control.in_quiet_hours(self.cfg.quiet.hours, self.clock()):
+            sound = False
         self.store.event("notice", text=text, bead=bead or None, sound=sound or None)
         if self._notify is not None:
             with contextlib.suppress(Exception):
@@ -229,6 +239,12 @@ class Dispatcher:
                     continue
                 if once and not self.running:
                     break
+                if self.draining and not self.running:
+                    from forge import control
+
+                    self.log("drained: every running session has finished; stopping")
+                    control.resume(self.project)  # the next forge run starts normally
+                    break
                 self.wait()
         finally:
             self.shutdown()
@@ -239,11 +255,21 @@ class Dispatcher:
 
     def startup_line(self) -> str:
         cfg = self.cfg
+        from forge import __version__
+
         ship = f"pr as {cfg.ship.github_account}" if cfg.ship.mode == "pr" else "local"
-        return (
-            f"forge run: {cfg.project.name} ({cfg.primary}); ship {ship}; "
-            f"{cfg.slots.coder} coder slots; session limit {cfg.session.timeout}"
+        line = (
+            f"forge {__version__} run: {cfg.project.name} ({cfg.primary}); ship {ship}; "
+            f"{cfg.slots.coder} coder slots; session limit {cfg.session.timeout}; "
+            f"logs {cfg.logs_dir}"
         )
+        try:
+            from forge.setup import update
+
+            drift = update.drift_line(cfg)
+        except Exception:  # noqa: BLE001 - a hint only
+            drift = ""
+        return line + (f"\n{drift}" if drift else "")
 
     def shutdown(self) -> None:
         if self.running:
@@ -290,6 +316,37 @@ class Dispatcher:
         except Exception:  # noqa: BLE001 - a stat failure must not stop the loop
             return self._tokens
 
+    def _config_mtime(self) -> float:
+        try:
+            return (self.cfg.primary / "forge.toml").stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def reload_config(self) -> None:
+        """Pick up an edited forge.toml for the next job, without a restart (the
+        old loop re-read its prompt and overlay before every session). A file
+        that does not load is reported and the running configuration is kept."""
+        from forge import config as config_mod
+
+        mtime = self._config_mtime()
+        if mtime == self._config_seen:
+            return
+        self._config_seen = mtime
+        try:
+            cfg = config_mod.load(self.cfg.primary / "forge.toml")
+        except config_mod.ConfigError as exc:
+            self.log(f"forge.toml changed but does not load; keeping the old settings:\n{exc}")
+            self.notify(
+                "forge.toml changed but has errors; forge keeps the old settings", sound=True
+            )
+            return
+        self.cfg = cfg
+        self.project.cfg = cfg
+        self.router.cfg = cfg
+        self.usage.cfg = cfg
+        self.ledger.path = Path(cfg.spend.ledger).expanduser()
+        self.log("forge.toml changed: the new settings apply from the next job")
+
     def _events_size(self) -> int:
         try:
             return self.store.events_path.stat().st_size
@@ -325,6 +382,7 @@ class Dispatcher:
         Returns how many things happened."""
         did = self.reap()
         self.report_events()
+        self.reload_config()
         try:
             beads = self.tracker.list()
             ready = self.tracker.ready_ids()
@@ -348,10 +406,33 @@ class Dispatcher:
             return did + moved
         if not self.stop.is_set():
             did += self.start_checks(beads) or self.start_merge(beads)
-        if allow_start and not self.stop.is_set():
+        if allow_start and not self.stop.is_set() and not self.held_back():
             did += self.schedule(beads, ready)
         self.write_run_state()
         return did
+
+    def held_back(self) -> bool:
+        """True when no new session may start now: `forge pause`, `forge drain`,
+        or quiet hours with ``pause_sessions``. Running sessions and merges
+        carry on."""
+        from forge import control
+
+        state = control.read(self.store)
+        self.draining = state.drain
+        if state.stops_new_sessions:
+            what = "draining" if state.drain else "paused"
+            why = f": {state.reason}" if state.reason else ""
+            self.say_once(
+                f"held:{what}:{state.since}", f"{what}{why}; no new sessions start", every=3600
+            )
+            return True
+        quiet = self.cfg.quiet
+        if quiet.pause_sessions and control.in_quiet_hours(quiet.hours, self.clock()):
+            self.say_once(
+                "held:quiet", f"quiet hours ({quiet.hours}); no new sessions start", every=3600
+            )
+            return True
+        return False
 
     # ---- code-only steps -----------------------------------------------------------
     def housekeeping(self, beads: list[Bead], ready: set[str]) -> int:
@@ -853,10 +934,111 @@ class Dispatcher:
                 f"route:{job.role}:{choice.note}", choice.note, every=6 * 3600
             ):
                 self.notify(choice.note)
+            if self.over_budget(job, choice):
+                continue
             job.slot, job.choice = slot, choice
             if self.start(job):
                 started += 1
         return started
+
+    def over_budget(self, job: Job, choice: Choice) -> bool:
+        """The spend caps (per bead, per day, per account; shared by every
+        project on this machine), and the rule that a heavy bead does not start
+        on a usage window that is nearly full."""
+        from forge import spend
+
+        cfg = self.cfg
+        assert choice.route is not None
+        provider = provider_of(choice.route.engine)
+        now = self.clock()
+        verdict = spend.check(cfg, self.ledger, bead=job.bead.id, provider=provider, now=now)
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        for warning in verdict.warnings:
+            if self.say_once(
+                f"budget-warn:{day}:{warning.split(':')[0]}", f"budget   {warning}", every=86400
+            ):
+                self.notify(f"Budget warning: {warning}", sound=True)
+        if not verdict.allowed:
+            if verdict.needs_human:
+                self.park(
+                    job.bead,
+                    f"budget: {verdict.reason}. Raise [spend] per_bead_usd, or "
+                    "decide what to do with the bead",
+                )
+                self.notify(f"{job.bead.id} parked: {verdict.reason}", sound=True, bead=job.bead.id)
+                return True
+            until = verdict.wait_until
+            if until is not None:
+                self._next_wake = until if self._next_wake is None else min(self._next_wake, until)
+            if self.say_once(
+                f"budget:{day}:{verdict.reason}",
+                f"budget   {verdict.reason}; no session on that account until tomorrow",
+                every=86400,
+            ):
+                self.notify(
+                    f"Budget reached: {verdict.reason}. forge waits until tomorrow.", sound=True
+                )
+            return True
+        if job.kind == "code" and job.tier == "hard" and cfg.spend.heavy_waits_when_nearly_full:
+            hot = self.usage.hot(provider) if choice.route.engine != "claude-local" else ""
+            if hot:
+                quota = self.usage.quota(provider)
+                until = quota.five_hour_resets_at or now + 900
+                if until > now:
+                    self._next_wake = (
+                        until if self._next_wake is None else min(self._next_wake, until)
+                    )
+                clock = time.strftime("%H:%M", time.localtime(until))
+                self.say_once(
+                    f"heavy:{provider}:{clock}",
+                    f"waiting  {job.bead.id}: a hard bead does not start while {provider}'s "
+                    f"{hot}; it starts after the reset (about {clock})",
+                )
+                return True
+        return False
+
+    def preview(self) -> list[dict[str, Any]]:
+        """What the next pass would start, without starting or changing
+        anything: the jobs in order, their routes, and what they wait for."""
+        beads = self.tracker.list()
+        ready = self.tracker.ready_ids()
+        self._open = {b.id: b for b in beads}
+        jobs = [j for b in beads if (j := self.job_for(b, ready))]
+        jobs.sort(key=lambda j: (RANK.get(state_of(j.bead), 9), sort_key(j.bead)))
+        taken: set[str] = set()
+        rows: list[dict[str, Any]] = []
+        for job in jobs:
+            choice = self.router.choose(job.route_role or job.role, job.tier)
+            names = (
+                [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
+                if job.kind in ("code", "plan")
+                else ["review" if job.kind in ("review", "judge") else "aux"]
+            )
+            free = [n for n in names if n not in taken]
+            wait = ""
+            if choice.route is None:
+                wait = choice.note
+            elif not free:
+                wait = "waits for a free slot"
+            else:
+                taken.add(free[0])
+            rows.append(
+                {
+                    "bead": job.bead.id,
+                    "title": job.bead.title,
+                    "kind": job.kind,
+                    "role": job.role,
+                    "tier": job.tier,
+                    "state": state_of(job.bead),
+                    "label": choice.route.label() if choice.route else "",
+                    "effort": choice.route.effort if choice.route else "",
+                    "source": choice.source,
+                    "slot": free[0] if free and not wait else "",
+                    "wait": wait or None,
+                    "note": choice.note or None,
+                }
+            )
+        return rows
 
     def spec_blocked(self, job: Job) -> bool:
         """The spec check before a bead is started for the first time: numbered
@@ -990,6 +1172,13 @@ class Dispatcher:
             "kind": job.kind,
         }
         log_path = cfg.logs_dir / f"{job.session_id}.jsonl"
+        # `tail -f .forge/logs/current-<slot>.jsonl` follows a slot, as
+        # current.jsonl did for a loop.
+        with contextlib.suppress(OSError):
+            cfg.logs_dir.mkdir(parents=True, exist_ok=True)
+            link = cfg.logs_dir / f"current-{job.slot}.jsonl"
+            link.unlink(missing_ok=True)
+            link.symlink_to(log_path.name)
         job.started = self.clock()
         self.running[job.slot] = job
         self.sessions_started += 1
@@ -1420,6 +1609,16 @@ class Dispatcher:
             "log": str(result.log_path),
         }
         self.store.session_record(row)
+        with contextlib.suppress(OSError):
+            from forge import spend
+
+            self.ledger.append(
+                project=spend.project_key(cfg),
+                bead=job.bead.id,
+                provider=provider_of(job.route.engine),
+                cost_usd=cost,
+                session=job.session_id,
+            )
         self.store.event("session_ended", **{k: v for k, v in row.items() if k not in ("log",)})
         note = cost_note(row)
         with contextlib.suppress(TrackerError):

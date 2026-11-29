@@ -144,7 +144,15 @@ def cmd_tier(args: argparse.Namespace) -> Result:
 
 
 def cmd_status(args: argparse.Namespace) -> Result:
-    return actions.status(_project(args))
+    project = _project(args)
+    if getattr(args, "watch", False):
+        # The queue view that redraws (queue.sh --watch): running sessions,
+        # limits, the queue per role, and what each waiting bead waits for.
+        from forge import watch
+
+        args.interval = float(args.interval)
+        return watch.cmd_queue(args)
+    return actions.status(project)
 
 
 def cmd_config(args: argparse.Namespace) -> Result:
@@ -156,12 +164,67 @@ def cmd_config(args: argparse.Namespace) -> Result:
             config_mod.render_facts(cfg).rstrip(),
             data={"facts": config_mod.render_facts(cfg)},
         )
-    if args.what == "show":
-        import dataclasses
+    import dataclasses
 
-        data = dataclasses.asdict(cfg)
-        data["primary"] = str(cfg.primary)
+    data = dataclasses.asdict(cfg)
+    data["primary"] = str(cfg.primary)
+    if args.what == "show":
         return Result(True, json.dumps(data, indent=2), data={"config": data})
+    if args.what == "get":
+        # One value by its dotted key, for scripts: forge config get ship.mode
+        if not args.key:
+            raise UsageError("forge config get <section.key>, for example ship.mode")
+        value: object = data
+        for part in args.key.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return Result.fail(f"forge.toml has no key {args.key!r}", 2)
+            value = value[part]
+        text = value if isinstance(value, str) else json.dumps(value)
+        return Result(True, str(text), data={"key": args.key, "value": value})
+    if args.what == "roles":
+        from forge.routing import base_route
+
+        rows = []
+        for role in ("coder", "reviewer", "judge", "planner"):
+            route, source = base_route(cfg, role, "standard")
+            rows.append(
+                {
+                    "role": role,
+                    "name": cfg.agent_name(role),
+                    "route": route.label(),
+                    "effort": route.effort,
+                    "source": source,
+                }
+            )
+        rows.append(
+            {"role": "human", "name": cfg.project.human, "route": "", "effort": "", "source": ""}
+        )
+        lines = [
+            f"{r['role']:<9} {r['name']:<12} {r['route']}"
+            + (f" @{r['effort']}" if r["effort"] else "")
+            for r in rows
+        ]
+        return Result(True, "\n".join(lines), data={"roles": rows})
+    if args.what == "export":
+        # KEY=value lines with the names project.md used, for old scripts.
+        coder = cfg.routing.standard.coder
+        reviewer = cfg.routing.standard.reviewer
+        pairs = {
+            "CODER": cfg.agents.coder,
+            "REVIEWER": cfg.agents.reviewer,
+            "HUMAN": cfg.project.human,
+            "BEAD_PREFIX": cfg.project.bead_prefix,
+            "SHIP_MODE": cfg.ship.mode,
+            "GITHUB_ACCOUNT": cfg.ship.github_account,
+            "PRIMARY": str(cfg.primary),
+            "CODER_ENGINE": coder.engine,
+            "CODER_MODEL": coder.model,
+            "REVIEWER_ENGINE": reviewer.engine,
+            "REVIEWER_MODEL": reviewer.model,
+            "CODER_WORKTREE": str(cfg.coder_worktrees()[0]),
+            "REVIEWER_WORKTREE": str(cfg.reviewer_worktree()),
+        }
+        return Result(True, "\n".join(f"{k}={v}" for k, v in pairs.items()), data={"export": pairs})
     return Result(
         True,
         f"{cfg.primary / config_mod.CONFIG_NAME}: ok ({cfg.project.name}, ship mode "
@@ -232,10 +295,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("bead")
     p.add_argument("tier", choices=TIERS)
 
-    add("status", cmd_status, "Show every open bead, grouped by who it waits on.")
+    p = add("status", cmd_status, "Show every open bead, grouped by who it waits on.")
+    p.add_argument("--watch", action="store_true", help="redraw every few seconds, with sessions")
+    p.add_argument("--interval", default="5", help="seconds between redraws (default 5)")
 
     p = add("config", cmd_config, "Check or show forge.toml.")
-    p.add_argument("what", nargs="?", default="check", choices=("check", "show", "facts"))
+    p.add_argument(
+        "what",
+        nargs="?",
+        default="check",
+        choices=("check", "show", "facts", "get", "roles", "export"),
+    )
+    p.add_argument("key", nargs="?", help="get: a dotted key such as ship.mode")
 
     from forge import cli_more
 
