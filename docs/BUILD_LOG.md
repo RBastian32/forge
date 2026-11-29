@@ -170,3 +170,21 @@ What it tells you: whether Claude Code accepts the generated settings file, whet
     forge doctor
     forge layout --dry-run       # then without --dry-run
     forge run
+
+## Milestones 8 and 9, and where the build stopped (2026-11-29, usage limit reached)
+
+Built and passing (989 tests on the last full run, real-`bd` tests included; commit `1c1b503`):
+- **8a** `forge route` (show, set, clear, menu; a manual override outranks a usage-based swap but not a hard limit, D41). **8b** `forge service install|uninstall|status` (launchd; no token in the plist; `forge run --service`), `forge layout` safe to run again. **8c** the skills forge-init, forge-refine, forge-status (`skills/` links to `src/forge/skills/`) and `forge skill install|uninstall|status`.
+- **9** all thirteen features: lessons file (`forge lessons`), tests-first proof (`[tests]`), mutation testing for hard beads (`[mutation]`, off by default), spec check before a bead starts (`forge assign`, `forge spec`, `[spec]`), flaky-test rerun and list (`forge flaky`), gate on a moved base branch (`[project] gate_main`), context packs, budgets with a shared ledger (`forge spend`, `[spend]`), `forge run --dry-run` with a forecast, `forge inbox`, `forge show <bead>`, `forge pause|resume|drain|stop` and quiet hours (`[quiet]`), secret scan at handoff, merge and push.
+- From the milestone 5-7 review: a rejected plan's replacement was discarded; an epic could integrate with a piece missing; an epic branch could be moved under a worktree; the "same diff" check ignored whitespace; non-JSON `gh` output stalled the loop; Telegram sends blocked the loop. All fixed with tests.
+- Parity options added: config reload without a restart, `current-<slot>.jsonl` links, `forge config get|roles|export`, `review_skill` per tier, `forge status --watch`, `[paths] logs`.
+
+**Not finished. Continue here:**
+1. `docs/PARITY.md` is written but `tests/test_parity.py` (rows must have a forge equivalent and a proof that exists; every `LOOP_*` switch, `swap.py` command, `watch.py` flag and old test file must appear) is not written, and the table has not been checked row by row against the code.
+2. `docs/QUESTIONS.md` does not exist yet. PARITY.md points to three questions that must go in it: (1) is `[spec] check = "require"` the right default (it parks under-specified new beads)? recommended: yes; (2) the local model: default `local.fallback = "cloud"` and no `~/.ralph-local-enabled` opt-in; recommended: keep, set `"wait"` to protect the Claude limit; (3) auto-swap no longer separates coder and reviewer providers; recommended: keep. Also: mutation testing is off by default (recommended: turn on per project once mutmut is installed), and `[tests] first` defaults to `"warn"`.
+3. `docs/ROADMAP.md` (only ideas found along the way) is not written. Candidates: one message instead of two when forge parks a bead; a `flash` shortcut for agy once the model id is known; `forge watch --file` outside a project; capture real Codex/agy limit replies and real mutmut output as fixtures.
+4. `docs/DECISIONS.md` and `docs/ARCHITECTURE.md` do not yet describe milestones 8b, 8c and 9 (new modules: service, skillcli, secretscan, testsfirst, flaky, speccheck, contextpack, lessons, mutation, spend, forecast, inbox, showbead, control, telegram/outbox).
+5. No fresh-context review of milestones 8 and 9 has been run (milestones 1-7 each had one).
+6. The remaining notes from the 5-7 review were not acted on: `forge migrate` should say in its result text (not only in a comment) that the other tiers use forge's defaults; `forge watch --file` needs a `forge.toml`.
+
+Nothing here has started a model session. The commands to run on the Mac are under milestone 7 above.
