@@ -33,9 +33,11 @@ def cmd_run(args: argparse.Namespace) -> Result:
     dispatcher = Dispatcher(project)
     if not args.once:
         dispatcher.install_signals()
+    from forge.remote import RemoteError
+
     try:
         code = dispatcher.run(once=args.once, max_sessions=args.max_sessions)
-    except AlreadyRunning as exc:
+    except (AlreadyRunning, RemoteError) as exc:
         return Result.fail(str(exc), 1)
     if code:
         return Result.fail("forge run stopped.", code, sessions=dispatcher.sessions_started)

@@ -130,7 +130,7 @@ RULES: tuple[Rule, ...] = (
         )
         for role, sources in (
             ("coder", ("coding", "returned", "rebase", NEW)),
-            ("reviewer", ("review", "rebased", "merge-wait")),
+            ("reviewer", ("review", "rebased", "merge-wait", "merge")),
             ("judge", ("judge",)),
             ("planner", ("planning", "planned", "plan-review")),
         )

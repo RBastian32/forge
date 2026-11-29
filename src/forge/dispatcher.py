@@ -34,6 +34,7 @@ from forge import (
     review,
     sandbox,
 )
+from forge import remote as remote_mod
 from forge.api import Project
 from forge.beads import Bead, StaleGuard, TrackerBusy, TrackerError, Update, sort_key
 from forge.config import TIERS, Route, parse_duration
@@ -127,6 +128,7 @@ class Dispatcher:
         self.sessions_started = 0
         self.session_cap = 0  # 0: no cap on the number of sessions to start
         self.hold_merges = False  # leave passed beads in the merge queue
+        self.remote: remote_mod.Remote | None = None  # set in pr mode
         self.started_at = clock()
 
     # ---- talking ---------------------------------------------------------------
@@ -182,6 +184,9 @@ class Dispatcher:
     def run(self, *, once: bool = False, max_sessions: int = 0) -> int:
         """Run until stopped. ``once``: return when there is nothing left to
         start and nothing running (used by tests and for a single pass)."""
+        if self.cfg.ship.mode == "pr" and self.remote is None:
+            # Stops here, before any session, if the account is not set up.
+            self.remote = remote_mod.Remote(self.project, remote_mod.pin_account(self.cfg))
         self.acquire_lock()
         sandbox.ensure_shim(self.cfg.state_dir)
         self.log(self.startup_line())
@@ -327,7 +332,80 @@ class Dispatcher:
                     moved += self.code_step(bead, state)
             except (InvalidTransition, StaleGuard) as exc:
                 self.say_once(f"move:{bead.id}", f"{bead.id}: {exc}")
+        if self.remote is not None:
+            for bead in beads:
+                if bead.id not in busy:
+                    try:
+                        moved += self.pr_step(self.remote, bead)
+                    except (remote_mod.RemoteError, InvalidTransition, StaleGuard) as exc:
+                        self.say_once(f"remote:{bead.id}:{exc}", f"remote   {bead.id}: {exc}")
         return moved
+
+    def pr_step(self, remote: remote_mod.Remote, bead: Bead) -> int:
+        """pr mode: keep the bead's pull request in step with its state, and
+        notice when the human has merged it."""
+        cfg, store = self.cfg, self.store
+        state = state_of(bead)
+        if actions.base_of(self.project, bead) != cfg.project.base:
+            return 0  # a planned child merges into its epic branch locally
+        if state not in ("review", "judge", "returned", "escalated", "merge"):
+            return 0
+        saved = store.bead_state(bead.id)
+        if not saved.get("head"):
+            return 0
+        done = remote_mod.publish(remote, self.project, bead)
+        if done:
+            self.log(f"remote   {bead.id}: {done}")
+        verdict = {"merge": "pass", "returned": "returned", "escalated": "escalated"}.get(state)
+        if verdict and remote_mod.post_review(remote, self.project, bead, verdict):
+            self.log(f"remote   {bead.id}: review comment posted ({verdict})")
+        if state != "merge":
+            return 0
+        now = self.clock()
+        if now - float(saved.get("pr_checked") or 0) < 60:
+            return 0
+        store.set_bead_state(bead.id, pr_checked=now)
+        saved = store.bead_state(bead.id)
+        pr = remote.view(int(saved.get("pr") or 0))
+        if pr is None:
+            return 0
+        if pr.state == "MERGED":
+            actions.transition(self.project, bead, "pr-merged", "forge", reason=pr.url)
+            store.event("merge", bead=bead.id, base=cfg.project.base, pr=pr.number, url=pr.url)
+            self.sync_primary()
+            self.log(f"merged   {bead.id}: {pr.url}")
+            return 1
+        if pr.state == "CLOSED":
+            self.park(bead, f"its pull request was closed without merging: {pr.url}")
+            self.notify(f"{bead.id}: pull request closed without merging", bead=bead.id)
+            return 1
+        if pr.mergeable == "CONFLICTING":
+            actions.transition(
+                self.project,
+                bead,
+                "need-rebase",
+                "forge",
+                reason=f"the pull request conflicts with {cfg.project.base}",
+            )
+            return 1
+        return 0
+
+    def sync_primary(self) -> None:
+        """After a pull request was merged: bring the primary checkout's base
+        branch up to date, if that can be done without touching anyone's work."""
+        assert self.remote is not None
+        cfg = self.cfg
+        base = cfg.project.base
+        try:
+            self.remote.fetch(base)
+            if mergequeue.primary_busy_reason(self.project, base):
+                self.say_once(
+                    "sync", f"{base} is merged on GitHub; pull it when the primary checkout is free"
+                )
+                return
+            gitops.git(cfg.primary, "merge", "--quiet", "--ff-only", f"origin/{base}")
+        except (remote_mod.RemoteError, gitops.GitError) as exc:
+            self.say_once(f"sync:{exc}", f"could not fast-forward {base}: {exc}")
 
     def code_step(self, bead: Bead, state: str) -> int:
         """States handled entirely in code."""
