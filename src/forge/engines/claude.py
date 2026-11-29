@@ -112,6 +112,10 @@ class ClaudeEngine:
             }
         return Launch(argv=argv, env=env)
 
+    def preflight(self, cfg: Config, route: Route) -> str:
+        """A check to run before the first session on a route ("" when fine)."""
+        return ""
+
     # ---- stream --------------------------------------------------------------
     def parse(self, obj: dict[str, Any]) -> list[Event]:
         kind = obj.get("type")
@@ -211,3 +215,73 @@ class ClaudeEngine:
             return totals.cost_usd, "reported"
         estimated = pricing.estimate_usage(totals.model_usage, cfg.paths.prices)
         return estimated, "estimated" if estimated is not None else "unknown"
+
+
+class FwEngine(ClaudeEngine):
+    """Claude Code on a Fireworks model, through the ``fw`` launcher.
+
+    ``fw --model M -- <claude arguments>`` starts Claude Code against the
+    Fireworks endpoint; fw sets the model itself and rejects ``--model`` after
+    the ``--``. Claude Code prices such a session as if it ran on Anthropic's
+    models, so the cost is estimated from the price table instead.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("fw")
+
+    def model(self, spec: SessionSpec) -> str:
+        return spec.route.model
+
+    def launch(self, spec: SessionSpec) -> Launch:
+        launch = super().launch(spec)
+        argv = launch.argv
+        model_at = argv.index("--model")
+        model = argv[model_at + 1]
+        rest = argv[1:model_at] + argv[model_at + 2 :]
+        if "--max-budget-usd" in rest:
+            at = rest.index("--max-budget-usd")
+            del rest[at : at + 2]  # the client-side figure is wrong on Fireworks
+        fw_bin = spec.cfg.engines.fw.bin or "fw"
+        return Launch(argv=[fw_bin, "--model", model, "--", *rest], env=launch.env)
+
+    def preflight(self, cfg: Config, route: Route) -> str:
+        """``fw --check``: the key and the model are set up. Calls no model."""
+        import subprocess
+
+        fw_bin = cfg.engines.fw.bin or "fw"
+        try:
+            proc = subprocess.run(
+                [fw_bin, "--model", route.model, "--check"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                stdin=subprocess.DEVNULL,
+            )
+        except FileNotFoundError:
+            return f"{fw_bin} is not on PATH (usually ~/.local/bin/fw)"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"{fw_bin} --check failed: {exc}"
+        if proc.returncode != 0:
+            return (
+                f"fw --model {route.model} --check failed: {(proc.stderr or proc.stdout).strip()}"
+            )
+        return ""
+
+    def cost(self, totals: Totals, route: Route, cfg: Config) -> tuple[float | None, str]:
+        usage = totals.model_usage
+        if usage:
+            estimated = pricing.estimate_usage(usage, cfg.paths.prices)
+            if estimated is None:
+                # Claude Code may report the usage under its own model alias.
+                merged = {route.model: _sum_usage(usage)}
+                estimated = pricing.estimate_usage(merged, cfg.paths.prices)
+            return estimated, "estimated" if estimated is not None else "unknown"
+        return None, "unknown"
+
+
+def _sum_usage(usage: dict[str, dict[str, int]]) -> dict[str, int]:
+    total: dict[str, int] = {}
+    for tokens in usage.values():
+        for key, value in tokens.items():
+            total[key] = total.get(key, 0) + value
+    return total

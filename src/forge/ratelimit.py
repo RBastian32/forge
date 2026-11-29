@@ -18,7 +18,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from forge.events import RateInfo, Totals
 from forge.records import read_json, write_json_atomic
 
-PROVIDERS = {"claude": "claude", "claude-local": "local", "codex": "codex", "agy": "agy"}
+PROVIDERS = {
+    "claude": "claude",
+    "claude-local": "local",
+    "fw": "fw",
+    "codex": "codex",
+    "agy": "agy",
+}
 
 # Waits when the reply does not say when the limit resets: 5, 15, 30, 60 minutes.
 UNKNOWN_BACKOFF = (300, 900, 1800, 3600)

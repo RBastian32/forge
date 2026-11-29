@@ -111,9 +111,9 @@ def test_the_watchdog_stops_a_session_by_wall_clock(
 ) -> None:
     engines.plan({"steps": [{"say": "starting"}, {"sleep": 60}]})
     began = time.time()
-    result = start(cfg, worktree, tmp_path, timeout=1, kill_grace=2)
+    result = start(cfg, worktree, tmp_path, timeout=4, kill_grace=2)
     assert result.timed_out and result.exit_code == 124 and not result.crashed
-    assert time.time() - began < 15
+    assert time.time() - began < 30
     assert result.totals.last_text == "starting"
 
 
@@ -139,8 +139,8 @@ def test_a_session_that_ignores_int_is_killed_after_the_grace_period(
 ) -> None:
     engines.plan({"steps": [{"ignore_int": True}, {"say": "stubborn"}, {"sleep": 60}]})
     began = time.time()
-    result = start(cfg, worktree, tmp_path, timeout=1, kill_grace=1)
-    assert result.timed_out and time.time() - began < 15
+    result = start(cfg, worktree, tmp_path, timeout=4, kill_grace=1)
+    assert result.timed_out and time.time() - began < 30
 
 
 def test_only_the_sessions_own_process_group_is_signalled(

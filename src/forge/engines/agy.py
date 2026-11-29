@@ -135,6 +135,9 @@ class AgyEngine:
             return events
         return []
 
+    def preflight(self, cfg: Config, route: Route) -> str:
+        return ""
+
     def structured(self, totals: Totals, launch: Launch) -> Any:
         if totals.structured is not None:
             return totals.structured

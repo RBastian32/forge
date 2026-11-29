@@ -149,7 +149,7 @@ def test_sniff_tells_the_three_formats_apart() -> None:
     assert engines.sniff({"type": "turn.started"}) == "codex"
     assert engines.sniff({"event": "init"}) == "agy"
     with pytest.raises(ValueError):
-        engines.get("fw")
+        engines.get("gpt")
 
 
 def test_extract_json_from_plain_fenced_and_embedded_text() -> None:

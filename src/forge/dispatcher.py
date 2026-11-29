@@ -34,7 +34,8 @@ from forge.ratelimit import Limits, format_wait, provider_of
 from forge.records import now_iso, write_json_atomic
 from forge.routing import Choice, Router
 from forge.runner import SessionResult, run_session
-from forge.states import NEW, InvalidTransition, state_of
+from forge.states import NEW, InvalidTransition, state_of, tier_update
+from forge.usage import Usage
 
 # Finish work in flight before starting new work: rulings, then reviews, then
 # fixes, then continuing, then new beads. Within a rank, bd priority decides.
@@ -100,7 +101,9 @@ class Dispatcher:
         self._notify = notify
         self._log = log or (lambda text: print(text, flush=True))
         self.limits = Limits(self.cfg.state_dir / "limits.json")
-        self.router = router or Router(self.cfg, self.limits, clock=clock)
+        self.usage = Usage(self.cfg, clock=clock)
+        self.router = router or Router(self.cfg, self.limits, hot=self.usage.hot, clock=clock)
+        self._preflight: dict[tuple[str, str], tuple[float, str]] = {}
         self.stop = threading.Event()
         self.running: dict[str, Job] = {}  # by slot
         self.done: queue.Queue[tuple[Job, SessionResult | BaseException]] = queue.Queue()
@@ -312,6 +315,9 @@ class Dispatcher:
             return None
         if state in (NEW, "blocked"):
             if role == "coder" and bead.status == "open" and bead.id in ready:
+                if bead.tier is None and not self.store.bead_state(bead.id).get("classified"):
+                    # No tier yet: a cheap session suggests one before any coding.
+                    return Job("classify", "classifier", bead, tier)
                 return Job("code", "coder", bead, tier)
             return None
         if state in ("coding", "returned", "rebase") and role == "coder":
@@ -354,12 +360,33 @@ class Dispatcher:
             if choice.route is None:
                 self._waiting(job, choice)
                 continue
-            if choice.note and self.say_once(f"route:{job.role}:{choice.note}", choice.note):
+            problem = self.preflight(choice.route)
+            if problem:
+                if self.say_once(
+                    f"preflight:{problem}", f"cannot use {choice.route.label()}: {problem}"
+                ):
+                    self.notify(f"forge cannot use {choice.route.label()}: {problem}")
+                continue
+            if choice.note and self.say_once(
+                f"route:{job.role}:{choice.note}", choice.note, every=6 * 3600
+            ):
                 self.notify(choice.note)
             job.slot, job.choice = slot, choice
             if self.start(job):
                 started += 1
         return started
+
+    def preflight(self, route: Route) -> str:
+        """The engine's own start-up check (``fw --check``), cached for ten
+        minutes per engine and model. "" when the route can be used."""
+        key = (route.engine, route.model)
+        now = self.clock()
+        cached = self._preflight.get(key)
+        if cached and now - cached[0] < 600:
+            return cached[1]
+        problem = engines.get(route.engine).preflight(self.cfg, route)
+        self._preflight[key] = (now, problem)
+        return problem
 
     def _waiting(self, job: Job, choice: Choice) -> None:
         until = choice.wait_until
@@ -536,6 +563,12 @@ class Dispatcher:
     def prepare(self, job: Job) -> brief.Context:
         if job.kind == "code":
             return self.prepare_code(job)
+        if job.kind == "classify":
+            # The classifier reads only the bead; it gets an empty directory.
+            scratch = self.cfg.state_dir / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            job.worktree = scratch
+            return brief.Context(role="classifier", tier=job.tier, route=job.route)
         return self.prepare_review(job)
 
     def ensure_worktree(self, path: Path, ref: str) -> None:
@@ -612,6 +645,7 @@ class Dispatcher:
             base=base,
             session_note=note,
             dirty=bool(gitops.dirty_files(worktree, untracked=True)),
+            simplify=cfg.routing.tier(job.tier).simplify and job.route.engine in ("claude", "fw"),
         )
 
     def prepare_review(self, job: Job) -> brief.Context:
@@ -718,6 +752,27 @@ class Dispatcher:
             self.after_review(job, result, bead, limited=limit is not None)
         elif job.kind == "judge":
             self.after_judge(job, result, bead, limited=limit is not None)
+        elif job.kind == "classify":
+            self.after_classify(job, result, bead, limited=limit is not None)
+
+    def after_classify(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        """Write the suggested tier as a label and a note. A classifier that
+        gives no answer costs nothing more: the bead gets the standard tier."""
+        if limited or bead.tier is not None:
+            return
+        data = result.structured if isinstance(result.structured, dict) else {}
+        tier = str(data.get("tier") or "")
+        if tier in TIERS:
+            reason = " ".join(str(data.get("reason") or "").split())
+            note = f"Tier {tier} suggested by the classifier: {reason}".rstrip(": ")
+        else:
+            tier = actions.DEFAULT_TIER
+            note = f"Tier {tier} by default: the classifier gave no usable answer."
+        self.tracker.update(bead.id, tier_update(bead, tier, note))
+        self.store.set_bead_state(bead.id, classified=True)
+        self.store.event("notice", bead=bead.id, session=job.session_id, text=note)
+        self.log(f"tier     {bead.id}: {tier}")
+        self.store.wake()
 
     def outcome_of(self, result: SessionResult, limited: bool) -> str:
         if result.interrupted:
@@ -782,7 +837,9 @@ class Dispatcher:
             self.router_usage(provider_of(job.route.engine), totals)
 
     def router_usage(self, provider: str, totals: Any) -> None:
-        """Hook: remember how full the provider's windows are (see usage.py)."""
+        """Remember how full the provider's windows are, for the next routing."""
+        with contextlib.suppress(OSError):
+            self.usage.observe(provider, totals.rate)
 
     # ---- outcomes ----------------------------------------------------------------------
     def count_failure(self, job: Job, why: str, *, crashed: bool) -> None:

@@ -86,6 +86,16 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D33. Three wake sources and a slow poll.** A session ending sets an event in the dispatcher. Every state-changing `forge` command touches `.forge/state/wake`. The dispatcher also watches the modification time of bd's database files, which change when the human edits a bead with `bd` directly (a read touches them too; a spurious wake costs one `bd list`). Checking these is a `stat` call every two seconds. A full poll every two minutes is the fallback. This replaces the 30-second poll-and-sleep.
 
+## Routing, continued
+
+**D37. The `fw` engine is a profile of the Claude adapter.** `engine = "fw"` runs Claude Code through the `fw` launcher (`fw --model M -- <claude arguments>`), as loop-engineering did. A model is required (the config check says so), `fw --model M --check` runs before the first session on the route and again every ten minutes while it fails, and the cost is estimated from the price table, because Claude Code prices a Fireworks session as if it ran on Anthropic's models. The first version of this document dropped `fw`; it is back because nothing loop-engineering could do should be lost.
+
+**D38. `/simplify` is a per-tier option, off by default.** With `simplify = true` under `[routing.<tier>]`, the coder's brief on that tier asks for `/simplify` before the handoff (Claude Code engines only). The default stays one self-review read in the same session, because four subagents on every bead was one of the measured costs.
+
+**D39. Usage decides routing only when there is somewhere to go.** forge reads the same usage sources as `swap.py auto` (and adds what its own sessions report), and avoids a provider at 85 % of its 5-hour window or 95 % of its week, but only when `on_limit = "fallback"` and a fallback for the role is usable. With `on_limit = "wait"` there is nothing to switch to, so the sources are not even read. `swap.py` also moved a role when coder and reviewer shared a provider; forge does not, because each tier's routes are chosen on purpose in `forge.toml` (the hard tier already reviews on a second model family).
+
+**D40. A changed engine does not inherit the old engine's model.** In `forge.toml`, setting only `engine` in a route table clears the model that the default route had; setting only `effort` or only `model` keeps the rest. A model name belongs to its engine.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.
@@ -111,10 +121,9 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 ### Things that no longer apply
 
-- **The `fw` engine** (Claude Code on a Fireworks model) is not ported. The brief asks for Claude Code (cloud and local), Codex and agy. The local profile covers "Claude Code against another endpoint"; a Fireworks profile would be one more environment recipe if it is wanted.
 - **`harness-files` and copying the harness into each project.** forge is an installed tool, not files copied into `.loop/`. Drift detection compares the forge version recorded in the project at `init`/`update` time with the running version, and checks the rendered interactive sections.
 - **`LOOP_*` environment switches.** Everything is in `forge.toml`.
-- **`/simplify` with four subagents.** The coder prompt asks for one self-review pass in the same session, sized to the diff.
+- **`/simplify` with four subagents on every bead.** The coder prompt asks for one self-review pass in the same session, sized to the diff. `/simplify` is still available: `simplify = true` under `[routing.<tier>]` asks for it on that tier (D38).
 - **`queue.sh`.** `forge status` shows the queue for every role, and the dispatcher prints it at start.
 - **The reviewer's acceptance-evidence table as a hand-written PR section.** The reviewer still reports evidence per acceptance criterion, as structured data; the PR comment is rendered from it.
 

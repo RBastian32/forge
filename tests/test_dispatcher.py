@@ -833,3 +833,189 @@ def test_the_reviewer_and_judge_run_on_their_routes_with_schemas(h: Harness) -> 
     assert calls["reviewer"]["cwd"] == str(h.project.cfg.reviewer_worktree().resolve())
     assert git(Path(calls["reviewer"]["cwd"]), "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
     assert calls["judge"]["env"]["BEADS_ACTOR"] == "Judge"
+
+
+# ---- tiers, routing, the local model ------------------------------------------------------
+
+
+def local_router(h: Harness, up: bool):
+    from forge.ratelimit import Limits
+    from forge.routing import Router
+
+    cfg = h.project.cfg
+    return Router(
+        cfg,
+        Limits(cfg.state_dir / "limits.json"),
+        health=lambda c: (up, "ok" if up else "http://127.0.0.1:11436 is not reachable"),
+    )
+
+
+def test_a_bead_without_a_tier_is_classified_before_any_coding(h: Harness) -> None:
+    bead = h.bead(labels=[])
+    h.engines.plan(
+        {
+            "match": {"role": "classifier"},
+            "steps": [
+                {"result": {"structured": {"tier": "hard", "reason": "touches two modules"}}}
+            ],
+        },
+        {"match": {"role": "coder"}, "steps": code()},
+    )
+    h.run(max_sessions=2)
+    got = h.show(bead.id)
+    assert got.tier == "hard"
+    assert "Tier hard suggested by the classifier: touches two modules" in got.notes
+    first, second = h.engines.calls()[:2]
+    assert first["role"] == "classifier" and second["role"] == "coder"
+    argv = first["argv"]
+    assert argv[argv.index("--model") + 1] == "claude-haiku-5-5"
+    assert "# Your task: suggest a difficulty tier" in argv[1] and "# Project facts" not in argv[1]
+    assert first["cwd"].endswith(".forge/state/scratch")
+    # the coder then ran on the hard route
+    assert second["argv"][second["argv"].index("--model") + 1] == "claude-opus-5-5"
+    assert [s["role"] for s in h.sessions()] == ["classifier", "coder"]
+
+
+def test_a_silent_classifier_costs_one_session_and_the_bead_gets_standard(h: Harness) -> None:
+    bead = h.bead(labels=[])
+    h.engines.plan(
+        {"match": {"role": "classifier"}, "steps": [{"say": "hmm"}]},
+        {"match": {"role": "coder"}, "steps": code()},
+    )
+    h.run(max_sessions=2)
+    got = h.show(bead.id)
+    assert got.tier == "standard" and "Tier standard by default" in got.notes
+    assert [c["role"] for c in h.engines.calls()] == ["classifier", "coder"]
+
+
+def test_a_trivial_bead_runs_on_the_local_model_when_the_pc_is_up(h: Harness) -> None:
+    bead = h.bead(labels=["tier:trivial"])
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    d = h.dispatcher(router=local_router(h, up=True))
+    d.run(once=True, max_sessions=1)
+    (call,) = h.engines.calls()
+    env, argv = call["env"], call["argv"]
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:11436"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "ollama"
+    assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "65536"
+    assert argv[argv.index("--model") + 1] == "qwen3.8:27b"
+    assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+    (row,) = h.sessions()
+    assert row["engine"] == "claude-local" and row["cost_kind"] == "local" and row["cost_usd"] == 0
+    assert "$0.00 (local model)" in h.show(bead.id).notes
+    assert h.notes == []
+
+
+def test_the_pc_being_down_sends_trivial_work_to_the_cloud_and_says_so_once(h: Harness) -> None:
+    h.bead("One", labels=["tier:trivial"])
+    h.bead("Two", labels=["tier:trivial"])
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    d = h.dispatcher(router=local_router(h, up=False))
+    d.run(once=True, max_sessions=2)
+    calls = h.engines.calls()
+    assert len(calls) == 2
+    for call in calls:
+        assert "ANTHROPIC_BASE_URL" not in call["env"]
+        assert call["argv"][call["argv"].index("--model") + 1] == "claude-sonnet-5-5"
+    said = [text for text, _ in h.notes if "local model is unavailable" in text]
+    assert len(said) == 1 and "using cc/claude-sonnet-5-5 instead" in said[0]
+    assert all(s["route_source"] == "local-down" for s in h.sessions())
+
+
+def test_a_local_model_gets_one_review_round_before_a_stronger_model_takes_over(h: Harness) -> None:
+    bead = h.bead(labels=["tier:trivial"])
+    h.engines.plan(
+        {"match": {"role": "coder", "n": 1}, "steps": code()},
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {"match": {"role": "judge"}, "steps": rule(("r1-1", "blocks"))},
+        {"match": {"role": "coder", "n": 2}, "steps": [{"say": "on it"}]},
+    )
+    d = h.dispatcher(router=local_router(h, up=True))
+    d.run(once=True, max_sessions=4)
+    coders = [c for c in h.engines.calls() if c["role"] == "coder"]
+    assert "ANTHROPIC_BASE_URL" in coders[0]["env"]
+    assert "ANTHROPIC_BASE_URL" not in coders[1]["env"]  # promoted to standard
+    assert h.show(bead.id).tier == "standard"
+    reviewer = next(c for c in h.engines.calls() if c["role"] == "reviewer")
+    assert reviewer["argv"][reviewer["argv"].index("--effort") + 1] == "low"  # the quick pass
+    assert "Review mode: quick" in reviewer["argv"][1]
+
+
+def test_a_nearly_full_window_moves_new_jobs_to_the_fallback_before_the_limit(
+    repo: Path, engines
+) -> None:
+    h = harness_with(
+        repo,
+        engines,
+        '\n[rate_limits]\non_limit = "fallback"\n'
+        '[[rate_limits.fallback.coder]]\nengine = "codex"\n',
+    )
+    h.bead()
+    cfg = h.project.cfg
+    (cfg.primary.parent / "home" / ".cache" / "herdr-usage").mkdir(parents=True)
+    (cfg.primary.parent / "home" / ".cache" / "herdr-usage" / "claude.json").write_text(
+        json.dumps({"rate_limits": {"five_hour": {"used_percentage": 92}}})
+    )
+    engines.plan({"match": {"role": "coder"}, "steps": code()})
+    h.run(max_sessions=1)
+    (call,) = engines.calls()
+    assert call["engine"] == "codex"
+    assert any("claude is nearly full (5-hour window at 92%)" in text for text, _ in h.notes)
+    assert h.sessions()[0]["route_source"] == "auto-swap"
+
+
+def test_a_session_reporting_high_usage_is_remembered_for_the_next_job(h: Harness) -> None:
+    h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"replay": "claude-ok.jsonl"}]})
+    h.run(max_sessions=1)
+    usage = json.loads((h.project.cfg.state_dir / "usage.json").read_text())
+    assert usage["claude"]["five_hour"] == 42.0 and usage["claude"]["weekly"] == 67.0
+
+
+def test_the_fw_engine_is_checked_before_use_and_runs_through_its_launcher(
+    repo: Path, engines, fake_bin: Path, tmp_path: Path
+) -> None:
+    from conftest import write_script
+
+    h = harness_with(
+        repo,
+        engines,
+        '\n[routing.standard.coder]\nengine = "fw"\nmodel = "deepseek-flash-latest[1m]"\n',
+    )
+    bead = h.bead()
+    # no fw on PATH yet: the route cannot be used, and forge says so once
+    h.run(max_sessions=1)
+    assert engines.calls() == []
+    assert any("cannot use cc@fw/deepseek-flash-latest[1m]" in text for text, _ in h.notes)
+    seen = tmp_path / "fw-args"
+    write_script(
+        fake_bin / "fw",
+        f"open({str(seen)!r}, 'a').write(' '.join(sys.argv[1:4]) + '\\n')\n"
+        "if '--check' in sys.argv: sys.exit(0)\n"
+        "import fakeengine\n"
+        "sys.exit(fakeengine.main('claude', sys.argv[sys.argv.index('--') + 1:]))\n",
+    )
+    engines.plan({"match": {"role": "coder"}, "steps": code()})
+    h.run(max_sessions=1)
+    lines = seen.read_text().splitlines()
+    assert lines[0] == "--model deepseek-flash-latest[1m] --check"
+    assert lines[1] == "--model deepseek-flash-latest[1m] --"
+    (call,) = engines.calls()
+    assert "--model" not in call["argv"] and "--max-budget-usd" not in call["argv"]
+    assert call["argv"][0] == "-p"
+    (row,) = h.sessions()
+    assert row["engine"] == "fw" and row["label"] == "cc@fw/deepseek-flash-latest[1m]"
+    assert row["cost_kind"] == "estimated" and 0 < row["cost_usd"] < 0.05
+    assert h.show(bead.id).loop == "review", (engines.runs(), h.log())
+
+
+def test_simplify_is_off_by_default_and_can_be_turned_on_per_tier(repo: Path, engines) -> None:
+    h = harness_with(repo, engines, "\n[routing.standard]\nsimplify = true\n")
+    h.bead("Standard one")
+    h.bead("Hard one", labels=["tier:hard"])
+    engines.plan({"match": {"role": "coder"}, "steps": [{"say": "x"}]})
+    h.run(max_sessions=2)
+    prompts = {c["bead"]: c["argv"][1] for c in engines.calls()}
+    standard, hard = prompts["tst-001"], prompts["tst-002"]
+    assert "run `/simplify` on your diff" in standard
+    assert "/simplify" not in hard

@@ -101,6 +101,9 @@ class CodexEngine:
                 return [Event("text", detail=str(item.get("text") or ""))]
         return []
 
+    def preflight(self, cfg: Config, route: Route) -> str:
+        return ""
+
     def structured(self, totals: Totals, launch: Launch) -> Any:
         if launch.output_file is not None and launch.output_file.is_file():
             value = extract_json(launch.output_file.read_text())

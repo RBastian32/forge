@@ -41,6 +41,7 @@ class Context:
     base: str = ""
     session_note: str = ""  # what happened last time, if it matters
     dirty: bool = False  # uncommitted changes are present in the worktree
+    simplify: bool = False  # the tier asks for /simplify before the handoff
 
 
 def role_prompt(role: str) -> str:
@@ -145,6 +146,13 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
             "",
             "The worktree has uncommitted changes left by the previous session. Look at them "
             "(`git status`, `git diff`) and keep or discard them deliberately.",
+        ]
+    if ctx.simplify:
+        lines += [
+            "",
+            "This project asks for `/simplify` on this tier: before you hand off, run "
+            "`/simplify` on your diff and apply what it finds. It replaces the single "
+            "self-review read described below.",
         ]
     tail = saved.get("last_gate_tail")
     if tail and saved.get("gate_failures"):

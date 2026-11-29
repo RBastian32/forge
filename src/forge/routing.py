@@ -166,8 +166,10 @@ class Router:
         provider = provider_of(wanted.engine)
         reason, until = self._blocked(wanted)
         if not reason:
-            hot = self._hot(provider) if self._hot and wanted.engine != "claude-local" else ""
-            if hot and cfg.rate_limits.on_limit == "fallback":
+            # How full the windows are only matters when there is somewhere to go.
+            swap = cfg.rate_limits.on_limit == "fallback" and wanted.engine != "claude-local"
+            hot = self._hot(provider) if self._hot and swap else ""
+            if hot:
                 alt = self._fallback(role, exclude=provider)
                 if alt is not None:
                     return Choice(

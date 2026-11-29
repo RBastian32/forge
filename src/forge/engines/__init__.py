@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from forge.engines.agy import AgyEngine
 from forge.engines.base import Engine, Launch, SessionSpec
-from forge.engines.claude import ClaudeEngine
+from forge.engines.claude import ClaudeEngine, FwEngine
 from forge.engines.codex import CodexEngine
 from forge.events import Event, RateInfo, Totals
 
@@ -14,6 +14,8 @@ __all__ = ["Engine", "Event", "Launch", "RateInfo", "SessionSpec", "Totals", "ge
 def get(name: str) -> Engine:
     if name in ("claude", "claude-local"):
         return ClaudeEngine(name)
+    if name == "fw":
+        return FwEngine()
     if name == "codex":
         return CodexEngine()
     if name == "agy":

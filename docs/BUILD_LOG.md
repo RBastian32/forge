@@ -71,3 +71,15 @@ Built (developed together with the dispatcher, because it needs prompts to run a
 - Precedents (`precedents.py`, `forge precedents`): seeded with ten rules from the evidence; each decision on an escalated bead adds one.
 
 Left for later milestones: tier classification, local-model health in the live loop and usage-based swapping (4); planning, the merge queue and pull requests (5); Telegram, watch, stats, eval and the setup commands (6).
+
+## Milestone 4: tiers, routing, promotion, the local engine (2026-11-29)
+
+Built:
+- Tier classification: a bead with no `tier:` label gets one cheap classifier session (Haiku by default) before any coding; the suggestion is written as a label and a note, and a classifier that gives no answer costs one session and the bead gets `standard`.
+- The router (`routing.py`): `forge.toml` table, then a manual override file (the commands for it come in milestone 8), then detours that are always said out loud: the local model's PC is down (cloud route, or wait if `local.fallback = "wait"`), a provider is at its limit (fallback or wait), or a provider is nearly full (fallback).
+- The local engine in the live loop: endpoint and model check before dispatch (cached for a minute), an optional `connect_command` for the tunnel, its own 3-hour session limit, no dollar budget, cost recorded as local.
+- Usage sources ported from `swap.py` (`usage.py`): forge's own sessions, the herdr cache, Codex session files, `agy -p /usage`.
+- Promotion: two gate failures, two sessions without a handoff, or a failed review round move a bead up one tier; a test shows a trivial bead leaving the local model after one failed round.
+- The `fw` engine (Claude Code on Fireworks, with `fw --check`) and `/simplify` as a per-tier option, both kept from loop-engineering (decisions D37, D38).
+
+Tests: 248 passing.

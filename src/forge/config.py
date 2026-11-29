@@ -20,8 +20,8 @@ CONFIG_NAME = "forge.toml"
 
 Tier = Literal["trivial", "standard", "hard"]
 TIERS: tuple[Tier, ...] = ("trivial", "standard", "hard")
-EngineName = Literal["claude", "claude-local", "codex", "agy"]
-ENGINES: tuple[str, ...] = ("claude", "claude-local", "codex", "agy")
+EngineName = Literal["claude", "claude-local", "fw", "codex", "agy"]
+ENGINES: tuple[str, ...] = ("claude", "claude-local", "fw", "codex", "agy")
 Effort = Literal["", "low", "medium", "high", "xhigh", "max"]
 ReviewMode = Literal["gate", "quick", "standard", "full"]
 ROLES: tuple[str, ...] = ("coder", "reviewer", "judge", "planner", "classifier")
@@ -59,7 +59,9 @@ class Route:
     mode: ReviewMode = "standard"  # only read for reviewer routes
 
     def label(self) -> str:
-        harness = {"claude": "cc", "claude-local": "cc@local"}.get(self.engine, self.engine)
+        harness = {"claude": "cc", "claude-local": "cc@local", "fw": "cc@fw"}.get(
+            self.engine, self.engine
+        )
         return f"{harness}/{self.model or self.engine + ' default'}"
 
 
@@ -67,6 +69,10 @@ class Route:
 class TierRoutes:
     coder: Route = field(default_factory=Route)
     reviewer: Route = field(default_factory=Route)
+    # Have the coder run Claude Code's /simplify (four review subagents) before
+    # handing off, as loop-engineering did. Off by default: the coder reviews
+    # its own diff once in the same session instead.
+    simplify: bool = False
 
 
 def _trivial() -> TierRoutes:
@@ -207,6 +213,7 @@ class RateLimits:
     on_limit: Literal["wait", "fallback"] = "wait"
     five_hour_threshold: float = 0.85
     weekly_threshold: float = 0.95
+    agy_usage_probe: bool = True  # ask `agy -p /usage` how full its windows are
     fallback: Fallbacks = field(default_factory=Fallbacks)
 
 
@@ -232,6 +239,7 @@ class EngineSettings:
 @dataclass(frozen=True)
 class Engines:
     claude: EngineSettings = field(default_factory=lambda: EngineSettings(bin="claude"))
+    fw: EngineSettings = field(default_factory=lambda: EngineSettings(bin="fw"))
     codex: EngineSettings = field(default_factory=lambda: EngineSettings(bin="codex"))
     agy: EngineSettings = field(default_factory=lambda: EngineSettings(bin="agy"))
 
@@ -434,6 +442,10 @@ def _build(cls: type, data: dict[str, Any], path: str, errors: list[str], base: 
         converted = _convert(hints[key], value, where, errors, getattr(base, key))
         if converted is not _BAD:
             kwargs[key] = converted
+    if cls is Route and kwargs.get("engine", base.engine) != base.engine and "model" not in data:
+        # A model belongs to its engine: changing only the engine must not
+        # carry the default route's model over to it.
+        kwargs["model"] = ""
     return dataclasses.replace(base, **kwargs)
 
 
@@ -527,12 +539,32 @@ def _check(cfg: Config, errors: list[str]) -> None:
         budget = cfg.budget.role(role)
         if budget.max_turns < 0 or budget.max_usd < 0:
             errors.append(f"budget.{role}: max_turns and max_usd cannot be negative")
+    for where, route in _all_routes(cfg):
+        if route.engine == "fw" and not route.model:
+            errors.append(
+                f"{where}.model: the fw engine needs a model, for example deepseek-flash-latest[1m]"
+            )
     if cfg.rate_limits.on_limit == "fallback" and not any(
         cfg.rate_limits.fallback.role(r) for r in ROLES
     ):
         errors.append(
             "rate_limits.on_limit: 'fallback' needs at least one rate_limits.fallback list"
         )
+
+
+def _all_routes(cfg: Config) -> list[tuple[str, Route]]:
+    """Every route in the configuration, with its key path."""
+    routes: list[tuple[str, Route]] = []
+    for tier in TIERS:
+        tiered = cfg.routing.tier(tier)
+        routes.append((f"routing.{tier}.coder", tiered.coder))
+        routes.append((f"routing.{tier}.reviewer", tiered.reviewer))
+    for role in ("judge", "planner", "classifier", "integration"):
+        routes.append((f"routing.{role}", getattr(cfg.routing, role)))
+    for role in ROLES:
+        for index, route in enumerate(cfg.rate_limits.fallback.role(role)):
+            routes.append((f"rate_limits.fallback.{role}[{index}]", route))
+    return routes
 
 
 def from_dict(data: dict[str, Any], primary: Path) -> Config:

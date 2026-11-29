@@ -213,3 +213,21 @@ def test_values_that_would_break_later_are_rejected(tmp_path: Path) -> None:
     assert "dispatch.poll: must be more than 0" in text
     assert "local.base_url: must start with http" in text
     assert "local.max_context_tokens: must be at least 1024" in text
+
+
+def test_the_fw_engine_needs_a_model(tmp_path: Path) -> None:
+    found = errors({**MIN, "routing": {"standard": {"coder": {"engine": "fw"}}}}, tmp_path)
+    assert any("routing.standard.coder.model: the fw engine needs a model" in e for e in found)
+    cfg = load(
+        {**MIN, "routing": {"standard": {"coder": {"engine": "fw", "model": "glm-fast-latest"}}}},
+        tmp_path,
+    )
+    assert cfg.routing.standard.coder.label() == "cc@fw/glm-fast-latest"
+    assert cfg.routing.standard.simplify is False
+
+
+def test_changing_only_the_engine_does_not_keep_the_other_engines_model(tmp_path: Path) -> None:
+    cfg = load({**MIN, "routing": {"standard": {"coder": {"engine": "codex"}}}}, tmp_path)
+    assert (cfg.routing.standard.coder.model, cfg.routing.standard.coder.effort) == ("", "medium")
+    same = load({**MIN, "routing": {"standard": {"coder": {"engine": "claude"}}}}, tmp_path)
+    assert same.routing.standard.coder.model == "claude-sonnet-5-5"

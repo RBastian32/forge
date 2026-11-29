@@ -55,6 +55,10 @@ class Engine(Protocol):
         """(dollars or None, how the figure was obtained)."""
         ...
 
+    def preflight(self, cfg: Config, route: Route) -> str:
+        """A check before the first session on a route: "" or what is wrong."""
+        ...
+
 
 def extract_json(text: str) -> Any:
     """The JSON value in ``text``: the whole text, or the last fenced block,

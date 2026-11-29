@@ -192,7 +192,11 @@ class FakeEngines:
 
 
 @pytest.fixture
-def engines(fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeEngines:
+def engines(
+    fake_bin: Path, fake_bd: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> FakeEngines:
+    """Fake engines always come with the fake bd: the ``forge`` commands a fake
+    session runs must never reach the real bd."""
     root = tmp_path / "engine"
     monkeypatch.setenv("FAKE_ENGINE_DIR", str(root))
     return FakeEngines(fake_bin, root)
