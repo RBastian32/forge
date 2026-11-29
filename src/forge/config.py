@@ -278,6 +278,85 @@ class Dispatch:
 
 
 @dataclass(frozen=True)
+class FirstTests:
+    """Proof that the tests came first: a bead's new tests must fail on the
+    base commit (and pass on the branch, which the gate shows)."""
+
+    first: Literal["off", "warn", "require"] = "warn"
+    patterns: list[str] = field(
+        default_factory=lambda: ["test_*.py", "*_test.py", "tests/*", "test/*"]
+    )
+    command: str = "uv run pytest -q {files}"
+    timeout: str = "10m"
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """Mutation testing after review, for the tiers listed."""
+
+    enabled: bool = False
+    tiers: list[str] = field(default_factory=lambda: ["hard"])
+    command: str = "uv run mutmut run --paths-to-mutate {files}"
+    results: str = "uv run mutmut results"
+    timeout: str = "30m"
+    max_findings: int = 10
+
+
+@dataclass(frozen=True)
+class Spec:
+    """What a bead needs before forge starts it."""
+
+    check: Literal["off", "warn", "require"] = "require"
+
+
+@dataclass(frozen=True)
+class Flaky:
+    rerun: bool = True  # run a failing gate once more before believing it
+
+
+@dataclass(frozen=True)
+class Spend:
+    """Budgets in US dollars (estimates). 0 means no cap. The ledger is shared
+    by every forge project on this machine."""
+
+    per_bead_usd: float = 0.0
+    per_day_usd: float = 0.0
+    claude_day_usd: float = 0.0
+    codex_day_usd: float = 0.0
+    agy_day_usd: float = 0.0
+    fw_day_usd: float = 0.0
+    warn_at: float = 0.8
+    ledger: str = "~/.local/state/forge/spend.jsonl"
+    heavy_waits_when_nearly_full: bool = True
+
+
+@dataclass(frozen=True)
+class Quiet:
+    """Quiet hours, as "23:00-07:00" in local time. Messages are sent without
+    sound; with ``pause_sessions`` no new session starts either."""
+
+    hours: str = ""
+    pause_sessions: bool = False
+
+
+@dataclass(frozen=True)
+class Secrets:
+    scan: bool = True  # scan the diff before a handoff, a push and a merge
+    allow: list[str] = field(default_factory=list)  # path globs that are not scanned
+
+
+@dataclass(frozen=True)
+class ContextPack:
+    pack: bool = True  # list the files a bead probably touches in the brief
+    max_files: int = 12
+
+
+@dataclass(frozen=True)
+class Lessons:
+    max_in_prompt: int = 20
+
+
+@dataclass(frozen=True)
 class Config:
     project: Project = field(default_factory=Project)
     agents: Agents = field(default_factory=Agents)
@@ -295,6 +374,15 @@ class Config:
     telegram: Telegram = field(default_factory=Telegram)
     paths: Paths = field(default_factory=Paths)
     dispatch: Dispatch = field(default_factory=Dispatch)
+    tests: FirstTests = field(default_factory=FirstTests)
+    mutation: Mutation = field(default_factory=Mutation)
+    spec: Spec = field(default_factory=Spec)
+    flaky: Flaky = field(default_factory=Flaky)
+    spend: Spend = field(default_factory=Spend)
+    quiet: Quiet = field(default_factory=Quiet)
+    secrets: Secrets = field(default_factory=Secrets)
+    context: ContextPack = field(default_factory=ContextPack)
+    lessons: Lessons = field(default_factory=Lessons)
     # Set by load(): the primary checkout, where forge.toml lives.
     primary: Path = field(default_factory=Path.cwd)
 
@@ -463,8 +551,11 @@ _DURATION_KEYS = (
     ("local", "timeout"),
     ("dispatch", "poll"),
     ("dispatch", "wake_check"),
+    ("tests", "timeout"),
+    ("mutation", "timeout"),
 )
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+QUIET_HOURS = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$")
 _PREFIX = re.compile(r"^[a-z][a-z0-9]{1,11}$")
 
 
@@ -529,6 +620,26 @@ def _check(cfg: Config, errors: list[str]) -> None:
             continue
         if seconds == 0 and section == "dispatch":
             errors.append(f"{section}.{key}: must be more than 0")
+    if cfg.quiet.hours and not QUIET_HOURS.match(cfg.quiet.hours):
+        errors.append(f'quiet.hours: expected a range like "23:00-07:00" (got {cfg.quiet.hours!r})')
+    for tier in cfg.mutation.tiers:
+        if tier not in TIERS:
+            errors.append(f"mutation.tiers: {tier!r} is not a tier ({', '.join(TIERS)})")
+    spend = cfg.spend
+    for key in (
+        "per_bead_usd",
+        "per_day_usd",
+        "claude_day_usd",
+        "codex_day_usd",
+        "agy_day_usd",
+        "fw_day_usd",
+    ):
+        if getattr(spend, key) < 0:
+            errors.append(f"spend.{key}: cannot be negative")
+    if not 0 < spend.warn_at <= 1:
+        errors.append(f"spend.warn_at: must be above 0 and at most 1 (got {spend.warn_at})")
+    if "{files}" not in cfg.tests.command and cfg.tests.first != "off":
+        errors.append("tests.command: must contain {files}, where the test files are put")
     if cfg.review.max_rounds < 1:
         errors.append("review.max_rounds: must be at least 1")
     for key in ("five_hour_threshold", "weekly_threshold"):
