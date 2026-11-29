@@ -67,8 +67,17 @@ def table_route(cfg: Config, role: str, tier: str) -> Route:
     """The route forge.toml gives a role at a tier."""
     if role in TIERED_ROLES:
         tiered = cfg.routing.tier(tier if tier in TIERS else "standard")
-        return tiered.coder if role == "coder" else tiered.reviewer
-    route: Route = getattr(cfg.routing, role)
+        route = tiered.coder if role == "coder" else tiered.reviewer
+    else:
+        route = getattr(cfg.routing, role)
+    return _named(cfg, route)
+
+
+def _named(cfg: Config, route: Route) -> Route:
+    """A local route without a model gets the configured local model, so that
+    logs, notes and `forge route` name what really runs."""
+    if route.engine == "claude-local" and not route.model:
+        return Route(route.engine, cfg.local.model, route.effort, route.mode)
     return route
 
 
@@ -81,7 +90,9 @@ def base_route(cfg: Config, role: str, tier: str) -> tuple[Route, str]:
             table = table_route(cfg, role, tier)
             # An override names engine, model and effort; the review mode stays
             # the tier's.
-            return Route(wanted.engine, wanted.model, wanted.effort, table.mode), "override"
+            return _named(cfg, Route(wanted.engine, wanted.model, wanted.effort, table.mode)), (
+                "override"
+            )
     return table_route(cfg, role, tier), "config"
 
 

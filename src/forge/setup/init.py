@@ -112,6 +112,23 @@ class _Steps:
         self.items.append({"step": step, "status": status, "detail": detail})
 
 
+def _changed_paths(directory: Path) -> set[str]:
+    """Paths that differ from the last commit, untracked files included."""
+    out = gitops.git(
+        directory, "status", "--porcelain", "--untracked-files=all", "-z", check=False
+    ).stdout
+    paths: set[str] = set()
+    entries = out.split("\0")
+    skip = False
+    for entry in entries:
+        if skip or len(entry) < 4:
+            skip = False
+            continue
+        paths.add(entry[3:])
+        skip = entry[0] in "RC"  # a rename is followed by its old name
+    return paths
+
+
 def _sh(run: Run, argv: list[str], cwd: Path) -> tuple[bool, str]:
     try:
         proc = run(argv, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
@@ -189,6 +206,10 @@ def _apply(
     def stop(step: str, detail: str) -> Result:
         steps.add(step, "failed", detail)
         return _finish(steps, False, extra)
+
+    # What was already uncommitted before init started is the person's own
+    # work and stays out of init's commit.
+    before = _changed_paths(directory) if (directory / ".git").exists() else set()
 
     # git
     if (directory / ".git").exists():
@@ -288,22 +309,27 @@ def _apply(
     stamped = update.write_stamp(cfg)
     steps.add("version stamp", "done" if stamped else "skipped")
 
-    # first commit and push
-    if gitops.ok(directory, "rev-parse", "--verify", "--quiet", "HEAD"):
-        steps.add("first commit", "skipped", "the repository has commits")
+    # Commit what init wrote (bd may have made a commit of its own already,
+    # so "does the repository have commits" is not the question). The
+    # worktrees are created from this commit and need the project files.
+    first = not gitops.ok(directory, "rev-parse", "--verify", "--quiet", "HEAD")
+    mine = sorted(_changed_paths(directory) - before)
+    if not mine:
+        steps.add("commit", "skipped", "nothing new to commit")
     else:
-        good, tail = _sh(run, ["git", "add", "-A"], directory)
+        good, tail = _sh(run, ["git", "add", "--", *mine], directory)
         if good:
-            good, tail = _sh(run, ["git", "commit", "-m", "Set up forge"], directory)
+            good, tail = _sh(run, ["git", "commit", "-m", "Set up forge", "--", *mine], directory)
         if not good:
-            return stop("first commit", tail)
-        steps.add("first commit", "done")
-        has_origin = gitops.ok(directory, "remote", "get-url", "origin")
-        if mode == "pr" and has_origin:
-            good, tail = _sh(run, ["git", "push", "-u", "origin", "main"], directory)
-            steps.add("push", "done" if good else "failed", "" if good else tail)
-        else:
-            steps.add("push", "skipped", "no origin remote" if mode == "pr" else "local mode")
+            return stop("commit", tail)
+        steps.add("commit", "done", f"{len(mine)} file(s): Set up forge")
+    has_origin = gitops.ok(directory, "remote", "get-url", "origin")
+    if mode == "pr" and has_origin and first:
+        good, tail = _sh(run, ["git", "push", "-u", "origin", "main"], directory)
+        steps.add("push", "done" if good else "failed", "" if good else tail)
+    else:
+        why = "local mode" if mode != "pr" else "no origin remote" if not has_origin else "not new"
+        steps.add("push", "skipped", why)
 
     # worktrees
     try:

@@ -96,6 +96,20 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D40. A changed engine does not inherit the old engine's model.** In `forge.toml`, setting only `engine` in a route table clears the model that the default route had; setting only `effort` or only `model` keeps the rest. A model name belongs to its engine.
 
+**D41. A manual override outranks an automatic swap, but not a hard limit.** `forge route set` (and the presets of `forge route menu`) write the human's own choice to `.forge/state/routes.json`; it replaces the routing-table entry from the next job on. forge does not swap away from that choice because its provider is nearly full: the human chose it knowing the usage figures `forge route` shows. If the provider is at its limit, though, the job cannot run there at all, so forge uses the configured fallback (or waits), and says each time that it is routing around the override. `forge route` shows, for every role and tier, the route in effect and whether it comes from forge.toml, an override or an automatic detour.
+
+## Integrations
+
+**D42. State changes are reported from the event stream.** The dispatcher follows `events.jsonl` from where it was at start-up and hands every `state_changed` event to the Telegram notifier. A change made by an agent's `forge handoff`, by the human's `forge decide` in another terminal, or by forge itself is therefore reported the same way, and the old before-and-after snapshot of bd is gone. Escalated, parked and plan-review are decision messages (sound, force-reply, recorded in `sent.jsonl`); a reply becomes `forge decide` (or plan approve/reject). The reply reader runs as a thread inside `forge run`, behind the same single-reader lock, so there is no second process to start.
+
+**D43. Telegram's chat and sender are separate settings.** A message is accepted only when both the chat id and the sender id match; the sender id defaults to the chat id (a private chat) and can be set on its own (`TELEGRAM_USER_ID`) for a group.
+
+**D44. `forge watch` is plain ANSI, no Rich.** The live view and the full-screen mode draw with escape codes and recompute the terminal size on every draw. It follows the event stream, so one watcher shows every slot; `--file` still replays a single session log, including old loop-engineering logs.
+
+**D45. `forge init` commits exactly what it wrote.** See `docs/notes/bd-init-makes-a-commit.md`.
+
+**D46. The judge evaluation is labelled by hand.** `docs/evidence/judge-eval-labels.jsonl` marks 56 of the 163 findings as "the human said fix" (27) or "the human accepted it" (29), from the 38 decision texts; findings no decision speaks about are left out. `forge eval judge` reports agreement, both kinds of error, and cost, under a spend cap. It also says what it cannot show: the evidence has no specs or diffs, and the shipped precedents were written from the same decisions.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.

@@ -117,3 +117,56 @@ Built, in addition to the merge queue above:
 Tests: 304 passing.
 
 Not verified here (in the smoke test): real `gh` output shapes beyond `pr create` printing a URL and `pr view --json number,url,state,mergeable`.
+
+## Milestone 6: Telegram, watch, stats, eval, init/update/doctor/layout/migrate (2026-11-29)
+
+Four of these were written by Sonnet subagents from written briefs (`docs/notes/module-conventions.md` holds the shared rules), then reviewed and wired in here; the judge evaluation was written in the main session.
+
+- **Telegram** (`telegram/`): `Notifier` (silent or with sound, 4000-character cut, `retry_after`, decision messages recorded in `sent.jsonl` with mode 0600, token never shown) and `Replies` (long poll, both chat and sender must match, atomic offset, single-reader lock, 409 back-off; a reply becomes `forge decide`, or plan approve/reject). `forge run` reports every state change from the event stream and starts the reply reader itself. `forge telegram check|send|listen`.
+- **Watch** (`watch.py`): `forge watch` follows all running sessions (one line per tool call, classified as in watch.py), `--file` replays a forge log, an old loop-engineering log or a bare engine stream, `--summary`, `--tui`, `--json`. `forge queue [--watch]` is the queue view (queue.sh), with blockers. `forge events [--follow]`.
+- **Stats** (`stats.py`): cost per bead, tier and role; turns per session; review rounds; rulings and how often the human overruled the judge; proposed and demoted findings; promotions; rate-limit waits; sessions by outcome.
+- **Eval** (`evaljudge.py`): `forge eval judge` with a spend cap, on 56 hand-labelled findings.
+- **Setup** (`setup/`): `forge init` (all checks before any change; git, uv, ruff, pytest, bd, forge.toml, precedents, interactive sections, worktrees, version stamp, first gate run), `forge update` and `--check` (drift; all checks before any change; commits nothing), `forge doctor` (tools needed by the routes in use, bd, worktrees, GitHub account and SSH greeting, local model and tunnel, fw, Telegram, sandbox, drift, usage sources), `forge layout` on the current `herdr-app` CLI (safe to run again), `forge migrate` (dry run by default; reads `.loop/project.md` or `loop.toml`, reuses the old worktrees, never deletes `.loop/`).
+- The interactive section for `CLAUDE.md`/`AGENTS.md` (2.9 KB), between `FORGE INTERACTIVE` markers; an old `LOOP INTERACTIVE` block is replaced.
+
+Found by running against the real tools, and fixed: `forge init` skipped its commit because `bd init` commits first (`docs/notes/bd-init-makes-a-commit.md`); tests could reach the real `agy` through the usage probe (`docs/notes/tests-must-not-reach-real-clis.md`).
+
+Not verified here: `forge layout` has only been run with `--dry-run` against the real Herdr listing; how Herdr reports a renamed or an ended pane is assumed (listed in the code's comments). Run `forge layout --dry-run` first.
+
+## Milestone 7: end to end, and what to run on the Mac (2026-11-29)
+
+- `tests/test_e2e.py` drives the CLI as you would: `forge plan`, `forge run --once`, `forge plan approve`, `forge run --once`, `forge findings list`, `forge followup`, `forge done`. One epic is planned into a trivial piece (which runs on the "local model", a fake Ollama endpoint) and a standard piece; a separate standard bead fails round 1, is fixed and passes round 2; the epic's integration review raises a finding the judge rules non-blocking; everything merges. It runs on the fake `bd` (12 s) and on the real `bd` 1.3.4 (90 s); both pass.
+- `forge route` (milestone 8a) was built here too, because it only touches routing: `forge route`, `forge route set <role>[.<tier>] <spec>`, `forge route clear [<role>]`, `forge route menu [<n>]`.
+
+Tests: 604 passing (11 of them on the real `bd`), in about two minutes.
+
+### Commands for you to run on the Mac
+
+Install forge as a command (once; editable, so `git pull` updates it):
+
+    uv tool install --editable ~/forge
+    forge --version
+
+**1. Smoke test** (real sessions; capped at 4 sessions and about $3; a throwaway project, never `~/projects/sandbox`):
+
+    ~/forge/scripts/smoke.sh --setup-only    # optional first: makes the project, starts no session
+    ~/forge/scripts/smoke.sh                 # one standard bead on Claude
+    ~/forge/scripts/smoke.sh --local         # also one trivial bead on the PC's model (needs the tunnel)
+
+What it tells you: whether Claude Code accepts the generated settings file, whether `uv run` works inside the sandbox, whether a session calls `forge handoff` from the short prompt, and what a bead costs. If a session cannot write where it must, the quickest switch is `[engines.claude] sandbox = "off"` in that project's `forge.toml` (the deny rules stay); please note what was refused so the allow-list can be fixed.
+
+**2. Judge evaluation** (real sessions; capped):
+
+    cd ~/forge
+    forge eval judge --dry-run                         # shows the cases and the first prompt; no model call
+    forge eval judge --max-usd 5                       # with the shipped precedents
+    forge eval judge --max-usd 5 --precedents none     # without them, for an honest comparison
+
+**3. Moving the sandbox project** (when you want to; nothing here has touched it):
+
+    cd ~/projects/sandbox
+    forge migrate                # a dry run: says what it read and what it would write
+    forge migrate --apply --precedents ~/forge/src/forge/data/precedents.seed.md
+    forge doctor
+    forge layout --dry-run       # then without --dry-run
+    forge run

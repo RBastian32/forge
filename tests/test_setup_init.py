@@ -179,15 +179,24 @@ def test_an_existing_project_keeps_its_files_and_history(tools: Path, tmp_path: 
     (root / "CLAUDE.md").write_text("# Mine\n\nkeep\n")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "mine")
+    (root / "notes.txt").write_text("my own uncommitted work\n")
     result = go(root)
     assert result.ok, result.message
     steps = statuses(result)
     assert steps["uv"] == "skipped" and steps["dev tools"] == "skipped"
-    assert steps["smoke test"] == "skipped" and steps["first commit"] == "skipped"
+    assert steps["smoke test"] == "skipped" and steps["commit"] == "done"
     assert not (root / "tests" / "test_smoke.py").exists()
-    assert commits(root) == 1
+    # one commit with what init wrote; the person's own uncommitted file is not in it
+    assert commits(root) == 2
+    assert git(root, "log", "-1", "--format=%s") == "Set up forge"
+    committed = git(root, "show", "--name-only", "--format=", "HEAD").split()
+    assert "forge.toml" in committed and "notes.txt" not in committed
+    assert "?? notes.txt" in git(root, "status", "--porcelain")
     assert (root / "CLAUDE.md").read_text().startswith("# Mine")
     assert "keep" in (root / "CLAUDE.md").read_text()
+    # the worktrees were made from that commit, so they have the project's files
+    cfg_root = root.parent / "proj-forge" / "coder-1"
+    assert (cfg_root / "forge.toml").exists() and (cfg_root / "pyproject.toml").exists()
 
 
 def test_a_failing_bd_setup_is_tolerated(
