@@ -1422,3 +1422,47 @@ def test_deciding_to_review_again_really_reviews_again(h: Harness) -> None:
     h.run()
     assert h.show(bead.id).loop == "merge-wait"
     assert len([c for c in h.engines.calls() if c["role"] == "reviewer"]) == 2
+
+
+# ---- reporting state changes -----------------------------------------------------------------
+
+
+def test_every_state_change_after_start_is_reported_once(h: Harness) -> None:
+    from forge import actions
+
+    old = h.bead("Moved before forge started")
+    actions.transition(h.project, old, "claim", "forge")
+    actions.park(h.project, old.id, "waiting for an answer", role="forge")
+    bead = h.bead(priority=0)
+    review_plan(
+        h,
+        {"match": {"role": "reviewer"}, "steps": review_with(finding())},
+        {
+            "match": {"role": "judge"},
+            "steps": rule(("r1-1", "spec_question"), question="World or Mars?"),
+        },
+    )
+    seen: list[dict] = []
+    d = h.dispatcher(report=seen.append)
+    d.session_cap = 3
+    assert d.run(once=True, max_sessions=3) == 0
+    mine = [(e["bead"], e["source"], e["target"]) for e in seen if e["bead"] == bead.id]
+    assert mine == [
+        (bead.id, "new", "coding"),
+        (bead.id, "coding", "review"),  # made by the agent's own `forge handoff`
+        (bead.id, "review", "judge"),
+        (bead.id, "judge", "escalated"),
+    ]
+    assert all(e["bead"] != old.id for e in seen), "an event from before start-up was reported"
+
+
+def test_a_failing_reporter_does_not_disturb_the_loop(h: Harness) -> None:
+    bead = h.bead()
+
+    def broken(event: dict) -> None:
+        raise RuntimeError("telegram is down")
+
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    d = h.dispatcher(report=broken)
+    assert d.run(once=True, max_sessions=1) == 0
+    assert h.show(bead.id).loop == "review"

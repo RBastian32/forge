@@ -26,19 +26,51 @@ def _read_json_arg(path: str) -> Any:
 
 
 def cmd_run(args: argparse.Namespace) -> Result:
+    import threading
+
     from forge import cli
     from forge.dispatcher import AlreadyRunning, Dispatcher
+    from forge.remote import RemoteError
+    from forge.telegram.notify import Notifier
+    from forge.telegram.reply import Replies
 
     project = cli._project(args)
-    dispatcher = Dispatcher(project)
+    cfg = project.cfg
+
+    def title(bead_id: str) -> str:
+        try:
+            return project.tracker.show(bead_id).title
+        except Exception:  # noqa: BLE001 - a title is a nicety
+            return ""
+
+    notifier = Notifier(cfg, title=title)
+
+    def send(text: str, sound: bool = False, bead: str = "") -> None:
+        notifier.send(text, sound=sound, bead=bead)
+
+    dispatcher = Dispatcher(project, notify=send, report=notifier.report)
+    dispatcher.log(f"notifications {'on' if notifier.enabled else 'off'}")
+    stop_replies = threading.Event()
+    if notifier.enabled and not args.once:
+        # Replies to decision messages become decisions. A second reader for
+        # the same bot simply does not start (single-reader lock).
+        threading.Thread(
+            target=Replies(project, notifier).run,
+            args=(stop_replies,),
+            daemon=True,
+            name="telegram-replies",
+        ).start()
     if not args.once:
         dispatcher.install_signals()
-    from forge.remote import RemoteError
-
+    code = 1
     try:
         code = dispatcher.run(once=args.once, max_sessions=args.max_sessions)
     except (AlreadyRunning, RemoteError) as exc:
         return Result.fail(str(exc), 1)
+    finally:
+        stop_replies.set()
+        if not args.once:
+            notifier.send(f"forge run stopped for {cfg.project.name} (exit {code})")
     if code:
         return Result.fail("forge run stopped.", code, sessions=dispatcher.sessions_started)
     return Result(True, "", data={"sessions": dispatcher.sessions_started})
@@ -216,6 +248,20 @@ def register(add: Any) -> None:
     p = add("precedents", cmd_precedents, "Show or add to the rules the judge follows.")
     p.add_argument("action", nargs="?", default="show", choices=("show", "add", "seed"))
     p.add_argument("rule", nargs="?")
+
+    from forge import evaljudge, eventscli, routes, stats, watch
+    from forge.setup import cli as setup_cli
+    from forge.setup import layoutcli
+    from forge.telegram import cli as telegram_cli
+
+    telegram_cli.register(add)
+    evaljudge.register(add)
+    routes.register(add)
+    watch.register(add)  # "watch" and "queue"
+    stats.register(add)
+    eventscli.register(add)
+    setup_cli.register(add)  # "init", "update", "doctor"
+    layoutcli.register(add)  # "layout", "migrate"
 
     p = add("prompt", cmd_prompt, "Show the prompt a session for a bead would get.")
     p.add_argument("bead")

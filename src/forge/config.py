@@ -666,6 +666,9 @@ def default_toml(
     mode: str = "pr",
     github_account: str = "",
     gate: str = "uv run ruff check && uv run pytest -q",
+    coder: str = "Ralph",
+    reviewer: str = "Alice",
+    slots: int = 2,
 ) -> str:
     """The forge.toml that `forge init` writes: the required keys, and the
     common optional ones as comments."""
@@ -683,14 +686,14 @@ facts = \"\"\"
 \"\"\"
 
 [agents]
-coder = "Ralph"
-reviewer = "Alice"
+coder = "{coder}"
+reviewer = "{reviewer}"
 
 [ship]
 mode = "{mode}"
 {account}
 [slots]
-coder = 2
+coder = {slots}
 
 # Routing by difficulty. Uncomment to change a default.
 # [routing.trivial.coder]

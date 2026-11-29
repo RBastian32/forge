@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import fakeherdr
+import pytest
+
+from forge import config as config_mod
+from forge.config import Config
+from forge.setup import layout
+
+from conftest import write_script
+
+
+@pytest.fixture
+def herdr(fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "herdr"
+    root.mkdir()
+    monkeypatch.setenv("FAKE_HERDR_DIR", str(root))
+    write_script(
+        fake_bin / "herdr-app", "import fakeherdr\nsys.exit(fakeherdr.main(sys.argv[1:]))\n"
+    )
+    return root
+
+
+def do_calls(herdr: Path) -> list[dict]:
+    return fakeherdr.calls(herdr)
+
+
+def state(herdr: Path) -> dict:
+    return json.loads((herdr / "state.json").read_text())
+
+
+def names(herdr: Path) -> list[str]:
+    return sorted(
+        t["name"] for s in state(herdr)["spaces"] for tab in s["tabs"] for t in tab["terminals"]
+    )
+
+
+def test_an_empty_desktop_gets_the_full_layout(cfg: Config, herdr: Path) -> None:
+    result = layout.layout(cfg)
+    assert result.ok, result.message
+    assert names(herdr) == ["forge-queue:demo", "forge-run:demo", "forge-watch:demo"]
+    st = state(herdr)
+    assert [s["name"] for s in st["spaces"]] == ["demo"]
+    assert [t["name"] for t in st["spaces"][0]["tabs"]] == ["forge"]
+    assert len(result.data["steps"]) == len(do_calls(herdr))
+    assert all(step["ok"] for step in result.data["steps"])
+
+
+def test_a_second_run_makes_no_do_calls(cfg: Config, herdr: Path) -> None:
+    layout.layout(cfg)
+    before = len(do_calls(herdr))
+    again = layout.layout(cfg)
+    assert again.ok and "Nothing to do" in again.message
+    assert len(do_calls(herdr)) == before
+
+
+def test_a_closed_pane_is_the_only_one_recreated(cfg: Config, herdr: Path) -> None:
+    layout.layout(cfg)
+    st = state(herdr)
+    tab = st["spaces"][0]["tabs"][0]
+    tab["terminals"] = [t for t in tab["terminals"] if t["name"] != "forge-watch:demo"]
+    (herdr / "state.json").write_text(json.dumps(st))
+    (herdr / "calls.jsonl").unlink()
+    result = layout.layout(cfg)
+    assert result.ok
+    calls = do_calls(herdr)
+    assert [c["command"] for c in calls] == ["pane.split", "pane.rename"]
+    assert calls[1]["args"]["name"] == "forge-watch:demo"
+    assert calls[0]["args"]["argv"][:2] == ["forge", "watch"]
+    assert len(names(herdr)) == 3
+
+
+def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) -> None:
+    layout.layout(cfg)
+    st = state(herdr)
+    old = next(
+        t for t in st["spaces"][0]["tabs"][0]["terminals"] if t["name"] == "forge-queue:demo"
+    )
+    old["status"] = "exited"
+    (herdr / "state.json").write_text(json.dumps(st))
+    (herdr / "calls.jsonl").unlink()
+    plain = layout.layout(cfg)
+    assert plain.ok and "--restart" in plain.message
+    assert do_calls(herdr) == []
+    restarted = layout.layout(cfg, restart=True)
+    assert restarted.ok
+    assert [c["command"] for c in do_calls(herdr)] == ["pane.split", "pane.close", "pane.rename"]
+    assert names(herdr).count("forge-queue:demo") == 1
+    assert len(names(herdr)) == 3
+
+
+def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
+    result = layout.layout(cfg, dry_run=True)
+    assert result.ok and "nothing was run" in result.message
+    assert do_calls(herdr) == []
+    assert not (herdr / "state.json").exists()
+    assert len(result.data["planned"]) == 6  # space.new, 2 splits, 3 renames
+
+
+def test_without_herdr_app_the_command_fails_clearly(
+    cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    result = layout.layout(cfg)
+    assert not result.ok
+    assert "herdr-app is not installed" in result.message
+
+
+def test_the_space_and_the_first_pane_start_in_the_primary_checkout(
+    cfg: Config, herdr: Path
+) -> None:
+    layout.layout(cfg)
+    first = do_calls(herdr)[0]
+    assert first["command"] == "space.new"
+    assert first["args"]["folder"] == str(cfg.primary)
+    assert first["args"]["focus"] is False
+    for call in do_calls(herdr):
+        if "argv" in call["args"]:
+            argv = call["args"]["argv"]
+            assert argv[argv.index("--project") + 1] == str(cfg.primary)
+
+
+def test_direnv_is_used_only_when_envrc_exists(cfg: Config, herdr: Path) -> None:
+    plain = layout.pane_argv(cfg, "run")
+    assert plain[0] == "forge"
+    (cfg.primary / ".envrc").write_text("export X=1\n")
+    wrapped = layout.pane_argv(cfg, "queue")
+    assert wrapped[:3] == ["direnv", "exec", str(cfg.primary)]
+    assert wrapped[3:6] == ["forge", "queue", "--watch"]
+
+
+def test_names_with_spaces_and_quotes_are_passed_as_json(repo: Path, herdr: Path) -> None:
+    text = (repo / "forge.toml").read_text().replace('name = "demo"', "name = \"my 'app' x\"")
+    (repo / "forge.toml").write_text(text)
+    cfg = config_mod.load(repo / "forge.toml")
+    result = layout.layout(cfg, space='Team "A" & co')
+    assert result.ok, result.message
+    spaces = state(herdr)["spaces"]
+    assert spaces[0]["name"] == 'Team "A" & co'
+    assert "forge-run:my 'app' x" in names(herdr)
+    # The arguments reached herdr-app as one JSON object each, unchanged.
+    assert do_calls(herdr)[0]["args"]["name"] == 'Team "A" & co'
+
+
+def test_an_existing_space_without_the_tab_gets_a_new_tab(cfg: Config, herdr: Path) -> None:
+    (herdr / "state.json").write_text(
+        json.dumps(
+            {
+                "n": 10,
+                "spaces": [
+                    {
+                        "id": "sp1",
+                        "name": "demo",
+                        "folder": "/x",
+                        "tabs": [{"id": "tb1", "name": "1", "terminals": []}],
+                    }
+                ],
+            }
+        )
+    )
+    result = layout.layout(cfg)
+    assert result.ok, result.message
+    commands = [c["command"] for c in do_calls(herdr)]
+    assert commands[0] == "tab.new" and "space.new" not in commands
+    assert do_calls(herdr)[0]["args"]["space"] == "sp1"
+    assert len(state(herdr)["spaces"]) == 1
+
+
+def test_a_refused_command_stops_and_reports_the_step(cfg: Config, herdr: Path) -> None:
+    def run(command: str, args: dict) -> dict:
+        raise layout.HerdrError("no such pane")
+
+    result = layout.layout(cfg, ls=lambda: [], run=run)
+    assert not result.ok
+    assert "space.new" in result.message
+    assert result.data["steps"][0]["ok"] is False
+
+
+def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
+    steps = layout.plan(cfg, [])
+    renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
+    assert renamed == ["forge-run:demo", "forge-watch:demo", "forge-queue:demo"]
+    assert os.environ.get("FAKE_HERDR_DIR") is None

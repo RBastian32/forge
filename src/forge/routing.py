@@ -167,7 +167,13 @@ class Router:
         reason, until = self._blocked(wanted)
         if not reason:
             # How full the windows are only matters when there is somewhere to go.
-            swap = cfg.rate_limits.on_limit == "fallback" and wanted.engine != "claude-local"
+            # A route the human set by hand is not swapped away for being nearly
+            # full: only a hard limit routes around a manual override.
+            swap = (
+                cfg.rate_limits.on_limit == "fallback"
+                and wanted.engine != "claude-local"
+                and source != "override"
+            )
             hot = self._hot(provider) if self._hot and swap else ""
             if hot:
                 alt = self._fallback(role, exclude=provider)

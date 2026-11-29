@@ -28,6 +28,8 @@ GIT_ENV = {
     "GIT_CONFIG_SYSTEM": "/dev/null",
 }
 
+BLOCKED_TOOLS = ("claude", "codex", "agy", "fw", "gh", "herdr-app", "hc", "launchctl", "ollama")
+
 BASE_TOML = """
 [project]
 name = "demo"
@@ -65,6 +67,16 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    # No test may reach a real model CLI or the user's desktop tools, whatever
+    # is installed on this machine. A test that needs one puts a fake in front
+    # (the ``fake_bin`` fixture); anything else that tries gets exit code 97.
+    guard = tmp_path / "blocked-bin"
+    guard.mkdir()
+    for name in BLOCKED_TOOLS:
+        script = guard / name
+        script.write_text(f"#!/bin/sh\necho 'tests must not run the real {name}' >&2\nexit 97\n")
+        script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{guard}{os.pathsep}{os.environ['PATH']}")
 
 
 def git(cwd: Path, *args: str) -> str:

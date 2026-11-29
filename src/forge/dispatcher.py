@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import json
 import os
 import queue
 import signal
@@ -102,6 +103,7 @@ class Dispatcher:
         project: Project,
         *,
         notify: Callable[..., None] | None = None,
+        report: Callable[[dict[str, Any]], Any] | None = None,
         log: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.time,
         router: Router | None = None,
@@ -110,6 +112,11 @@ class Dispatcher:
         self.cfg = project.cfg
         self.tracker = project.tracker
         self.store = project.store
+        # State changes are reported to the human from the event stream, so a
+        # change made by an agent's command, by the human or by forge itself is
+        # reported the same way. Only events written after start-up count.
+        self._report = report
+        self._events_at = self._events_size()
         self.clock = clock
         self._notify = notify
         self._log = log or (lambda text: print(text, flush=True))
@@ -235,6 +242,7 @@ class Dispatcher:
                 except queue.Empty:
                     continue
                 self._finish_safely(job, result)
+        self.report_events()
         self.write_run_state(stopped=True)
         if self._lock_fh is not None:
             with contextlib.suppress(OSError):
@@ -269,10 +277,41 @@ class Dispatcher:
         except Exception:  # noqa: BLE001 - a stat failure must not stop the loop
             return self._tokens
 
+    def _events_size(self) -> int:
+        try:
+            return self.store.events_path.stat().st_size
+        except OSError:
+            return 0
+
+    def report_events(self) -> None:
+        """Hand every state change written since the last pass to the reporter
+        (Telegram). A failure to report never disturbs the loop."""
+        if self._report is None:
+            self._events_at = self._events_size()
+            return
+        try:
+            with self.store.events_path.open("rb") as fh:
+                fh.seek(self._events_at)
+                chunk = fh.read()
+        except OSError:
+            return
+        # Only whole lines: a line still being written is read next time.
+        whole = chunk[: chunk.rfind(b"\n") + 1]
+        self._events_at += len(whole)
+        for line in whole.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "state_changed":
+                with contextlib.suppress(Exception):
+                    self._report(event)
+
     def tick(self, *, allow_start: bool = True) -> int:
         """One pass: collect finished sessions, do code-only steps, start jobs.
         Returns how many things happened."""
         did = self.reap()
+        self.report_events()
         try:
             beads = self.tracker.list()
             ready = self.tracker.ready_ids()

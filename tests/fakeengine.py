@@ -266,9 +266,17 @@ class Dialect:
             out({"event": "result", "result": res})
 
 
-def pick(plan: list[dict[str, Any]], facts: dict[str, Any]) -> list[dict[str, Any]]:
+def pick(
+    plan: list[dict[str, Any]], facts: dict[str, Any], prompt: str = ""
+) -> list[dict[str, Any]]:
+    """The steps of the first rule that fits. ``contains`` in a match is a text
+    that must appear in the session's prompt (for beads whose id a test cannot
+    know in advance)."""
     for rule in plan:
-        match = rule.get("match", {})
+        match = dict(rule.get("match", {}))
+        needle = match.pop("contains", None)
+        if needle is not None and needle not in prompt:
+            continue
         if all(facts.get(k) == v for k, v in match.items()):
             return list(rule.get("steps", []))
     return []
@@ -291,7 +299,7 @@ def main(engine: str, argv: list[str]) -> int:
         )
     plan_path = root / "plan.json"
     plan = json.loads(plan_path.read_text()) if plan_path.exists() else []
-    steps = pick(plan, facts)
+    steps = pick(plan, facts, "\n".join(argv))
 
     dialect = Dialect(engine, argv)
     code = 0
