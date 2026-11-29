@@ -106,3 +106,14 @@ Reported but left as they are: escalations and round-limit parks do not call the
 - Merges run in their own thread, so a long gate does not hold up other sessions.
 
 Tests: 271 passing. Still to do in milestone 5: pull-request mode and epic planning.
+
+## Milestone 5: planning, parallel slots, merge queue, pull requests (2026-11-29)
+
+Built, in addition to the merge queue above:
+- Pull-request mode (`remote.py`): the pinned GitHub account (`gh auth token --user`, SSH greeting check; `forge run` stops before any session if it is wrong), the allowed remote actions per role as a table checked in code, the PR description (bead line, summary, changes, acceptance criteria) and the review comment (heading with outcome and round, counts and gate, blocking findings, non-blocking findings, evidence table), all passed on stdin. forge pushes, opens the PR, posts the review, force-pushes with lease after a rebase, notices the human's merge, closes the bead and fast-forwards the primary checkout. No session gets a token.
+- Planning (`planner.py`, `forge plan`): `forge plan <epic>` queues a planner session (Opus 5.5 at high effort by default) on the epic's own branch. It either keeps the epic as one bead on the hard tier, or commits contracts and returns pieces. `forge plan show`, `approve`, `reject`. Approved pieces become child beads with their own gate, no model review, and the epic branch as base; they run in parallel coder slots and merge into the epic branch through the merge queue. When all are merged, one integration review on the strong route checks the joins, then the epic merges like any bead.
+- Parallel coder slots were already in milestone 2; tests here show two beads coded at once and merged one after the other, and a conflict between them resolved by one rebase.
+
+Tests: 304 passing.
+
+Not verified here (in the smoke test): real `gh` output shapes beyond `pr create` printing a URL and `pr view --json number,url,state,mergeable`.

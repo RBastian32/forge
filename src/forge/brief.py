@@ -223,6 +223,22 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             f"This is review round {round_no}. Review `git diff {ctx.base}...HEAD` against "
             "the bead below and return your findings."
         )
+    if saved.get("integration"):
+        from forge import planner
+
+        plan = planner.load(project, bead.id) or {}
+        pieces = ", ".join(c.get("key", "") for c in plan.get("children", []))
+        lines += [
+            "",
+            "## This is an integration review",
+            "",
+            f"The epic was built as separate pieces ({pieces}), each against contract tests "
+            "and each merged after passing only its own gate. No one has read the pieces "
+            "together yet. Each piece does what its tests say; your job is the joins between "
+            "them, and whether the whole does what the epic asks.",
+            "",
+            f"The planner's integration notes: {plan.get('integration', '(none)')}",
+        ]
     summary = bead_dir / f"summary-r{round_no}.md"
     if summary.exists():
         lines += ["", "## The coder's summary", "", summary.read_text().strip()]
@@ -246,6 +262,28 @@ def judge_brief(project: Project, bead: Bead, ctx: Context) -> str:
     return "\n".join(lines)
 
 
+def planner_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    lines = _header(project, bead, ctx)
+    lines += ["", "## What to do now", ""]
+    lines.append(
+        "Decide whether this epic splits cleanly. If it does, commit the contracts on this "
+        "branch and return the pieces; if not, say so. forge creates the child beads after "
+        f"{project.cfg.project.human} approves the plan."
+    )
+    feedback = project.store.bead_state(bead.id).get("plan_feedback")
+    if feedback:
+        lines += ["", f"Your earlier plan was sent back by {project.cfg.project.human}: {feedback}"]
+        if gitops_has_work(ctx):
+            lines.append(
+                "The contracts you committed before are still on this branch; revise them."
+            )
+    lines += ["", "## The epic", "", bead.spec()]
+    notes = _recent_notes(bead)
+    if notes:
+        lines += ["", "## Recent notes on the epic", ""] + [f"- {n}" for n in notes]
+    return "\n".join(lines)
+
+
 def classifier_brief(project: Project, bead: Bead, ctx: Context) -> str:
     return "\n".join(["# Bead to classify", "", f"`{bead.id}`", "", bead.spec()])
 
@@ -259,6 +297,7 @@ def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str
         "reviewer": reviewer_brief,
         "judge": judge_brief,
         "classifier": classifier_brief,
+        "planner": planner_brief,
     }[ctx.role]
     parts = [maker(project, bead, ctx)]
     if extra:

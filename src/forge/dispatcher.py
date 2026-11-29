@@ -30,6 +30,7 @@ from forge import (
     findings,
     gitops,
     mergequeue,
+    planner,
     ratelimit,
     review,
     sandbox,
@@ -67,10 +68,11 @@ TIER_SCHEMA: dict[str, Any] = {
 
 @dataclass
 class Job:
-    kind: str  # "code", "review", "judge" or "classify"
+    kind: str  # "code", "review", "judge", "classify", "plan" or "merge"
     role: str
     bead: Bead
     tier: str
+    route_role: str = ""  # the routing-table entry, when it differs from the role
     slot: str = ""
     worktree: Path | None = None
     choice: Choice | None = None
@@ -409,6 +411,12 @@ class Dispatcher:
 
     def code_step(self, bead: Bead, state: str) -> int:
         """States handled entirely in code."""
+        if state == "planned":
+            if planner.ready_to_integrate(self.project, bead):
+                planner.integrate(self.project, bead)
+                self.log(f"epic     {bead.id}: all pieces merged; integration review")
+                return 1
+            return 0
         if state == "rebased":
             verdict = mergequeue.check_rebased(self.project, bead)
             self.log(f"rebased  {bead.id}: {verdict}")
@@ -497,7 +505,16 @@ class Dispatcher:
         role = self.cfg.role_of(bead.assignee)
         tier = actions.tier_of(bead)
         if bead.is_epic:
-            return None
+            # An epic is planned first. Once it is a single bead (no split) or
+            # its children are merged, it moves through the same states as any
+            # bead, on the hard tier and with the integration reviewer.
+            if state == "planning":
+                return Job("plan", "planner", bead, "hard")
+            if state in (NEW, "blocked", "plan-review", "planned"):
+                return None
+            tier = "hard"
+            if state == "review" and role == "reviewer":
+                return Job("review", "reviewer", bead, tier, route_role="integration")
         if state in (NEW, "blocked"):
             if role == "coder" and bead.status == "open" and bead.id in ready:
                 if bead.tier is None and not self.store.bead_state(bead.id).get("classified"):
@@ -514,7 +531,7 @@ class Dispatcher:
         return None
 
     def free_slot(self, job: Job) -> str | None:
-        if job.kind == "code":
+        if job.kind in ("code", "plan"):
             names = [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
             free = [n for n in names if n not in self.running]
             previous = self.store.bead_state(job.bead.id).get("slot")
@@ -541,7 +558,7 @@ class Dispatcher:
             slot = self.free_slot(job)
             if slot is None:
                 continue
-            choice = self.router.choose(job.role, job.tier)
+            choice = self.router.choose(job.route_role or job.role, job.tier)
             if choice.route is None:
                 self._waiting(job, choice)
                 continue
@@ -617,6 +634,7 @@ class Dispatcher:
             "review": findings.REVIEW_SCHEMA,
             "judge": findings.RULINGS_SCHEMA,
             "classify": TIER_SCHEMA,
+            "plan": planner.PLAN_SCHEMA,
         }.get(job.kind)
         spec = SessionSpec(
             session_id=job.session_id,
@@ -753,6 +771,8 @@ class Dispatcher:
     def prepare(self, job: Job) -> brief.Context:
         if job.kind == "code":
             return self.prepare_code(job)
+        if job.kind == "plan":
+            return self.prepare_plan(job)
         if job.kind == "classify":
             # The classifier reads only the bead; it gets an empty directory.
             scratch = self.cfg.state_dir / "scratch"
@@ -842,6 +862,32 @@ class Dispatcher:
             session_note=note,
             dirty=bool(gitops.dirty_files(worktree, untracked=True)),
             simplify=cfg.routing.tier(job.tier).simplify and job.route.engine in ("claude", "fw"),
+        )
+
+    def prepare_plan(self, job: Job) -> brief.Context:
+        """The planner works on the epic's own branch, where it commits the
+        contracts that the pieces will be built against."""
+        cfg, bead = self.cfg, job.bead
+        base = actions.base_of(self.project, bead)
+        worktree = self.slot_path(job.slot)
+        self.ensure_worktree(worktree, base)
+        branch = planner.epic_branch(bead.id)
+        if gitops.current_branch(worktree) != branch:
+            self.save_stray_work(worktree)
+            for other in gitops.worktrees(cfg.primary):
+                if other.branch == branch and other.path != worktree.resolve():
+                    self.save_stray_work(other.path)
+                    gitops.checkout_detached(other.path, "HEAD")
+            gitops.checkout_branch(worktree, branch, create_from=base)
+        self.store.set_bead_state(bead.id, slot=job.slot, branch=branch)
+        job.worktree = worktree
+        return brief.Context(
+            role="planner",
+            tier=job.tier,
+            route=job.route,
+            worktree=worktree,
+            branch=branch,
+            base=base,
         )
 
     def prepare_review(self, job: Job) -> brief.Context:
@@ -951,6 +997,37 @@ class Dispatcher:
             self.after_judge(job, result, bead, limited=limit is not None)
         elif job.kind == "classify":
             self.after_classify(job, result, bead, limited=limit is not None)
+        elif job.kind == "plan":
+            self.after_plan(job, result, bead, limited=limit is not None)
+
+    def after_plan(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        if state_of(bead) != "planning":
+            return
+        if planner.load(self.project, bead.id) is None and result.structured is not None:
+            outcome = planner.submit(
+                self.project, bead.id, result.structured, session=job.session_id
+            )
+            if not outcome.ok:
+                self.log(f"plan     {bead.id}: {outcome.message}")
+        verdict = planner.conclude(self.project, bead, session=job.session_id)
+        if verdict == "missing":
+            self.review_missing(job, result, bead, limited=limited, what="plan")
+            return
+        self.store.set_bead_state(bead.id, review_misses=0, crashes=0, plan_feedback=None)
+        # Free the epic branch: the pieces merge into it by moving its ref,
+        # which must not happen under a checked-out worktree.
+        if job.worktree is not None and verdict == "plan-review":
+            self.save_stray_work(job.worktree)
+            with contextlib.suppress(gitops.GitError):
+                gitops.checkout_detached(job.worktree, "HEAD")
+        self.log(f"plan     {bead.id}: {verdict}")
+        if verdict == "plan-review":
+            self.notify(
+                f"Plan ready for {bead.id} ({bead.title}). Review it with: forge plan show "
+                f"{bead.id}",
+                sound=True,
+                bead=bead.id,
+            )
 
     def after_classify(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         """Write the suggested tier as a label and a note. A classifier that
@@ -1206,7 +1283,9 @@ class Dispatcher:
             self.log(f"{job.kind:<8} {bead.id}: no {what} ({why}); trying once more")
             return
         self.store.set_bead_state(bead.id, review_misses=0)
-        label = "Review not run" if job.kind == "review" else "Judge did not rule"
+        label = {"review": "Review not run", "plan": "Planner gave no usable plan"}.get(
+            job.kind, "Judge did not rule"
+        )
         self.park(bead, f"{label}: {why} (session {job.session_id})")
         self.notify(f"{bead.id} parked: {label.lower()} ({why})", sound=True, bead=bead.id)
 

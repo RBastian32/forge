@@ -108,6 +108,38 @@ def cmd_prompt(args: argparse.Namespace) -> Result:
     return Result(True, text.rstrip(), data={"prompt": text, "bytes": len(text.encode())})
 
 
+PLAN_ACTIONS = ("show", "approve", "reject", "submit")
+
+
+def cmd_plan(args: argparse.Namespace) -> Result:
+    from forge import cli, planner
+
+    ctx = cli._ctx(args)
+    project = cli._project(args)
+    if args.first not in PLAN_ACTIONS:
+        cli._human_only(args, "plan")
+        return planner.request(project, args.first)
+    action = args.first
+    if action == "submit":
+        if ctx.role not in ("planner", "human"):
+            return Result.fail(f"The {ctx.role} cannot submit a plan.", 2)
+        if not args.second:
+            raise cli.UsageError("forge plan submit <file>")
+        try:
+            data = _read_json_arg(args.second)
+        except (OSError, ValueError) as exc:
+            return Result.fail(f"Cannot read the plan: {exc}", 2)
+        return planner.submit(project, args.bead or ctx.bead, data, session=ctx.session)
+    if not args.second:
+        raise cli.UsageError(f"forge plan {action} <epic>")
+    if action == "show":
+        return planner.show(project, args.second)
+    cli._human_only(args, f"plan {action}")
+    if action == "approve":
+        return planner.approve(project, args.second)
+    return planner.reject(project, args.second, args.text or "")
+
+
 def cmd_precedents(args: argparse.Namespace) -> Result:
     from forge import cli, precedents
 
@@ -169,10 +201,26 @@ def register(add: Any) -> None:
     p.add_argument("bead")
     p.add_argument("finding")
 
+    p = add(
+        "plan",
+        cmd_plan,
+        "Plan an epic: `forge plan <epic>`, then `forge plan show|approve|reject <epic>`.",
+    )
+    p.add_argument(
+        "first", metavar="epic-or-action", help="an epic id, or show/approve/reject/submit"
+    )
+    p.add_argument("second", nargs="?", metavar="epic-or-file")
+    p.add_argument("text", nargs="?", help="reject: what to change")
+    p.add_argument("--bead")
+
     p = add("precedents", cmd_precedents, "Show or add to the rules the judge follows.")
     p.add_argument("action", nargs="?", default="show", choices=("show", "add", "seed"))
     p.add_argument("rule", nargs="?")
 
     p = add("prompt", cmd_prompt, "Show the prompt a session for a bead would get.")
     p.add_argument("bead")
-    p.add_argument("--role", default="coder", choices=("coder", "reviewer", "judge", "classifier"))
+    p.add_argument(
+        "--role",
+        default="coder",
+        choices=("coder", "reviewer", "judge", "classifier", "planner"),
+    )

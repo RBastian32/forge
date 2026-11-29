@@ -634,7 +634,17 @@ def status(project: Project) -> Result:
                 "waiting_on": waiting,
             }
         )
-    order = ["human", "coder", "reviewer", "judge", "forge", "plan", "refine", "blockers"]
+    order = [
+        "human",
+        "coder",
+        "reviewer",
+        "judge",
+        "planner",
+        "forge",
+        "plan",
+        "refine",
+        "blockers",
+    ]
     lines: list[str] = []
     for who in order:
         group = [r for r in rows if r["waiting_on"] == who]
@@ -645,6 +655,7 @@ def status(project: Project) -> Result:
             "coder": f"Coder ({cfg.agents.coder})",
             "reviewer": f"Reviewer ({cfg.agents.reviewer})",
             "judge": "Judge",
+            "planner": "Planner",
             "forge": "Merge queue and checks",
             "plan": "Epics not planned yet",
             "refine": "Not assigned to an agent",
