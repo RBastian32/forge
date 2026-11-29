@@ -1,0 +1,32 @@
+#!/bin/sh
+# Use the AI models on the PC's RTX 3090 from anywhere (Tailscale + SSH).
+#
+#   pc-llm                    chat with qwen3.8:27b in this terminal
+#   pc-llm qwen3-coder:30b    chat with another model
+#   pc-llm --list             list the models on the PC
+#   pc-llm --tunnel           make the PC's Ollama available at http://localhost:11436
+#                             on this Mac (for apps like Open WebUI or VS Code); Ctrl-C to stop
+#   pc-llm --status           is the PC reachable, and is Ollama up?
+#
+# The PC's Ollama only listens on the PC itself (127.0.0.1:11434); everything goes
+# through SSH over Tailscale, so nothing is exposed to the internet.
+# (Ralph's local mode uses port 11435 for its own tunnel, so this uses 11436.)
+PC="USER@PC_TAILSCALE_HOST"
+SSH="ssh -o LogLevel=ERROR -o ConnectTimeout=10"
+PORT=11436
+
+case "$1" in
+  --list)
+    exec $SSH "$PC" "ollama list" ;;
+  --status)
+    if ! tailscale status >/dev/null 2>&1; then echo "Tailscale is off on this Mac: open the Tailscale app and connect."; exit 1; fi
+    if $SSH -o BatchMode=yes "$PC" exit 2>/dev/null; then echo "PC reachable over SSH: yes"; else echo "PC reachable: NO (is it on? is Tailscale connected?)"; exit 1; fi
+    $SSH "$PC" "ollama ps" && echo "Ollama: running" ;;
+  --tunnel)
+    echo "PC's Ollama is at http://localhost:$PORT (Ctrl-C to stop)"
+    exec $SSH -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L "$PORT:127.0.0.1:11434" "$PC" ;;
+  -h|--help)
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)
+    exec $SSH -t "$PC" "ollama run ${1:-qwen3.8:27b}" ;;
+esac

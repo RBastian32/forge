@@ -1,0 +1,89 @@
+#!/bin/zsh
+# ralph: start the Ralph coder loop on Opus (normal) or on the PC's local model.
+#
+#   ralph opus          Ralph on claude-opus-5-5 (what restore.py starts)
+#   ralph sonnet        Ralph on claude-sonnet-5-5 (uses the Claude limit more slowly)
+#   ralph local         Ralph on the PC's Smart model (qwen3.6:27b)
+#   ralph local fast    Ralph on the PC's Fast model (qwen3-coder:30b)
+#   ralph check         test the link to the PC without starting anything
+#
+# Use it in the "Ralph" pane of the sandbox loop tab: Ctrl+C the running loop,
+# then type one of the above. Nothing in .loop/ changes; this only sets the
+# engine settings that run.sh already reads.
+#
+# Local mode reaches the PC's AI engine through an SSH tunnel over Tailscale,
+# the same route Herdr uses. The engine on the PC stays closed to the network
+# (it only listens on the PC itself); the tunnel exists only while Ralph runs.
+set -u
+
+PC_SSH="USER@PC_TAILSCALE_HOST"          # the PC over Tailscale (hc machine PC_LAN_HOST)
+PC_HC="PC_LAN_HOST"                # the PC's name in hc
+PORT=11435                           # this Mac's end of the tunnel
+SBX="$HOME/projects/sandbox"
+TREE="$HOME/projects/sandbox-ralph"
+
+loop() {  # $1 = model
+  cd "$TREE" || exit 1
+  LOOP_ENGINE=claude LOOP_MODEL="$1" LOOP_STREAM_LOG=1 LOOP_SHOW_BEAD=1 \
+  LOOP_LOG_DIR=/tmp/sandbox-ralph-sessions "$SBX/.loop/run.sh" Ralph "$SBX/.loop/CODER.md"
+}
+
+ssh_ok() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$PC_SSH" exit 2>/dev/null; }
+
+case "${1:-}" in
+  opus)
+    loop claude-opus-5-5
+    ;;
+
+  sonnet)
+    loop claude-sonnet-5-5
+    ;;
+
+  check)
+    if ssh_ok; then echo "PC reachable over SSH: yes"; else echo "PC reachable over SSH: NO (is the PC on and awake?)"; exit 1; fi
+    if [[ -f "$HOME/.ralph-local-enabled" ]]; then echo "Local mode: enabled"; else echo "Local mode: not enabled yet (touch ~/.ralph-local-enabled to allow it)"; fi
+    ;;
+
+  local)
+    if [[ ! -f "$HOME/.ralph-local-enabled" ]]; then
+      echo "Local mode isn't switched on yet. To allow Ralph to use the PC's GPU, run:"
+      echo "    touch ~/.ralph-local-enabled"
+      exit 1
+    fi
+    MODEL="qwen3.6:27b"; [[ "${2:-}" == "fast" ]] && MODEL="qwen3-coder:30b"
+
+    echo "Checking the PC..."
+    ssh_ok || { echo "Can't reach the PC over SSH. Is it on and awake?"; exit 1; }
+
+    # Start the engine on the PC if it isn't running (no-op if it is).
+    hc exec --on "$PC_HC" powershell -NoProfile -ExecutionPolicy Bypass \
+      -File 'C:\Users\skipb\.local\bin\ai-engine.ps1' -Quiet >/dev/null 2>&1
+
+    # Private tunnel: this Mac's port $PORT -> the PC's own 127.0.0.1:11434.
+    ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+      -L "$PORT:127.0.0.1:11434" "$PC_SSH" &
+    TUNNEL=$!
+    trap 'kill $TUNNEL 2>/dev/null' EXIT
+    for i in {1..15}; do curl -sf "http://127.0.0.1:$PORT/api/version" >/dev/null && break; sleep 1; done
+    curl -sf "http://127.0.0.1:$PORT/api/version" >/dev/null || { echo "The PC's AI engine didn't answer through the tunnel."; exit 1; }
+    curl -sf "http://127.0.0.1:$PORT/api/tags" | grep -q "\"$MODEL\"" || { echo "$MODEL isn't downloaded on the PC."; exit 1; }
+
+    export ANTHROPIC_BASE_URL="http://127.0.0.1:$PORT"
+    export ANTHROPIC_AUTH_TOKEN=ollama
+    export ANTHROPIC_API_KEY=""
+    export ANTHROPIC_MODEL="$MODEL"
+    export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL" ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
+    export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
+    export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536
+    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+    export LOOP_SESSION_TIMEOUT=3h       # local model is slower; give a bead more time
+    echo "Ralph on the PC's GPU ($MODEL). Keep the PC awake, and don't game while it runs."
+    loop "$MODEL"
+    ;;
+
+  *)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac
+

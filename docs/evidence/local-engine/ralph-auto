@@ -1,0 +1,111 @@
+#!/bin/zsh
+# ralph-auto: run Ralph and switch his model to match the bead he works on.
+#
+#   ralph-auto          run it in the "Ralph" pane of the sandbox loop tab
+#                       (Ctrl+C the running loop first)
+#
+# Each bead says which model it needs with a label:
+#   no label            claude-sonnet-5-5, the default
+#   model:opus          the rare bead Sonnet can't handle
+#   model:local         qwen3.6:27b on the PC (trivial beads, or to save the
+#                       Claude limit); moves to Sonnet at review round 2
+#   model:local-fast    qwen3-coder:30b; also moves to Sonnet at round 2
+#
+# Ralph's bead is the one in progress for him, or else the next ready one.
+# When the model he needs changes, this restarts him with "ralph <model>".
+# It waits for him to finish a session first, unless the session already
+# running is on the wrong model for its bead (the loop resumes from its
+# crash-recovery checkpoint). If the PC is off, local beads wait; it never
+# falls back to Claude on its own, so your Claude limit is safe.
+# Nothing in .loop/ changes; it only picks the arguments to ~/.local/bin/ralph.
+set -u
+
+SBX="$HOME/projects/sandbox"
+RALPH="$HOME/.local/bin/ralph"
+POLL=5
+
+cd "$SBX" || exit 1
+
+# The bead Ralph is on or will take next: "<id> <labels,comma,separated>".
+next_bead() {
+  { bd list --assignee Ralph --status in_progress --json --brief 2>/dev/null
+    echo '@@'
+    bd ready --assignee Ralph --json --brief 2>/dev/null; } | python3 -c '
+import json, sys
+parts = sys.stdin.read().split("@@")
+for p in parts:
+    try:
+        rows = json.loads(p) if p.strip() else []
+    except ValueError:
+        rows = []
+    rows = [r for r in rows if r.get("issue_type") != "epic"]
+    if rows:
+        r = rows[0]
+        print(r["id"], ",".join(r.get("labels") or []))
+        break
+'
+}
+
+# The ralph mode a bead needs: "opus", "sonnet", "local" or "local fast".
+mode_for() {  # $1 = comma-separated labels
+  local l=",$1,"
+  if [[ $l == *",model:opus,"* ]]; then echo opus
+  elif [[ $l == *",round:2,"* || $l == *",round:3,"* ]]; then echo sonnet
+  elif [[ $l == *",model:local-fast,"* ]]; then echo "local fast"
+  elif [[ $l == *",model:local,"* ]]; then echo local
+  else echo sonnet
+  fi
+}
+
+# True while Ralph has a coding session running (a claude child of run.sh).
+busy() {  # $1 = ralph pid
+  local p
+  for p in $(pgrep -f "run.sh Ralph" 2>/dev/null); do
+    pgrep -P "$p" -f "^claude" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+# Every process under $1 (the ralph launcher, run.sh, claude, the SSH tunnel).
+descendants() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do descendants "$c"; echo "$c"; done
+}
+
+stop_ralph() {  # $1 = pid of the ralph launcher
+  local pids=($(descendants "$1") "$1")
+  kill -INT $pids 2>/dev/null; sleep 3
+  kill -TERM $pids 2>/dev/null; sleep 2
+  kill -KILL $pids 2>/dev/null
+}
+
+PID=""; MODE=""
+trap '[[ -n $PID ]] && stop_ralph $PID; exit 0' INT TERM
+
+while true; do
+  read -r BEAD LABELS <<< "$(next_bead)"
+  WANT=$(mode_for "${LABELS:-}")
+  [[ -z ${BEAD:-} ]] && WANT=${MODE:-sonnet}   # nothing to do: keep what runs
+
+  if [[ -n $PID ]] && ! kill -0 "$PID" 2>/dev/null; then
+    echo "ralph-auto: Ralph ($MODE) stopped; restarting in 60 s."
+    PID=""; MODE=""; sleep 60; continue
+  fi
+
+  if [[ $WANT != "$MODE" ]]; then
+    if [[ -n $PID ]]; then
+      # Mid-session: switch at once only if the running bead is in progress
+      # (its session is on the wrong model); else wait for the session to end.
+      if busy && [[ -z $(bd list --assignee Ralph --status in_progress --json --brief 2>/dev/null | grep -o '"id"') ]]; then
+        sleep $POLL; continue
+      fi
+      echo "ralph-auto: $BEAD needs '$WANT' (was '$MODE'); restarting Ralph."
+      stop_ralph $PID; PID=""
+    fi
+    echo "ralph-auto: starting 'ralph $WANT' for ${BEAD:-the next bead}."
+    $RALPH ${=WANT} &
+    PID=$!; MODE=$WANT
+    sleep 20; continue
+  fi
+  sleep $POLL
+done

@@ -1,0 +1,37 @@
+{
+  "theme": "dark",
+  "enabledPlugins": {
+    "clangd-lsp@claude-plugins-official": true
+  },
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "deny": [
+      "Edit(~/.ssh/**)",
+      "Read(~/.ssh/**)",
+      "Edit(~/.claude/**)",
+      "Edit(~/.claude-local/settings.json)",
+      "Edit(~/.zshrc)",
+      "Edit(~/.zprofile)",
+      "Edit(~/.bashrc)",
+      "Edit(~/.profile)",
+      "Edit(~/.local/bin/**)",
+      "Edit(~/Library/LaunchAgents/**)",
+      "Edit(~/.config/**)",
+      "Edit(~/.gitconfig)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowLocalBinding": true,
+      "allowedDomains": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "strictAllowlist": true
+    }
+  },
+  "skipDangerousModePermissionPrompt": true
+}

@@ -1,0 +1,41 @@
+#!/bin/sh
+# ai-study: Claude Code running on qwen3.8:27b on the PC's RTX 3090 (over Tailscale),
+# in the study workspace ~/local-ai/study. Free, private, unlimited.
+#
+#   ai-study                 study tutor with qwen3.8:27b
+#   ai-study --fast          use qwen3-coder:30b (quicker, less careful)
+#   ai-study --continue      resume the last session
+#
+# Your normal Claude Code is untouched: this copy keeps its settings and history
+# in ~/.claude-local. The PC's Ollama is reached through a private SSH tunnel
+# (this Mac's port 11436 -> the PC's 127.0.0.1:11434).
+PC="USER@PC_TAILSCALE_HOST"
+PORT=11436
+MODEL="qwen3.8:27b-96k"   # qwen3.8:27b with a 96K context (fits fully on the 3090; 128K spills to CPU)
+if [ "$1" = "--fast" ]; then MODEL="qwen3-coder:30b"; shift; fi
+
+up() { curl -s -m 3 "http://127.0.0.1:$PORT/api/version" >/dev/null 2>&1; }
+if ! up; then
+  echo "Connecting to the PC..."
+  ssh -f -N -o LogLevel=ERROR -o BatchMode=yes -o ExitOnForwardFailure=yes \
+      -o ServerAliveInterval=30 -L "$PORT:127.0.0.1:11434" "$PC" \
+    || { echo "Can't reach the PC. Is it on, and is Tailscale connected? (pc-llm --status)"; exit 1; }
+  sleep 1
+  up || { echo "Connected, but Ollama isn't answering on the PC. Try: pc-llm --status"; exit 1; }
+fi
+
+export ANTHROPIC_BASE_URL="http://127.0.0.1:$PORT"
+export ANTHROPIC_AUTH_TOKEN="ollama"
+export ANTHROPIC_API_KEY=""
+export ANTHROPIC_MODEL="$MODEL"
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
+export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=98304   # matches the 96k model
+export CLAUDE_CONFIG_DIR="$HOME/.claude-local"
+
+cd "$HOME/local-ai/study" || exit 1
+echo "Study tutor on $MODEL (your PC's 3090). The first reply can take ~30 s while it loads."
+exec claude --model "$MODEL" --permission-mode bypassPermissions "$@"   # sandbox still confines every command; see ~/.claude-local/settings.json
