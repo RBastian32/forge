@@ -120,6 +120,27 @@ I want forge to become a full app eventually: a desktop or web interface where I
      - **8b. Coming back after a restart.** `forge service install|uninstall|status` installs a per-project launchd agent that starts `forge run` at login and restarts it if it crashes, with logs in ~/Library/Logs/; the keep-awake setting still applies. `forge layout` must be safe to run again: it rebuilds missing Herdr panes and reuses existing ones. My `/restore-spaces` skill will call it after a reboot; that skill lives outside this repo, so don't edit it, and write the exact change it needs in BUILD_LOG.md. Test with a temporary HOME and fake `launchctl` and `herdr-app` binaries; install nothing on the real Mac during the build.
      - **8c. A Claude Code skill for forge** (replaces the dev-env-setup skill). Ship skills in the repo (for example `skills/forge-init`, `skills/forge-refine`, `skills/forge-status`), plus `forge skill install|uninstall` that links them into ~/.claude/skills. forge-init sets up a project. forge-refine refines a bead with me: description, design, numbered acceptance criteria, the supported ranges (canvas sizes, frame rates and similar, so out-of-range edge cases aren't blocking), the tier, and dependencies; then it assigns the bead; it never implements. forge-status shows the queue, what is running, and what waits for me. Keep each SKILL.md short and goal-first. Test installation into a temporary HOME only.
      - After milestone 8, write docs/ROADMAP.md listing these ideas as "proposed, not decided": a lessons file the coder reads, a check that new tests fail on the old code, mutation testing for hard beads, spec checks before assigning, flaky-test handling, a gate run on main after each merge, context packs, budgets per bead/day/account, a dry run with a cost forecast, one inbox for me, a timeline per bead, pause/drain/quiet hours, and a secret scan before push.
+  9. (added 2026-11-29, after milestone 8; this replaces the "proposed, not decided" roadmap line in item 8) **the research features**, all built:
+     1. A lessons file the coder reads every session. Each finding the judge confirms becomes a short rule, so the same mistake doesn't come back. Separate from the judge's precedents.
+     2. Proof that the tests came first: the new tests must fail on the base commit and pass on the branch.
+     3. Mutation testing for `tier:hard` beads (for example mutmut), with surviving mutants reported as findings.
+     4. A spec check before a bead can be assigned: numbered acceptance criteria, a tier and supported ranges are required.
+     5. Flaky-test handling: rerun a failing test once, keep a list of known flaky tests, and never file broken-main on a test that passes on rerun.
+     6. A gate run on main after each merge, filing the broken-main bead right away if it fails.
+     7. Context packs: before a session, list the files the bead probably touches and the related tests.
+     8. Budgets per bead, per day and per account, shared by all projects on the Mac. Heavy beads wait for the limit reset, and there is a Telegram warning before a budget runs out.
+     9. `forge run --dry-run` with a cost forecast from past stats.
+     10. One inbox for me: `forge inbox` plus Telegram, covering merges to approve, spec questions, plans to review and suggested follow-ups.
+     11. `forge show <bead>`: a timeline of sessions, findings, rulings, costs and commits.
+     12. `forge pause`, a drain mode and quiet hours.
+     13. A secret scan on the diff before any push or merge.
+     Then write docs/ROADMAP.md only for ideas found along the way.
+  10. **Nothing lost: a parity check** (above all, forge must lose no loop-engineering feature). Add docs/PARITY.md, a table that maps every loop-engineering feature to the forge feature, command or test that covers it. Use docs/evidence/feature-inventory.md, the 37 test files, every run.sh switch, every swap.py command, watch.py's modes and queue.sh. Where DECISIONS.md says something "no longer applies", keep the ability even if the mechanism changes:
+     - Port the `fw` engine back as an engine profile (Claude Code against Fireworks, model required, `fw --check` at start).
+     - Keep `/simplify` available as a per-tier option in forge.toml. Default it off, but don't remove it.
+     - Every `LOOP_*` switch needs an equivalent in forge.toml or a CLI flag. `queue.sh`'s view, including `--watch` and blockers, must be covered by `forge status`.
+     - If anything truly can't be kept, write why in PARITY.md and in docs/QUESTIONS.md.
+     Add a test that fails if PARITY.md has a row without a forge equivalent. Check off the table at the end of milestone 9 and report the result.
 - Establish a way to check your own work early and run it after each milestone. A fresh-context verifier subagent beats self-review.
 - You may give self-contained modules to subagents on `claude-sonnet-5-5` to save my usage. Give each one the context it needs, check its work, and keep the design decisions yourself.
 - Keep docs/BUILD_LOG.md: one short entry per milestone (what was built, test count, what is left). Record lessons in docs/notes/, one lesson per file.

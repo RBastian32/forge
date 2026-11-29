@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -40,6 +41,13 @@ mode = "local"
 
 [slots]
 coder = 2
+
+[session]
+keep_awake = false
+kill_grace = "2s"
+
+[sandbox]
+env_pass = ["FAKE_*"]
 """
 
 
@@ -143,3 +151,38 @@ def commit_file(cwd: Path, name: str, text: str, message: str = "work") -> str:
 
 
 REAL_BD = shutil.which("bd")
+
+
+class FakeEngines:
+    """The fake claude, codex and agy on PATH, and the plan they play."""
+
+    def __init__(self, bin_dir: Path, root: Path) -> None:
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        for name in ("claude", "codex", "agy"):
+            write_script(
+                bin_dir / name,
+                f"import fakeengine\nsys.exit(fakeengine.main({name!r}, sys.argv[1:]))\n",
+            )
+
+    def plan(self, *rules: dict) -> None:
+        (self.root / "plan.json").write_text(json.dumps(list(rules)))
+
+    def calls(self) -> list[dict]:
+        path = self.root / "calls.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def runs(self) -> list[dict]:
+        path = self.root / "runs.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture
+def engines(fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeEngines:
+    root = tmp_path / "engine"
+    monkeypatch.setenv("FAKE_ENGINE_DIR", str(root))
+    return FakeEngines(fake_bin, root)

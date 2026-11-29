@@ -57,65 +57,150 @@ class Dialect:
 
     def start(self) -> None:
         if self.engine == "claude":
-            out({"type": "system", "subtype": "init", "session_id": "fake-session",
-                 "model": flag(self.argv, "--model") or "", "cwd": os.getcwd()})
+            out(
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "session_id": "fake-session",
+                    "model": flag(self.argv, "--model") or "",
+                    "cwd": os.getcwd(),
+                }
+            )
         elif self.engine == "codex":
             out({"type": "thread.started", "thread_id": "fake-thread"})
             out({"type": "turn.started"})
             self.turns = 1
         else:
-            out({"event": "init", "conversation_id": "fake-conv",
-                 "init": {"model": flag(self.argv, "--model") or "", "cwd": os.getcwd()}})
+            out(
+                {
+                    "event": "init",
+                    "conversation_id": "fake-conv",
+                    "init": {"model": flag(self.argv, "--model") or "", "cwd": os.getcwd()},
+                }
+            )
 
     def say(self, text: str) -> None:
         self.last_text = text
         if self.engine == "claude":
             self.turns += 1
-            out({"type": "assistant", "parent_tool_use_id": None,
-                 "message": {"role": "assistant", "content": [{"type": "text", "text": text}],
-                             "usage": {"input_tokens": 10, "output_tokens": 20,
-                                       "cache_read_input_tokens": 1000,
-                                       "cache_creation_input_tokens": 0}}})
+            out(
+                {
+                    "type": "assistant",
+                    "parent_tool_use_id": None,
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": text}],
+                        "usage": {
+                            "input_tokens": 10,
+                            "output_tokens": 20,
+                            "cache_read_input_tokens": 1000,
+                            "cache_creation_input_tokens": 0,
+                        },
+                    },
+                }
+            )
         elif self.engine == "codex":
-            out({"type": "item.completed",
-                 "item": {"id": f"m{self.step}", "type": "agent_message", "text": text}})
+            out(
+                {
+                    "type": "item.completed",
+                    "item": {"id": f"m{self.step}", "type": "agent_message", "text": text},
+                }
+            )
         else:
             self.turns += 1
             self.step += 1
-            out({"event": "step_update", "step_update": {
-                "step_index": self.step, "state": "ACTIVE", "step_type": "agent_response",
-                "text_delta": text}})
-            out({"event": "step_update", "step_update": {
-                "step_index": self.step, "state": "DONE", "step_type": "agent_response",
-                "usage": {"input_tokens": 10, "output_tokens": 20, "thinking_tokens": 0,
-                          "cache_read_tokens": 1000}}})
+            out(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": self.step,
+                        "state": "ACTIVE",
+                        "step_type": "agent_response",
+                        "text_delta": text,
+                    },
+                }
+            )
+            out(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": self.step,
+                        "state": "DONE",
+                        "step_type": "agent_response",
+                        "usage": {
+                            "input_tokens": 10,
+                            "output_tokens": 20,
+                            "thinking_tokens": 0,
+                            "cache_read_tokens": 1000,
+                        },
+                    },
+                }
+            )
 
     def tool(self, name: str, command: str, exit_code: int = 0) -> None:
         self.step += 1
         if self.engine == "claude":
             self.turns += 1
             key = "command" if name == "Bash" else "file_path"
-            out({"type": "assistant", "parent_tool_use_id": None,
-                 "message": {"role": "assistant",
-                             "content": [{"type": "tool_use", "id": f"t{self.step}", "name": name,
-                                          "input": {key: command}}],
-                             "usage": {"input_tokens": 10, "output_tokens": 15,
-                                       "cache_read_input_tokens": 1200,
-                                       "cache_creation_input_tokens": 0}}})
+            out(
+                {
+                    "type": "assistant",
+                    "parent_tool_use_id": None,
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": f"t{self.step}",
+                                "name": name,
+                                "input": {key: command},
+                            }
+                        ],
+                        "usage": {
+                            "input_tokens": 10,
+                            "output_tokens": 15,
+                            "cache_read_input_tokens": 1200,
+                            "cache_creation_input_tokens": 0,
+                        },
+                    },
+                }
+            )
         elif self.engine == "codex":
-            item = {"id": f"c{self.step}", "type": "command_execution", "command": command,
-                    "exit_code": None, "status": "in_progress"}
+            item = {
+                "id": f"c{self.step}",
+                "type": "command_execution",
+                "command": command,
+                "exit_code": None,
+                "status": "in_progress",
+            }
             out({"type": "item.started", "item": item})
             out({"type": "item.completed", "item": {**item, "exit_code": exit_code}})
         else:
             info = {"name": "run_command", "parameters": {"CommandLine": command}}
-            out({"event": "step_update", "step_update": {
-                "step_index": self.step, "state": "ACTIVE", "step_type": "tool",
-                "tool_name": "run_command", "tool_info": info}})
-            out({"event": "step_update", "step_update": {
-                "step_index": self.step, "state": "DONE", "step_type": "tool",
-                "tool_name": "run_command",
-                "tool_info": {**info, "output": f"Command exited with code {exit_code}."}}})
+            out(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": self.step,
+                        "state": "ACTIVE",
+                        "step_type": "tool",
+                        "tool_name": "run_command",
+                        "tool_info": info,
+                    },
+                }
+            )
+            out(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "step_index": self.step,
+                        "state": "DONE",
+                        "step_type": "tool",
+                        "tool_name": "run_command",
+                        "tool_info": {**info, "output": f"Command exited with code {exit_code}."},
+                    },
+                }
+            )
 
     def result(self, spec: dict[str, Any]) -> None:
         text = spec.get("text", self.last_text or "Done.")
@@ -124,12 +209,20 @@ class Dialect:
         if self.engine == "claude":
             model = flag(self.argv, "--model") or "claude-sonnet-5-5"
             event: dict[str, Any] = {
-                "type": "result", "subtype": spec.get("subtype", "success"), "is_error": is_error,
+                "type": "result",
+                "subtype": spec.get("subtype", "success"),
+                "is_error": is_error,
                 "num_turns": spec.get("turns", max(self.turns, 1)),
-                "total_cost_usd": spec.get("cost", 0.25), "result": text,
-                "modelUsage": {model: {"inputTokens": 100, "outputTokens": 800,
-                                       "cacheReadInputTokens": 20000,
-                                       "cacheCreationInputTokens": 500}},
+                "total_cost_usd": spec.get("cost", 0.25),
+                "result": text,
+                "modelUsage": {
+                    model: {
+                        "inputTokens": 100,
+                        "outputTokens": 800,
+                        "cacheReadInputTokens": 20000,
+                        "cacheCreationInputTokens": 500,
+                    }
+                },
             }
             if structured is not None:
                 event["structured_output"] = structured
@@ -138,20 +231,33 @@ class Dialect:
             out(event)
         elif self.engine == "codex":
             last = json.dumps(structured) if structured is not None else text
-            out({"type": "item.completed",
-                 "item": {"id": "final", "type": "agent_message", "text": last}})
+            out(
+                {
+                    "type": "item.completed",
+                    "item": {"id": "final", "type": "agent_message", "text": last},
+                }
+            )
             target = flag(self.argv, "-o")
             if target:
                 Path(target).write_text(last)
             if is_error:
                 out({"type": "turn.failed", "error": {"message": text}})
             else:
-                out({"type": "turn.completed",
-                     "usage": {"input_tokens": 30000, "cached_input_tokens": 25000,
-                               "output_tokens": 900, "reasoning_output_tokens": 200}})
+                out(
+                    {
+                        "type": "turn.completed",
+                        "usage": {
+                            "input_tokens": 30000,
+                            "cached_input_tokens": 25000,
+                            "output_tokens": 900,
+                            "reasoning_output_tokens": 200,
+                        },
+                    }
+                )
         else:
             res: dict[str, Any] = {
-                "status": "ERROR" if is_error else "SUCCESS", "response": text,
+                "status": "ERROR" if is_error else "SUCCESS",
+                "response": text,
                 "num_turns": spec.get("turns", max(self.turns, 1)),
                 "usage": {"output_tokens": 700, "thinking_tokens": 100, "cache_read_tokens": 900},
             }
@@ -180,8 +286,9 @@ def main(engine: str, argv: list[str]) -> int:
     counts_path.write_text(json.dumps(counts))
     facts = {"role": role, "bead": bead, "engine": engine, "n": counts[key]}
     with (root / "calls.jsonl").open("a") as fh:
-        fh.write(json.dumps({**facts, "argv": argv, "cwd": os.getcwd(),
-                             "env": dict(os.environ)}) + "\n")
+        fh.write(
+            json.dumps({**facts, "argv": argv, "cwd": os.getcwd(), "env": dict(os.environ)}) + "\n"
+        )
     plan_path = root / "plan.json"
     plan = json.loads(plan_path.read_text()) if plan_path.exists() else []
     steps = pick(plan, facts)
@@ -208,8 +315,17 @@ def main(engine: str, argv: list[str]) -> int:
         elif "run" in step:
             proc = subprocess.run(step["run"], capture_output=True, text=True)
             (root / "runs.jsonl").open("a").write(
-                json.dumps({"cmd": step["run"], "code": proc.returncode,
-                            "out": proc.stdout, "err": proc.stderr, **facts}) + "\n")
+                json.dumps(
+                    {
+                        "cmd": step["run"],
+                        "code": proc.returncode,
+                        "out": proc.stdout,
+                        "err": proc.stderr,
+                        **facts,
+                    }
+                )
+                + "\n"
+            )
             dialect.tool("Bash", " ".join(step["run"]), proc.returncode)
         elif "commit" in step:
             spec = step["commit"]

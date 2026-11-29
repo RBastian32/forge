@@ -42,3 +42,7 @@ Tests after the fixes: 108 passing, 10 of them on the real `bd`.
 ### Queued: milestone 8 (received 2026-11-29 from the planning session)
 
 After milestones 1-7: `forge route` (manual model overrides and presets, 8a), `forge service` and a re-runnable `forge layout` (8b), Claude Code skills plus `forge skill install` (8c), then `docs/ROADMAP.md`. The full text is in `docs/BRIEF.md` under "How to work", item 8. Routing (milestone 4) is being built with an override layer so that 8a only adds commands.
+
+### Queued: milestone 9 and the parity check (received 2026-11-29 from the planning session)
+
+After milestone 8: thirteen research features (lessons file, tests-first proof, mutation testing for hard beads, spec check before assigning, flaky-test handling, gate on main after each merge, context packs, shared budgets, dry run with cost forecast, `forge inbox`, `forge show`, pause/drain/quiet hours, secret scan), then `docs/PARITY.md` with a test, which also means: the `fw` engine comes back as a profile, `/simplify` stays as a per-tier option (default off), every `LOOP_*` switch gets an equivalent, and `forge status` covers `queue.sh` including `--watch`. The full text is in `docs/BRIEF.md`, items 9 and 10. This replaces the "proposed, not decided" roadmap line of milestone 8.

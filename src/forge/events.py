@@ -126,29 +126,26 @@ class Totals:
 
 
 def _merge_rate(old: RateInfo | None, new: RateInfo) -> RateInfo:
-    """Keep a rejection once seen; otherwise the newest information wins."""
+    """Fold newer rate information into what is known.
+
+    A rejection, once seen, stays, and its first reset time is kept: the
+    provider's own event gives the exact time, and an error message that
+    follows it is less precise.
+    """
     if old is None:
         return new
-    if old.rejected and not new.rejected:
-        return RateInfo(
-            rejected=True,
-            resets_at=old.resets_at,
-            window=old.window,
-            five_hour=new.five_hour if new.five_hour is not None else old.five_hour,
-            seven_day=new.seven_day if new.seven_day is not None else old.seven_day,
-            five_hour_resets_at=new.five_hour_resets_at or old.five_hour_resets_at,
-            seven_day_resets_at=new.seven_day_resets_at or old.seven_day_resets_at,
-            message=old.message,
-        )
+    keep_old = old.rejected
     return RateInfo(
-        rejected=new.rejected,
-        resets_at=new.resets_at or old.resets_at,
-        window=new.window or old.window,
+        rejected=old.rejected or new.rejected,
+        resets_at=(old.resets_at or new.resets_at)
+        if keep_old
+        else (new.resets_at or old.resets_at),
+        window=(old.window or new.window) if keep_old else (new.window or old.window),
         five_hour=new.five_hour if new.five_hour is not None else old.five_hour,
         seven_day=new.seven_day if new.seven_day is not None else old.seven_day,
         five_hour_resets_at=new.five_hour_resets_at or old.five_hour_resets_at,
         seven_day_resets_at=new.seven_day_resets_at or old.seven_day_resets_at,
-        message=new.message or old.message,
+        message=(old.message or new.message) if keep_old else (new.message or old.message),
     )
 
 
