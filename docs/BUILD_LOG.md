@@ -46,3 +46,28 @@ After milestones 1-7: `forge route` (manual model overrides and presets, 8a), `f
 ### Queued: milestone 9 and the parity check (received 2026-11-29 from the planning session)
 
 After milestone 8: thirteen research features (lessons file, tests-first proof, mutation testing for hard beads, spec check before assigning, flaky-test handling, gate on main after each merge, context packs, shared budgets, dry run with cost forecast, `forge inbox`, `forge show`, pause/drain/quiet hours, secret scan), then `docs/PARITY.md` with a test, which also means: the `fw` engine comes back as a profile, `/simplify` stays as a per-tier option (default off), every `LOOP_*` switch gets an equivalent, and `forge status` covers `queue.sh` including `--watch`. The full text is in `docs/BRIEF.md`, items 9 and 10. This replaces the "proposed, not decided" roadmap line of milestone 8.
+
+## Milestone 2: engines, fake engines, dispatcher, watchdog, rate limits, cost records (2026-11-29)
+
+Built:
+- Engine adapters behind one interface (`engines/`): Claude Code, Claude Code on the local model (the `ai-study` environment recipe), Codex (`codex exec --json`, and `codex exec review` for a full review) and agy. Each builds the command line, parses its stream into common events, reads structured output and reports or estimates cost. The three stream parsers are built from real session logs on the Mac.
+- Per-session confinement (`sandbox.py`): a generated Claude Code settings file (sandbox on, no unsandboxed commands, writes limited to the worktree plus the shared `.git`, `.beads`, `.forge/state` and the uv cache, deny rules for keys and configuration, hooks off) and an allow-listed environment.
+- The session runner (`runner.py`): own process group, wall-clock watchdog, INT then KILL, leftover children of the session killed with its group, JSONL log with a header line.
+- Rate limits (`ratelimit.py`): a limit reply is recognised on all three engines, its reset time parsed, and it is not counted as a session. One message per limit; the dispatcher waits or uses a configured fallback.
+- The dispatcher (`dispatcher.py`, `forge run`): jobs from bead states, coder slots with their own worktrees, work in flight before new work, one cost record and one "Session cost:" note per real session, tier promotion after two sessions without a handoff, parking after three crashes, `run.json`, the event stream, wake on change.
+- Fake `claude`, `codex` and `agy` binaries that play a scripted session (and really run the `forge` commands in it), plus stream fixtures including the rate-limit session from the evidence.
+
+Tests: 229 passing in about 45 s (run in parallel).
+
+Not verified here (needs a real session; it is in the smoke test of milestone 7): that Claude Code accepts every key in the generated settings file, that `uv run` works inside its sandbox with the listed writable directories, and the exact rate-limit wording of Codex and agy (their fixtures are written from the documented shapes, not captured).
+
+## Milestone 3: prompts, session brief, structured findings, round-2 rule, judge, precedents (2026-11-29)
+
+Built (developed together with the dispatcher, because it needs prompts to run anything):
+- Role prompts for coder, reviewer, judge and classifier: 3.0, 3.6, 2.4 and 0.9 KB (the old CODER.md and REVIEWER.md were 24.5 and 28.3 KB). A test keeps each under 6 KB and checks that every `forge` command a prompt names exists.
+- The session brief (`brief.py`): bead, spec, state, round, tier, branch, worktree, base, gate, the confirmed findings to fix, the latest decision, and what happened in the previous session.
+- Structured findings (`findings.py`): the schema, the severity policy (only P0 with evidence and a spec line can block), and the round-2 rule in code (a later round may block only on an unfixed earlier finding or on lines the fix changed).
+- The judge flow (`review.py`): runs only when something would block; rulings `blocks`, `not_blocking`, `follow_up`, `spec_question`; follow-ups become unassigned beads; only a spec question reaches the human; a failed round promotes the tier; `forge dispute`, `forge findings list`, `forge followup`.
+- Precedents (`precedents.py`, `forge precedents`): seeded with ten rules from the evidence; each decision on an escalated bead adds one.
+
+Left for later milestones: tier classification, local-model health in the live loop and usage-based swapping (4); planning, the merge queue and pull requests (5); Telegram, watch, stats, eval and the setup commands (6).

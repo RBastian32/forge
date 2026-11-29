@@ -1,0 +1,252 @@
+"""The session brief and the full prompt.
+
+The dispatcher has already done the bookkeeping a session used to spend turns
+on: which bead, which state, which branch, what the gate is, which findings to
+fix. The brief states those facts at the top of the prompt, followed by the
+short role prompt and the project facts.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+
+from forge import actions, findings, gitops, review
+from forge.api import Project
+from forge.beads import Bead
+from forge.config import Route, render_facts
+from forge.states import state_of
+
+ROLE_FILES = {
+    "coder": "coder.md",
+    "reviewer": "reviewer.md",
+    "judge": "judge.md",
+    "classifier": "classifier.md",
+    "planner": "planner.md",
+}
+NOTES_TAIL = 8
+MAX_PROMPT_BYTES = 6 * 1024  # each role prompt stays under this; a test checks it
+
+
+@dataclass
+class Context:
+    """What the dispatcher knows about the session it is about to start."""
+
+    role: str
+    tier: str = "standard"
+    route: Route | None = None
+    worktree: Path | None = None
+    branch: str = ""
+    base: str = ""
+    session_note: str = ""  # what happened last time, if it matters
+    dirty: bool = False  # uncommitted changes are present in the worktree
+
+
+def role_prompt(role: str) -> str:
+    return resources.files("forge.prompts").joinpath(ROLE_FILES[role]).read_text()
+
+
+def _fill(text: str, project: Project, bead: Bead, base: str) -> str:
+    cfg = project.cfg
+    for key, value in {
+        "{coder}": cfg.agents.coder,
+        "{reviewer}": cfg.agents.reviewer,
+        "{human}": cfg.project.human,
+        "{bead}": bead.id,
+        "{base}": base,
+    }.items():
+        text = text.replace(key, value)
+    return text
+
+
+def _recent_notes(bead: Bead) -> list[str]:
+    lines = [
+        line.strip()
+        for line in bead.notes.splitlines()
+        if line.strip() and not line.startswith(("Session cost:", "Claimed for"))
+    ]
+    return [line if len(line) <= 400 else line[:399] + "…" for line in lines[-NOTES_TAIL:]]
+
+
+def _header(project: Project, bead: Bead, ctx: Context) -> list[str]:
+    cfg = project.cfg
+    state = state_of(bead)
+    lines = [
+        "# Session brief",
+        "",
+        f"- Bead: `{bead.id}`: {bead.title}",
+        f"- Your role: {ctx.role} ({cfg.agent_name(ctx.role)})",
+        f"- State: {state}, review round {bead.round}, tier {ctx.tier}",
+    ]
+    if ctx.worktree is not None:
+        lines.append(f"- Worktree (your current directory): `{ctx.worktree}`")
+    if ctx.branch:
+        lines.append(f"- Branch: `{ctx.branch}`, based on `{ctx.base}`")
+    lines.append(f"- Gate: `{actions.gate_of(project, bead)}`")
+    return lines
+
+
+def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    cfg = project.cfg
+    state = state_of(bead)
+    bead_dir = project.store.bead_dir(bead.id)
+    saved = project.store.bead_state(bead.id)
+    lines = _header(project, bead, ctx)
+    lines += ["", "## What to do now", ""]
+    last = findings.latest(bead_dir)
+    decisions = saved.get("decisions") or []
+    # A decision is pending while no review has happened since it was made.
+    decision_pending = bool(decisions) and saved.get("rounds_base") == bead.round
+    decision_pending = decision_pending and state == "coding"
+    if state == "returned" and last is not None and last.blocking():
+        lines.append(
+            f"Review round {last.round} found problems that a judge confirmed. Fix exactly "
+            "these, then run `forge handoff`. If one is wrong, dispute it instead of changing "
+            "the code."
+        )
+        lines += ["", findings.render(last.blocking())]
+    elif state == "rebase":
+        lines.append(
+            f"The branch no longer merges cleanly into `{ctx.base}`. Rebase it onto "
+            f"`{ctx.base}`, resolve the conflicts without changing what the bead does, make "
+            "sure the gate passes, then run `forge handoff`."
+        )
+    elif decision_pending:
+        lines.append(
+            f"{cfg.project.human} decided the open question. Do what the decision says, then "
+            "run `forge handoff`."
+        )
+        lines += ["", f"> {decisions[-1].get('text', '')}"]
+        if last is not None and last.blocking():
+            lines += ["", "The findings that were confirmed before the decision:", ""]
+            lines.append(findings.render(last.blocking()))
+    elif gitops_has_work(ctx):
+        lines.append(
+            "This bead already has commits on its branch from an earlier session. Read "
+            "`git log` and the diff to see what is done, finish the rest, then run "
+            "`forge handoff`."
+        )
+    else:
+        lines.append(
+            "This is new work. The branch is fresh from the base. Implement the bead, tests "
+            "first, then run `forge handoff`."
+        )
+    if decisions and not decision_pending:
+        lines += [
+            "",
+            f"An earlier decision by {cfg.project.human} still applies: "
+            f"{decisions[-1].get('text', '')}",
+        ]
+    if ctx.session_note:
+        lines += ["", f"Note from forge: {ctx.session_note}"]
+    if ctx.dirty:
+        lines += [
+            "",
+            "The worktree has uncommitted changes left by the previous session. Look at them "
+            "(`git status`, `git diff`) and keep or discard them deliberately.",
+        ]
+    tail = saved.get("last_gate_tail")
+    if tail and saved.get("gate_failures"):
+        lines += [
+            "",
+            "The gate failed at the last handoff attempt. Its last lines:",
+            "```",
+            str(tail)[-1500:],
+            "```",
+        ]
+    lines += ["", "## The bead", "", bead.spec()]
+    notes = _recent_notes(bead)
+    if notes:
+        lines += ["", "## Recent notes on the bead", ""] + [f"- {n}" for n in notes]
+    return "\n".join(lines)
+
+
+def gitops_has_work(ctx: Context) -> bool:
+    """True when the branch in the worktree has commits beyond its base."""
+    if ctx.worktree is None or not ctx.base:
+        return False
+    try:
+        return gitops.commits_ahead(ctx.worktree, ctx.base) > 0
+    except gitops.GitError:
+        return False
+
+
+def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    bead_dir = project.store.bead_dir(bead.id)
+    saved = project.store.bead_state(bead.id)
+    round_no = review.current_round(bead)
+    mode = ctx.route.mode if ctx.route else "standard"
+    head = str(saved.get("head", ""))
+    lines = _header(project, bead, ctx)
+    lines.append(f"- Commit under review: `{head[:12]}` (checked out, detached)")
+    lines.append(f"- Review mode: {mode}")
+    lines += ["", "## What to do now", ""]
+    previous = findings.latest(bead_dir, before=round_no)
+    if previous is not None and previous.blocking():
+        lines.append(
+            f"This is review round {round_no}. Round {previous.round} confirmed the findings "
+            "below. Check whether each is fixed. Only an unfixed one of these, or a bug the "
+            "fix introduced, can block now."
+        )
+        lines += ["", findings.render(previous.blocking())]
+        said = [
+            d
+            for d in review.disputes(project, bead.id)
+            if d.get("finding") in {f.id for f in previous.blocking()}
+        ]
+        if said:
+            lines += ["", "The coder disputes:", ""] + [
+                f"- {d['finding']}: {d['why']}" for d in said
+            ]
+        if previous.head and head:
+            lines += ["", f"The fix is `git diff {previous.head[:12]} {head[:12]}`."]
+    else:
+        lines.append(
+            f"This is review round {round_no}. Review `git diff {ctx.base}...HEAD` against "
+            "the bead below and return your findings."
+        )
+    summary = bead_dir / f"summary-r{round_no}.md"
+    if summary.exists():
+        lines += ["", "## The coder's summary", "", summary.read_text().strip()]
+    if ctx.worktree is not None and ctx.base:
+        try:
+            stat = gitops.diff_stat(ctx.worktree, ctx.base)
+        except gitops.GitError:
+            stat = ""
+        if stat:
+            lines += ["", "## Files changed", "", "```", stat[-2500:], "```"]
+    lines += ["", "## The bead", "", bead.spec()]
+    return "\n".join(lines)
+
+
+def judge_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    current = findings.load(project.store.bead_dir(bead.id), review.current_round(bead))
+    lines = _header(project, bead, ctx)
+    lines += ["", "## The bead", "", bead.spec(), ""]
+    if current is not None:
+        lines.append(review.judge_input(project, bead, current))
+    return "\n".join(lines)
+
+
+def classifier_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    return "\n".join(["# Bead to classify", "", f"`{bead.id}`", "", bead.spec()])
+
+
+def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str:
+    """The whole prompt for a session: brief, role prompt, project facts."""
+    base = ctx.base or actions.base_of(project, bead)
+    ctx.base = base
+    maker = {
+        "coder": coder_brief,
+        "reviewer": reviewer_brief,
+        "judge": judge_brief,
+        "classifier": classifier_brief,
+    }[ctx.role]
+    parts = [maker(project, bead, ctx)]
+    if extra:
+        parts.append(extra)
+    parts.append(_fill(role_prompt(ctx.role), project, bead, base))
+    if ctx.role != "classifier":
+        parts.append(render_facts(project.cfg))
+    return "\n\n".join(part.strip() for part in parts) + "\n"

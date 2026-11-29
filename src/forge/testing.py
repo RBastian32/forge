@@ -24,15 +24,19 @@ from forge.beads import (
     Dep,
     NotFound,
     StaleGuard,
+    TrackerError,
     Update,
     sort_key,
 )
 
 
 class MemoryTracker:
-    def __init__(self, prefix: str = "tst", path: Path | None = None) -> None:
+    def __init__(
+        self, prefix: str = "tst", path: Path | None = None, *, actor: str = "forge"
+    ) -> None:
         self.prefix = prefix
         self.path = path
+        self.actor = actor
         self._beads: dict[str, Bead] = {}
         self._deps: dict[str, list[str]] = {}
         self._counter = 0
@@ -147,6 +151,20 @@ class MemoryTracker:
                 raise StaleGuard(
                     f'assignee mismatch: {bead_id} is held by "{bead.assignee}", '
                     f'expected "{change.if_assignee}"'
+                )
+            # Like the real bd: only the holder may reassign an in-progress bead.
+            # A guarded update runs as the holder named in the guard.
+            acting = change.if_assignee if change.if_assignee is not None else self.actor
+            if (
+                change.assignee is not None
+                and change.assignee != bead.assignee
+                and bead.status == "in_progress"
+                and bead.assignee
+                and bead.assignee != acting
+            ):
+                raise TrackerError(
+                    f'bd update refused: cannot reassign {bead_id}: held by "{bead.assignee}" '
+                    "(in_progress)"
                 )
             labels = [x for x in bead.labels if x not in change.remove_labels]
             for label in change.add_labels:

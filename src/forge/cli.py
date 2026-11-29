@@ -127,7 +127,9 @@ def cmd_discovered(args: argparse.Namespace) -> Result:
 def cmd_decide(args: argparse.Namespace) -> Result:
     _human_only(args, "decide")
     outcome = "accept" if args.accept else "fix" if args.fix else "review" if args.review else None
-    return actions.decide(_project(args), args.bead, args.text, outcome=outcome)
+    return actions.decide(
+        _project(args), args.bead, args.text, outcome=outcome, rule=args.rule or ""
+    )
 
 
 def cmd_done(args: argparse.Namespace) -> Result:
@@ -221,6 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--accept", action="store_true", help="accept the work as it is")
     group.add_argument("--fix", action="store_true", help="send it to the coder")
     group.add_argument("--review", action="store_true", help="run the review again")
+    p.add_argument("--rule", help="the short rule to add to the precedents (default: the text)")
 
     p = add("done", cmd_done, "Human: mark a merged bead as accepted.")
     p.add_argument("bead")

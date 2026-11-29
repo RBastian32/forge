@@ -17,7 +17,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from forge.beads import Bead, NotFound, StaleGuard, Update
+from forge.beads import Bead, NotFound, StaleGuard, TrackerError, Update
 from forge.testing import MemoryTracker
 
 
@@ -72,7 +72,7 @@ def main(argv: list[str]) -> int:
     db = Path(os.environ.get("FAKE_BD_DB") or Path.cwd() / ".beads" / "fake.json")
     db.parent.mkdir(parents=True, exist_ok=True)
     prefix = os.environ.get("FAKE_BD_PREFIX", "tst")
-    tracker = MemoryTracker(prefix=prefix, path=db)
+    tracker = MemoryTracker(prefix=prefix, path=db, actor=os.environ.get("BEADS_ACTOR", ""))
     args = list(argv)
     as_json = _flag(args, "--json")
     if not args:
@@ -121,21 +121,6 @@ def main(argv: list[str]) -> int:
             if args:
                 print(f"Error: unknown flag: {args[0]}", file=sys.stderr)
                 return 1
-            # The real bd lets only the holder reassign an in-progress bead.
-            current = tracker.show(bead_id)
-            actor = os.environ.get("BEADS_ACTOR", "")
-            if (
-                change.assignee is not None
-                and change.assignee != current.assignee
-                and current.status == "in_progress"
-                and current.assignee
-                and current.assignee != actor
-            ):
-                print(
-                    f'cannot reassign {bead_id}: held by "{current.assignee}" (in_progress)',
-                    file=sys.stderr,
-                )
-                return 1
             tracker.update(bead_id, change)
             print(f"✓ Updated issue: {bead_id}")
         elif cmd == "create":
@@ -180,6 +165,9 @@ def main(argv: list[str]) -> int:
     except StaleGuard as exc:
         print(f"Error updating: {exc}", file=sys.stderr)
         return 13
+    except TrackerError as exc:
+        print(str(exc).removeprefix("bd update refused: "), file=sys.stderr)
+        return 1
     return 0
 
 

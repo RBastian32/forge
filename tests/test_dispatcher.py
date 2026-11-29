@@ -1,0 +1,835 @@
+"""The dispatcher against fake engines and the fake bd, in real git worktrees."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from forge import config as config_mod
+from forge.api import Project
+from forge.dispatcher import AlreadyRunning, Dispatcher, cost_note
+from forge.env import secrets_in
+
+from conftest import FakeEngines, git
+
+HANDOFF = ["forge", "handoff", "--summary", "Adds the greeting."]
+NO_FINDINGS = {"summary": "Does what the bead asks.", "acceptance": [], "findings": []}
+
+
+def code(path: str = "hello.txt", text: str = "hello\n") -> list[dict]:
+    return [
+        {"say": "Writing the test first."},
+        {"commit": {"path": path, "text": text, "message": "[bead] add greeting"}},
+        {"run": HANDOFF},
+        {"say": "Handed off."},
+    ]
+
+
+def finding(**kw) -> dict:
+    base = {
+        "file": "hello.txt",
+        "line": 1,
+        "severity": "P0",
+        "title": "Greets the wrong planet",
+        "problem": "Prints 'hello' but the bead asks for 'hello, world'.",
+        "evidence": "cat hello.txt prints 'hello'",
+        "spec": "Acceptance 1: prints hello, world",
+        "kind": "new",
+        "refers_to": "",
+    }
+    return {**base, **kw}
+
+
+def review_with(*items: dict) -> list[dict]:
+    return [{"result": {"structured": {**NO_FINDINGS, "findings": list(items)}}}]
+
+
+def rule(*rulings: tuple[str, str], question: str = "") -> list[dict]:
+    return [
+        {
+            "result": {
+                "structured": {
+                    "rulings": [
+                        {"id": i, "ruling": r, "reason": f"because {r}"} for i, r in rulings
+                    ],
+                    "question": question,
+                }
+            }
+        }
+    ]
+
+
+class Harness:
+    def __init__(self, project: Project, engines: FakeEngines) -> None:
+        self.project = project
+        self.engines = engines
+        self.lines: list[str] = []
+        self.notes: list[tuple[str, bool]] = []
+
+    def dispatcher(self, **kw) -> Dispatcher:
+        return Dispatcher(
+            self.project,
+            log=self.lines.append,
+            notify=lambda text, sound=False, bead="": self.notes.append((text, sound)),
+            **kw,
+        )
+
+    def run(self, **kw) -> Dispatcher:
+        d = self.dispatcher()
+        assert d.run(once=True, **kw) == 0
+        return d
+
+    def bead(self, title: str = "Add a greeting", **kw):
+        kw.setdefault("assignee", "Ralph")
+        kw.setdefault("labels", ["tier:standard"])
+        kw.setdefault("acceptance", "1. prints hello, world")
+        return self.project.tracker.create(title, **kw)
+
+    def show(self, bead_id: str):
+        return self.project.tracker.show(bead_id)
+
+    def sessions(self) -> list[dict]:
+        return list(self.project.store.sessions())
+
+    def events(self, type: str) -> list[dict]:
+        return [e for e in self.project.store.events() if e["type"] == type]
+
+    def log(self) -> str:
+        return "\n".join(self.lines)
+
+
+@pytest.fixture
+def h(fast_project: Project, engines: FakeEngines) -> Harness:
+    return Harness(fast_project, engines)
+
+
+def harness_with(
+    repo: Path, engines: FakeEngines, extra_toml: str, replace: tuple[str, str] | None = None
+) -> Harness:
+    """A harness on a project whose forge.toml has something added or changed."""
+    from forge.testing import MemoryTracker
+
+    text = (repo / "forge.toml").read_text()
+    if replace:
+        text = text.replace(*replace)
+    (repo / "forge.toml").write_text(text + extra_toml)
+    cfg = config_mod.load(repo / "forge.toml")
+    path = cfg.primary / ".beads" / "fake.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return Harness(Project.for_config(cfg, tracker=MemoryTracker(path=path)), engines)
+
+
+# ---- the happy path -------------------------------------------------------------------
+
+
+def test_a_bead_goes_from_ready_to_merge_wait_in_two_sessions(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.round, got.assignee, got.status) == (
+        "merge-wait",
+        1,
+        "Alice",
+        "in_progress",
+    )
+    roles = [s["role"] for s in h.sessions()]
+    assert roles == ["coder", "reviewer"]  # no judge: nothing was proposed as blocking
+    assert "Claimed for Ralph" in got.notes
+    assert "Handed off by Ralph for review round 1." in got.notes
+    assert "Review round 1 started" in got.notes
+    assert "Review round 1 passed. No findings." in got.notes
+    assert got.notes.count("Session cost:") == 2
+
+
+def test_the_coder_session_gets_a_brief_a_worktree_and_a_clean_environment(
+    h: Harness, monkeypatch
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:secret")
+    monkeypatch.setenv("GH_TOKEN", "ghp_secret")
+    bead = h.bead(description="Print a greeting.")
+    h.engines.plan({"match": {"role": "coder"}, "steps": code()})
+    h.run(max_sessions=1)
+    call = h.engines.calls()[0]
+    cfg = h.project.cfg
+    assert call["cwd"] == str(cfg.coder_worktrees()[0].resolve())
+    assert (
+        git(Path(call["cwd"]), "rev-parse", "--abbrev-ref", "HEAD")
+        == f"feat/add-a-greeting-{bead.id}"
+    )
+    env = call["env"]
+    assert secrets_in(env) == []
+    assert (env["FORGE_ROLE"], env["FORGE_BEAD"], env["BEADS_ACTOR"]) == ("coder", bead.id, "Ralph")
+    assert env["PATH"].split(":")[0] == str(cfg.state_dir / "bin")
+    prompt = call["argv"][call["argv"].index("-p") + 1]
+    assert prompt.startswith("# Session brief")
+    assert f"- Bead: `{bead.id}`: Add a greeting" in prompt
+    assert "State: coding, review round 0, tier standard" in prompt
+    assert f"Branch: `feat/add-a-greeting-{bead.id}`, based on `main`" in prompt
+    assert "Gate: `test ! -f FAIL`" in prompt
+    assert "This is new work." in prompt
+    assert "Print a greeting." in prompt and "1. prints hello, world" in prompt
+    assert "# Your role: coder" in prompt and "# Project facts" in prompt
+    assert (
+        prompt.index("# Session brief")
+        < prompt.index("# Your role")
+        < prompt.index("# Project facts")
+    )
+    argv = call["argv"]
+    assert argv[argv.index("--model") + 1] == "claude-sonnet-5-5"
+    assert argv[argv.index("--effort") + 1] == "medium"
+    assert argv[argv.index("--max-turns") + 1] == "80"
+    assert argv[argv.index("--max-budget-usd") + 1] == "6"
+
+
+def test_each_real_session_has_one_cost_record_and_one_note(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "coder"}, "steps": [*code(), {"result": {"cost": 0.43, "turns": 12}}]}
+    )
+    h.run(max_sessions=1)
+    (row,) = h.sessions()
+    assert row["bead"] == bead.id and row["role"] == "coder" and row["tier"] == "standard"
+    assert row["cost_usd"] == 0.43 and row["cost_kind"] == "reported" and row["turns"] == 12
+    assert row["engine"] == "claude" and row["label"] == "cc/claude-sonnet-5-5"
+    assert row["outcome"] == "ok" and row["wall_seconds"] >= 0
+    note = [n for n in h.show(bead.id).notes.splitlines() if n.startswith("Session cost:")]
+    assert len(note) == 1
+    assert note[0].startswith("Session cost: Ralph, cc/claude-sonnet-5-5, $0.43 est., 0m0")
+    assert note[0].endswith("wall, 12 turns")
+    ended = h.events("session_ended")
+    assert len(ended) == 1 and ended[0]["cost_usd"] == 0.43
+    assert [e["tool"] for e in h.events("tool_call")] == ["Write", "Bash"]
+    assert Path(row["log"]).read_text().startswith('{"type": "forge.session"')
+
+
+def test_cost_note_formats() -> None:
+    row = {
+        "agent": "Alice",
+        "label": "codex/codex default",
+        "cost_usd": None,
+        "cost_kind": "unknown",
+        "wall_seconds": 3725,
+        "turns": 1,
+    }
+    assert (
+        cost_note(row)
+        == "Session cost: Alice, codex/codex default, cost unknown, 1h02m wall, 1 turns"
+    )
+    row = {
+        "agent": "Ralph",
+        "label": "cc@local/qwen",
+        "cost_usd": 0.0,
+        "cost_kind": "local",
+        "wall_seconds": 61,
+        "turns": 9,
+    }
+    assert (
+        cost_note(row)
+        == "Session cost: Ralph, cc@local/qwen, $0.00 (local model), 1m01s wall, 9 turns"
+    )
+
+
+# ---- rate limits ----------------------------------------------------------------------
+
+
+def test_a_limit_reply_is_not_a_session(h: Harness) -> None:
+    """The evidence case: 223 of 775 'sessions' were only the limit reply, and
+    each wrote a $0 cost note. Now: no record, no note, one message, and the
+    dispatcher waits instead of starting another session."""
+    bead = h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"replay": "claude-rate-limit.jsonl"}]})
+    d = h.dispatcher(clock=lambda: 1795836000.0)  # an hour before the reset in the fixture
+    assert d.run(once=True) == 0
+    assert len(h.engines.calls()) == 1  # not one every 30 seconds
+    assert h.sessions() == []
+    got = h.show(bead.id)
+    assert "Session cost:" not in got.notes
+    assert got.loop == "coding"  # still claimed, waiting
+    (event,) = h.events("rate_limit")
+    assert event["provider"] == "claude" and event["counted_as_session"] is False
+    assert event["until"] == 1795839630.0
+    assert len(h.notes) == 1 and "claude usage limit reached" in h.notes[0][0]
+    assert "forge is waiting" in h.notes[0][0]
+    assert "waiting  " in h.log() and "usage limit" in h.log()
+    assert h.project.store.bead_state(bead.id).get("crashes", 0) == 0
+    run = json.loads(h.project.store.run_path.read_text())
+    assert "claude" in run["limits"]
+
+
+def test_work_resumes_after_the_reset(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "coder", "n": 1}, "steps": [{"replay": "claude-rate-limit.jsonl"}]},
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    now = {"t": 1795836000.0}
+    h.dispatcher(clock=lambda: now["t"]).run(once=True)
+    assert h.show(bead.id).loop == "coding"
+    now["t"] = 1795839700.0  # past the reset
+    h.dispatcher(clock=lambda: now["t"]).run(once=True)
+    assert h.show(bead.id).loop == "merge-wait"
+    assert len(h.notes) == 1  # one message for the whole limit
+
+
+def test_a_configured_fallback_takes_over_at_a_limit(repo: Path, fake_bd: Path, engines) -> None:
+    h = harness_with(
+        repo,
+        engines,
+        '\n[rate_limits]\non_limit = "fallback"\n'
+        '[[rate_limits.fallback.coder]]\nengine = "codex"\n',
+    )
+    bead = h.bead()
+    engines.plan(
+        {
+            "match": {"role": "coder", "engine": "claude"},
+            "steps": [{"replay": "claude-rate-limit.jsonl"}],
+        },
+        {"match": {"role": "coder", "engine": "codex"}, "steps": code()},
+    )
+    h.dispatcher(clock=lambda: 1795836000.0).run(once=True, max_sessions=2)
+    used = [c["engine"] for c in engines.calls() if c["role"] == "coder"]
+    assert used == ["claude", "codex"]
+    assert h.show(bead.id).loop == "review"
+    (row,) = h.sessions()
+    assert row["engine"] == "codex" and row["route_source"] == "fallback"
+    assert any("using codex/codex default for the coder" in text for text, _ in h.notes)
+    assert "fallback routes" in h.notes[0][0]
+
+
+def test_a_session_cut_short_by_a_limit_is_recorded_but_not_a_failure(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan(
+        {
+            "match": {"role": "coder"},
+            "steps": [
+                {"commit": {"path": "a.txt", "text": "a\n"}},
+                {
+                    "result": {
+                        "is_error": True,
+                        "api_error_status": 429,
+                        "cost": 0.9,
+                        "turns": 14,
+                        "text": "You've hit your 5-hour limit · resets 10:20pm (America/Chicago)",
+                    }
+                },
+            ],
+        }
+    )
+    h.run()
+    (row,) = h.sessions()
+    assert row["outcome"] == "limit" and row["cost_usd"] == 0.9
+    state = h.project.store.bead_state(bead.id)
+    assert state.get("crashes", 0) == 0 and state.get("no_progress", 0) == 0
+    assert "cut short by a usage limit" in state["session_note"]
+
+
+# ---- sessions that do not finish ------------------------------------------------------
+
+
+def test_two_sessions_without_a_handoff_promote_the_tier(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"say": "I looked around."}]})
+    h.run(max_sessions=2)
+    got = h.show(bead.id)
+    assert got.tier == "hard" and got.loop == "coding"
+    assert "Promoted from tier standard to hard: 2 sessions ended without a handoff" in got.notes
+    assert len(h.sessions()) == 2
+    # the second session was told what happened to the first
+    second = h.engines.calls()[1]
+    prompt = second["argv"][second["argv"].index("-p") + 1]
+    assert "ended without running forge handoff" in prompt
+
+
+def test_the_promoted_bead_runs_on_the_stronger_route(h: Harness) -> None:
+    h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"say": "nothing"}]})
+    h.run(max_sessions=3)
+    models = [c["argv"][c["argv"].index("--model") + 1] for c in h.engines.calls()]
+    assert models == ["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+
+
+def test_three_crashes_in_a_row_park_the_bead_and_tell_the_human(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"say": "boom"}, {"exit": 2}]})
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.assignee) == ("parked", "sam")
+    assert "3 sessions in a row failed (the previous session failed (exit 2))" in got.notes
+    assert len(h.sessions()) == 3
+    assert [s["outcome"] for s in h.sessions()] == ["crash"] * 3
+    assert any("3 sessions in a row failed" in text and sound for text, sound in h.notes)
+    assert len(h.engines.calls()) == 3  # and then it stops
+
+
+def test_a_timed_out_session_is_stopped_and_reported(repo: Path, fake_bd: Path, engines) -> None:
+    h = harness_with(repo, engines, "", ('kill_grace = "2s"', 'kill_grace = "1s"\ntimeout = "1s"'))
+    bead = h.bead()
+    engines.plan({"match": {"role": "coder"}, "steps": [{"say": "thinking"}, {"sleep": 60}]})
+    h.run(max_sessions=1)
+    (row,) = h.sessions()
+    assert row["outcome"] == "timeout" and row["exit_code"] == 124
+    assert any(f"Ralph session timed out after 1s on {bead.id}" in text for text, _ in h.notes)
+    assert h.project.store.bead_state(bead.id)["no_progress"] == 1
+
+
+def test_parked_by_the_agent_ends_the_work_until_the_human_answers(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan(
+        {
+            "match": {"role": "coder", "n": 1},
+            "steps": [{"run": ["forge", "park", "Which planet should it greet?"]}],
+        },
+        {"match": {"role": "coder"}, "steps": code()},
+    )
+    h.run()
+    assert h.show(bead.id).loop == "parked" and len(h.sessions()) == 1
+    from forge import actions
+
+    assert actions.decide(h.project, bead.id, "Greet the world.", outcome="fix").ok
+    h.run(max_sessions=1)
+    second = h.engines.calls()[1]
+    prompt = second["argv"][second["argv"].index("-p") + 1]
+    assert "sam decided the open question" in prompt and "> Greet the world." in prompt
+    assert h.show(bead.id).loop == "review"
+
+
+def test_the_old_way_of_answering_still_works(h: Harness) -> None:
+    """A note plus `bd update --assignee=Ralph` on a parked bead resumes it."""
+    from forge.beads import Update
+
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "coder", "n": 1}, "steps": [{"run": ["forge", "park", "unclear"]}]},
+        {"match": {"role": "coder"}, "steps": code()},
+    )
+    h.run()
+    h.project.tracker.update(
+        bead.id, Update(note="sam: use option B", assignee="Ralph", if_assignee="sam")
+    )
+    h.run(max_sessions=1)
+    got = h.show(bead.id)
+    assert got.loop == "review" and "Ralph continues. reassigned by the human" in got.notes
+    prompt = h.engines.calls()[1]["argv"][1]
+    assert "sam: use option B" in prompt
+
+
+def test_a_claimed_broken_base_is_checked_by_code(h: Harness, repo: Path) -> None:
+    from conftest import commit_file
+
+    commit_file(repo, "FAIL", "broken\n", "break main")
+    bead = h.bead()
+    h.engines.plan(
+        {
+            "match": {"role": "coder", "bead": bead.id},
+            "steps": [{"run": ["forge", "block", "FAIL exists on main"]}],
+        }
+    )
+    h.run(max_sessions=1)
+    got = h.show(bead.id)
+    assert (got.loop, got.status) == ("blocked", "open")
+    bug = h.project.tracker.list(labels=["broken-main"])[0]
+    assert [d.id for d in got.open_blockers] == [bug.id]
+    assert any("is blocked behind" in text and sound for text, sound in h.notes)
+
+
+def test_a_wrong_claim_about_the_base_is_refused_and_explained(h: Harness) -> None:
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "coder"}, "steps": [{"run": ["forge", "block", "tests fail"]}]}
+    )
+    h.run(max_sessions=2)
+    assert h.show(bead.id).loop == "coding"
+    assert h.project.tracker.list(labels=["broken-main"]) == []
+    prompt = h.engines.calls()[1]["argv"][1]
+    assert "forge ran the gate on the base and it passes" in prompt
+
+
+# ---- scheduling ------------------------------------------------------------------------
+
+
+def test_two_coder_slots_run_two_beads_at_once_in_their_own_worktrees(h: Harness) -> None:
+    first, second = h.bead("First thing"), h.bead("Second thing")
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"sleep": 0.8}, *code("x.txt")]})
+    d = h.dispatcher()
+    d.acquire_lock()
+    assert d.tick() == 2
+    run = json.loads(h.project.store.run_path.read_text())
+    assert sorted(s["slot"] for s in run["sessions"]) == ["coder-1", "coder-2"]
+    assert {s["bead"] for s in run["sessions"]} == {first.id, second.id}
+    assert len({s["worktree"] for s in run["sessions"]}) == 2
+    d.shutdown()
+
+
+def test_priority_and_work_in_flight_decide_the_order(h: Harness) -> None:
+    low = h.bead("Low priority", priority=3)
+    high = h.bead("High priority", priority=0)
+    h.engines.plan({"match": {"role": "coder"}, "steps": code("y.txt")})
+    h.run(max_sessions=1)
+    assert h.engines.calls()[0]["bead"] == high.id
+    # the finished bead's review comes before the other bead's coding
+    h.engines.plan(
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+        {"match": {"role": "coder"}, "steps": code("z.txt")},
+    )
+    d = h.dispatcher()
+    d.acquire_lock()
+    d.tick()
+    started = [e for e in h.events("session_started")]
+    assert (started[1]["bead"], started[1]["role"]) == (high.id, "reviewer")
+    assert {e["bead"] for e in started[1:]} == {high.id, low.id}
+    d.shutdown()
+
+
+def test_beads_for_nobody_or_with_open_blockers_are_left_alone(h: Harness) -> None:
+    first = h.bead("First")
+    h.bead("Not refined", assignee="")
+    h.bead("For the human", assignee="sam")
+    h.bead("Epic", issue_type="epic")
+    blocked = h.bead("Needs first", blocked_by=[first.id])
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"say": "x"}]})
+    h.run(max_sessions=1)
+    assert [c["bead"] for c in h.engines.calls()] == [first.id]
+    d = h.dispatcher()
+    assert d.job_for(h.show(blocked.id), h.project.tracker.ready_ids()) is None
+
+
+def test_bd_being_down_is_not_no_work(
+    bd_project: Project, engines: FakeEngines, tmp_path: Path, monkeypatch
+) -> None:
+    h = Harness(bd_project, engines)
+    h.bead()
+    fail = tmp_path / "fail"
+    fail.write_text("50")
+    monkeypatch.setenv("FAKE_BD_FAIL", str(fail))
+    d = h.dispatcher()
+    assert d.tick() == 0
+    assert "bd is unavailable" in h.log() and "not treating it as no work" in h.log()
+    assert h.engines.calls() == []
+
+
+def test_only_one_dispatcher_per_project(h: Harness) -> None:
+    first = h.dispatcher()
+    first.acquire_lock()
+    with pytest.raises(AlreadyRunning, match="already running for demo"):
+        h.dispatcher().acquire_lock()
+    first.shutdown()
+    h.dispatcher().acquire_lock()  # free again after shutdown
+
+
+def test_uncommitted_work_is_saved_before_a_worktree_is_reused(h: Harness) -> None:
+    first = h.bead("First thing", priority=1)
+    h.engines.plan(
+        {
+            "match": {"role": "coder", "bead": first.id, "n": 1},
+            "steps": [
+                {"write": {"path": "half.txt", "text": "half done\n"}},
+                {"run": ["forge", "park", "need input"]},
+            ],
+        },
+        {"match": {"role": "coder"}, "steps": code("other.txt")},
+    )
+    h.run(max_sessions=1)
+    second = h.bead("Second thing", priority=2)
+    h.run(max_sessions=1)
+    worktree = h.project.cfg.coder_worktrees()[0]
+    assert git(worktree, "rev-parse", "--abbrev-ref", "HEAD") == f"feat/second-thing-{second.id}"
+    log = git(h.project.cfg.primary, "log", "--format=%s", f"feat/first-thing-{first.id}")
+    assert "wip: uncommitted work saved by forge" in log
+    files = git(h.project.cfg.primary, "ls-tree", "--name-only", f"feat/first-thing-{first.id}")
+    assert "half.txt" in files
+
+
+def test_the_wake_file_and_bd_changes_end_the_wait(h: Harness) -> None:
+    import threading
+    import time
+
+    d = h.dispatcher()
+    d.tick()
+    began = time.time()
+    threading.Timer(0.3, h.project.store.wake).start()
+    d.wait()
+    assert time.time() - began < 5  # the slow poll is two minutes
+
+
+# ---- review, judge, rounds --------------------------------------------------------------
+
+
+def review_plan(h: Harness, *rules: dict) -> None:
+    h.engines.plan({"match": {"role": "coder", "n": 1}, "steps": code()}, *rules)
+
+
+def test_a_proposed_blocker_goes_to_the_judge_and_back_to_the_coder(h: Harness) -> None:
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {"match": {"role": "judge", "n": 1}, "steps": rule(("r1-1", "blocks"))},
+        {
+            "match": {"role": "coder", "n": 2},
+            "steps": [
+                {"commit": {"path": "hello.txt", "text": "hello, world\n", "message": "fix"}},
+                {"run": HANDOFF},
+            ],
+        },
+        {"match": {"role": "reviewer", "n": 2}, "steps": review_with()},
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.round) == ("merge-wait", 2)
+    assert [s["role"] for s in h.sessions()] == ["coder", "reviewer", "judge", "coder", "reviewer"]
+    assert (
+        "Returned to Ralph after review round 1. 1 blocking findings: r1-1 [P0] hello.txt:1"
+        in got.notes
+    )
+    # a failed round moves the bead up a tier, so the fix ran on the stronger model
+    assert got.tier == "hard"
+    fix_call = [c for c in h.engines.calls() if c["role"] == "coder"][1]
+    assert fix_call["argv"][fix_call["argv"].index("--model") + 1] == "claude-opus-5-5"
+    prompt = fix_call["argv"][1]
+    assert "Review round 1 found problems that a judge confirmed" in prompt
+    assert "**r1-1** [P0] `hello.txt:1`: Greets the wrong planet" in prompt
+    assert "Ruling (blocks): because blocks" in prompt
+    # the second reviewer was told what to check
+    # (the bead is on the hard tier now, so this review ran as `codex exec review`)
+    second = [c for c in h.engines.calls() if c["role"] == "reviewer"][1]
+    assert second["engine"] == "codex" and second["argv"][:4] == [
+        "exec",
+        "review",
+        "--base",
+        "main",
+    ]
+    second_review = second["argv"][-1]
+    assert "This is review round 2." in second_review and "**r1-1**" in second_review
+    rulings = h.events("ruling")
+    assert [(r["id"], r["ruling"]) for r in rulings] == [("r1-1", "blocks")]
+
+
+def test_the_judge_can_overrule_the_reviewer_and_the_bead_passes(h: Harness) -> None:
+    bead = h.bead()
+    review_plan(
+        h,
+        {
+            "match": {"role": "reviewer"},
+            "steps": review_with(
+                finding(), finding(title="24x12 canvas clips", line=0, file="x.py")
+            ),
+        },
+        {
+            "match": {"role": "judge"},
+            "steps": rule(("r1-1", "not_blocking"), ("r1-2", "follow_up")),
+        },
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.round, got.tier) == ("merge-wait", 1, "standard")
+    assert "The judge ruled no finding blocking" in got.notes
+    assert [s["role"] for s in h.sessions()] == ["coder", "reviewer", "judge"]
+    follow = h.project.tracker.list(labels=["forge:follow-up"])
+    assert len(follow) == 1 and follow[0].title == "24x12 canvas clips" and follow[0].assignee == ""
+    assert f"Follow-up from {bead.id}" in follow[0].description
+    from forge import review
+
+    listed = review.findings_list(h.project, bead.id)
+    assert [f["id"] for f in listed.data["findings"]] == ["r1-1"]
+
+
+def test_only_a_spec_question_reaches_the_human(h: Harness) -> None:
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer"}, "steps": review_with(finding())},
+        {
+            "match": {"role": "judge"},
+            "steps": rule(("r1-1", "spec_question"), question="World or Mars? The spec says both."),
+        },
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.assignee) == ("escalated", "sam")
+    assert "Escalated to sam after review round 1: World or Mars? The spec says both." in got.notes
+
+
+def test_findings_that_cannot_block_skip_the_judge(h: Harness) -> None:
+    bead = h.bead()
+    review_plan(
+        h,
+        {
+            "match": {"role": "reviewer"},
+            "steps": review_with(
+                finding(severity="P1", title="Edge case"),
+                finding(severity="P2", title="Cannot happen"),
+                finding(evidence="", title="No evidence"),
+                finding(spec="", title="No spec line"),
+            ),
+        },
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert got.loop == "merge-wait" and "4 non-blocking findings" in got.notes
+    assert [s["role"] for s in h.sessions()] == ["coder", "reviewer"]
+    found = {e["title"]: e for e in h.events("finding")}
+    assert found["No evidence"]["severity"] == "P1" and found["No evidence"]["reported"] == "P0"
+    assert "no evidence" in found["No evidence"]["demoted"]
+
+
+def test_round_two_cannot_block_on_new_findings(h: Harness) -> None:
+    """The evidence case: round 2 mostly raised new findings instead of checking
+    the round-1 fixes. Code now turns those into non-blocking findings."""
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {"match": {"role": "judge", "n": 1}, "steps": rule(("r1-1", "blocks"))},
+        {
+            "match": {"role": "coder", "n": 2},
+            "steps": [
+                {"commit": {"path": "hello.txt", "text": "hello, world\n", "message": "fix"}},
+                {"run": HANDOFF},
+            ],
+        },
+        {
+            "match": {"role": "reviewer", "n": 2},
+            "steps": review_with(finding(file="other.py", line=40, title="A brand new complaint")),
+        },
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.round) == ("merge-wait", 2)
+    assert [s["role"] for s in h.sessions()].count("judge") == 1  # no second judge session
+    new = [e for e in h.events("finding") if e["round"] == 2][0]
+    assert new["proposed"] is False and "new in a later round" in new["demoted"]
+
+
+def test_round_two_blocks_on_an_unfixed_finding_and_on_a_regression(h: Harness) -> None:
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {"match": {"role": "judge", "n": 1}, "steps": rule(("r1-1", "blocks"))},
+        {
+            "match": {"role": "coder", "n": 2},
+            "steps": [
+                {"commit": {"path": "extra.txt", "text": "one\ntwo\n", "message": "fix?"}},
+                {"run": HANDOFF},
+            ],
+        },
+        {
+            "match": {"role": "reviewer", "n": 2},
+            "steps": review_with(
+                finding(kind="unfixed", refers_to="r1-1", title="Still the wrong planet"),
+                finding(file="extra.txt", line=2, title="The fix broke line two"),
+            ),
+        },
+        {
+            "match": {"role": "judge", "n": 2},
+            "steps": rule(("r2-1", "blocks"), ("r2-2", "not_blocking")),
+        },
+    )
+    h.run(max_sessions=6)
+    round_two = {e["id"]: e for e in h.events("finding") if e["round"] == 2}
+    assert round_two["r2-1"]["proposed"] is True and round_two["r2-2"]["proposed"] is True
+    assert h.show(bead.id).loop == "returned"
+
+
+def test_a_bead_that_keeps_failing_review_is_parked_at_max_rounds(
+    repo: Path, fake_bd: Path, engines
+) -> None:
+    h = harness_with(repo, engines, "\n[review]\nmax_rounds = 1\n")
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer"}, "steps": review_with(finding())},
+        {"match": {"role": "judge"}, "steps": rule(("r1-1", "blocks"))},
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.assignee) == ("parked", "sam")
+    assert "still 1 blocking findings after 1 review rounds" in got.notes
+
+
+def test_a_reviewer_without_structured_output_submits_a_file(h: Harness) -> None:
+    bead = h.bead()
+    payload = json.dumps({**NO_FINDINGS, "findings": [finding(severity="P2")]})
+    review_plan(
+        h,
+        {
+            "match": {"role": "reviewer"},
+            "steps": [
+                {"write": {"path": "findings.json", "text": payload}},
+                {"run": ["forge", "findings", "submit", "findings.json"]},
+                {"result": {"text": "Submitted."}},
+            ],
+        },
+    )
+    h.run()
+    assert h.show(bead.id).loop == "merge-wait"
+    (run,) = [r for r in h.engines.runs() if r["cmd"][1] == "findings"]
+    assert run["code"] == 0 and "1 findings recorded" in run["out"]
+
+
+def test_a_review_with_no_usable_output_is_retried_once_then_parked(h: Harness) -> None:
+    bead = h.bead()
+    review_plan(h, {"match": {"role": "reviewer"}, "steps": [{"say": "Looks fine to me!"}]})
+    h.run()
+    got = h.show(bead.id)
+    assert (got.loop, got.assignee) == ("parked", "sam")
+    assert "Review not run: no usable findings in its output" in got.notes
+    assert [s["role"] for s in h.sessions()] == ["coder", "reviewer", "reviewer"]
+    assert any("review not run" in text for text, _ in h.notes)
+
+
+def test_a_dispute_lets_the_coder_hand_back_without_a_change_and_reaches_the_judge(
+    h: Harness,
+) -> None:
+    bead = h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {"match": {"role": "judge", "n": 1}, "steps": rule(("r1-1", "blocks"))},
+        {
+            "match": {"role": "coder", "n": 2},
+            "steps": [
+                {"run": ["forge", "dispute", "r1-1", "The bead says 'hello'; see line 3."]},
+                {"run": HANDOFF},
+            ],
+        },
+        {
+            "match": {"role": "reviewer", "n": 2},
+            "steps": review_with(finding(kind="unfixed", refers_to="r1-1")),
+        },
+        {"match": {"role": "judge", "n": 2}, "steps": rule(("r2-1", "not_blocking"))},
+    )
+    h.run()
+    assert h.show(bead.id).loop == "merge-wait"
+    judge_two = [c for c in h.engines.calls() if c["role"] == "judge"][1]["argv"][1]
+    assert "## The coder's disputes" in judge_two
+    assert "r1-1: The bead says 'hello'; see line 3." in judge_two
+    assert "## Precedents" in judge_two and "## The diff hunks the findings point at" in judge_two
+
+
+def test_the_reviewer_and_judge_run_on_their_routes_with_schemas(h: Harness) -> None:
+    h.bead()
+    review_plan(
+        h,
+        {"match": {"role": "reviewer"}, "steps": review_with(finding())},
+        {"match": {"role": "judge"}, "steps": rule(("r1-1", "not_blocking"))},
+    )
+    h.run()
+    calls = {c["role"]: c for c in h.engines.calls()}
+    reviewer, judge = calls["reviewer"]["argv"], calls["judge"]["argv"]
+    assert reviewer[reviewer.index("--model") + 1] == "claude-sonnet-5-5"
+    schema = json.loads(reviewer[reviewer.index("--json-schema") + 1])
+    assert "findings" in schema["properties"]
+    assert judge[judge.index("--model") + 1] == "claude-opus-5-5"
+    assert judge[judge.index("--effort") + 1] == "medium"
+    assert "rulings" in json.loads(judge[judge.index("--json-schema") + 1])["properties"]
+    assert calls["reviewer"]["cwd"] == str(h.project.cfg.reviewer_worktree().resolve())
+    assert git(Path(calls["reviewer"]["cwd"]), "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert calls["judge"]["env"]["BEADS_ACTOR"] == "Judge"

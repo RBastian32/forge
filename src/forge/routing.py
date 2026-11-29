@@ -1,0 +1,228 @@
+"""Choosing where a job runs: tier, routing table, overrides, limits, local.
+
+The route for a job comes from, in this order:
+
+1. ``forge.toml``'s routing table for the role and the bead's tier;
+2. a manual override the human set with ``forge route set`` (stored in
+   ``.forge/state/routes.json``), which replaces the table entry;
+3. a detour, when the chosen provider cannot be used right now: the local
+   model's PC is down, or the provider is at a usage limit. forge then uses a
+   configured fallback or waits, and always says so.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from forge.config import TIERS, Config, Route
+from forge.ratelimit import Limits, format_wait, provider_of
+from forge.records import read_json
+
+TIERED_ROLES = ("coder", "reviewer")
+SINGLE_ROLES = ("judge", "planner", "classifier", "integration")
+LOCAL_RECHECK = 60.0  # seconds a local health result is trusted
+
+
+@dataclass(frozen=True)
+class Choice:
+    """The route for one job, or the reason to wait."""
+
+    route: Route | None  # None: do not start; wait until ``wait_until``
+    source: str  # "config", "override", "fallback", "auto-swap", "local-down", "wait"
+    note: str = ""  # said once in the log and to the human when it is not plain config
+    wait_until: float | None = None
+    provider: str = ""
+    wanted: Route | None = None  # the route that would have been used without a detour
+
+
+def overrides_path(cfg: Config) -> Path:
+    return cfg.state_dir / "routes.json"
+
+
+def load_overrides(cfg: Config) -> dict[str, Route]:
+    data = read_json(overrides_path(cfg), {})
+    result: dict[str, Route] = {}
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if isinstance(value, dict):
+                try:
+                    result[key] = Route(
+                        **{k: v for k, v in value.items() if k in Route.__annotations__}
+                    )
+                except TypeError:
+                    continue
+    return result
+
+
+def table_route(cfg: Config, role: str, tier: str) -> Route:
+    """The route forge.toml gives a role at a tier."""
+    if role in TIERED_ROLES:
+        tiered = cfg.routing.tier(tier if tier in TIERS else "standard")
+        return tiered.coder if role == "coder" else tiered.reviewer
+    route: Route = getattr(cfg.routing, role)
+    return route
+
+
+def base_route(cfg: Config, role: str, tier: str) -> tuple[Route, str]:
+    """The table route or the human's override for it, and which it is."""
+    overrides = load_overrides(cfg)
+    for key in (f"{role}.{tier}", role):
+        if key in overrides:
+            wanted = overrides[key]
+            table = table_route(cfg, role, tier)
+            # An override names engine, model and effort; the review mode stays
+            # the tier's.
+            return Route(wanted.engine, wanted.model, wanted.effort, table.mode), "override"
+    return table_route(cfg, role, tier), "config"
+
+
+def local_health(cfg: Config, *, timeout: float = 3.0) -> tuple[bool, str]:
+    """Is the local endpoint up, and does it have the model?"""
+    base = cfg.local.base_url.rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/api/version", timeout=timeout) as resp:
+            if resp.status != 200:
+                return False, f"{base} answered {resp.status}"
+        with urllib.request.urlopen(f"{base}/api/tags", timeout=timeout) as resp:
+            tags: Any = json.loads(resp.read().decode() or "{}")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, f"{base} is not reachable ({getattr(exc, 'reason', exc)})"
+    names = {str(m.get("name", "")) for m in tags.get("models", []) if isinstance(m, dict)}
+    names |= {str(m.get("model", "")) for m in tags.get("models", []) if isinstance(m, dict)}
+    model = cfg.local.model
+    if model not in names and f"{model}:latest" not in names:
+        return False, f"the model {model} is not on the local server"
+    return True, "ok"
+
+
+class Router:
+    def __init__(
+        self,
+        cfg: Config,
+        limits: Limits,
+        *,
+        health: Callable[[Config], tuple[bool, str]] = local_health,
+        hot: Callable[[str], str] | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.cfg = cfg
+        self.limits = limits
+        self._health = health
+        self._hot = hot  # provider -> reason it is nearly full, or ""
+        self._clock = clock
+        self._local: tuple[float, bool, str] | None = None
+        self._connect_tried = 0.0
+
+    # ---- local ------------------------------------------------------------------
+    def local_ok(self) -> tuple[bool, str]:
+        now = self._clock()
+        if self._local is not None and now - self._local[0] < LOCAL_RECHECK:
+            return self._local[1], self._local[2]
+        ok, why = self._health(self.cfg)
+        command = self.cfg.local.connect_command.strip()
+        if not ok and command and now - self._connect_tried > 300:
+            # Try to bring the tunnel up, at most once every five minutes.
+            self._connect_tried = now
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(
+                    ["bash", "-c", command],
+                    timeout=30,
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    check=False,
+                )
+            ok, why = self._health(self.cfg)
+        self._local = (now, ok, why)
+        return ok, why
+
+    # ---- availability ----------------------------------------------------------
+    def _blocked(self, route: Route) -> tuple[str, float | None]:
+        """Why ``route`` cannot be used now ("" if it can), and until when."""
+        now = self._clock()
+        if route.engine == "claude-local":
+            ok, why = self.local_ok()
+            return ("" if ok else f"the local model is unavailable: {why}"), (
+                None if ok else now + LOCAL_RECHECK
+            )
+        provider = provider_of(route.engine)
+        entry = self.limits.active(provider, now)
+        if entry:
+            until = float(entry["until"])
+            return f"{provider} is at its usage limit for {format_wait(until - now)}", until
+        return "", None
+
+    def choose(self, role: str, tier: str = "standard") -> Choice:
+        cfg = self.cfg
+        wanted, source = base_route(cfg, role, tier)
+        provider = provider_of(wanted.engine)
+        reason, until = self._blocked(wanted)
+        if not reason:
+            hot = self._hot(provider) if self._hot and wanted.engine != "claude-local" else ""
+            if hot and cfg.rate_limits.on_limit == "fallback":
+                alt = self._fallback(role, exclude=provider)
+                if alt is not None:
+                    return Choice(
+                        alt,
+                        "auto-swap",
+                        f"{provider} is nearly full ({hot}); using {alt.label()} for the {role}",
+                        provider=provider_of(alt.engine),
+                        wanted=wanted,
+                    )
+            return Choice(wanted, source, provider=provider)
+
+        if wanted.engine == "claude-local":
+            if cfg.local.fallback == "cloud":
+                cloud = table_route(cfg, role, "standard")
+                if cloud.engine == "claude-local":
+                    cloud = Route(engine="claude", model="claude-sonnet-5-5", effort="medium")
+                cloud = Route(cloud.engine, cloud.model, cloud.effort, wanted.mode)
+                why2, until2 = self._blocked(cloud)
+                if not why2:
+                    return Choice(
+                        cloud,
+                        "local-down",
+                        f"{reason}; using {cloud.label()} instead",
+                        provider=provider_of(cloud.engine),
+                        wanted=wanted,
+                    )
+                reason, until, provider = why2, until2, provider_of(cloud.engine)
+                wanted_for_fallback = cloud
+            else:
+                return Choice(None, "wait", f"{reason}; waiting for it", until, provider, wanted)
+        else:
+            wanted_for_fallback = wanted
+
+        if cfg.rate_limits.on_limit == "fallback":
+            alt = self._fallback(role, exclude=provider)
+            if alt is not None:
+                alt = Route(alt.engine, alt.model, alt.effort, wanted_for_fallback.mode)
+                overridden = (
+                    " (this replaces your route override for now)" if source == "override" else ""
+                )
+                return Choice(
+                    alt,
+                    "fallback",
+                    f"{reason}; using {alt.label()} for the {role}{overridden}",
+                    provider=provider_of(alt.engine),
+                    wanted=wanted,
+                )
+        return Choice(None, "wait", f"{reason}; waiting", until, provider, wanted)
+
+    def _fallback(self, role: str, *, exclude: str) -> Route | None:
+        """The first configured fallback for ``role`` that can be used now."""
+        key = "reviewer" if role == "integration" else role
+        for alt in self.cfg.rate_limits.fallback.role(key):
+            if provider_of(alt.engine) == exclude:
+                continue
+            if not self._blocked(alt)[0]:
+                return alt
+        return None

@@ -142,6 +142,16 @@ def bd_project(cfg: Config, fake_bd: Path) -> Project:
     return Project.for_config(cfg, tracker=tracker)
 
 
+@pytest.fixture
+def fast_project(cfg: Config, fake_bd: Path) -> Project:
+    """Like ``bd_project``, but this process reads and writes the fake bd's
+    file directly; only the ``forge`` commands that sessions run go through
+    the fake binary. Same beads, far fewer processes."""
+    path = cfg.primary / ".beads" / "fake.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return Project.for_config(cfg, tracker=MemoryTracker(path=path, actor="forge"))
+
+
 def commit_file(cwd: Path, name: str, text: str, message: str = "work") -> str:
     (cwd / name).parent.mkdir(parents=True, exist_ok=True)
     (cwd / name).write_text(text)

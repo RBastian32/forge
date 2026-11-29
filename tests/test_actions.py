@@ -361,6 +361,35 @@ def test_a_transition_is_guarded_against_a_concurrent_change(project, bead) -> N
     from forge.beads import StaleGuard
 
     stale = project.tracker.show(bead.id)
-    project.tracker.update(bead.id, Update(assignee="Alice"))  # someone else moved it
+    # someone else moved it meanwhile
+    project.tracker.update(bead.id, Update(assignee="Alice", if_assignee="Ralph"))
     with pytest.raises(StaleGuard):
         actions.transition(project, stale, "park", "coder", reason="x")
+
+
+def test_a_decision_on_an_escalated_bead_becomes_a_precedent(project, bead, branch) -> None:
+    from forge import precedents
+
+    actions.handoff(project, bead.id, cwd=branch)
+    actions.transition(project, bead.id, "to-judge", "forge")
+    actions.transition(project, bead.id, "escalate", "forge", reason="is 24x12 supported?")
+    result = actions.decide(project, bead.id, "accept as is. 24x12 is not a supported size.")
+    assert result.data["precedent"] == (
+        f"- accept as is. 24x12 is not a supported size. ({bead.id})"
+    )
+    assert precedents.rules(project.cfg) == [
+        f"accept as is. 24x12 is not a supported size. ({bead.id})"
+    ]
+    (event,) = events(project, "decision")
+    assert event["was"] == "escalated" and event["precedent"]
+
+
+def test_a_rule_can_be_given_and_a_parked_bead_adds_none(project, bead) -> None:
+    from forge import precedents
+
+    actions.park(project, bead.id, "which unit?", role="coder")
+    actions.decide(project, bead.id, "use metres", outcome="fix")
+    assert precedents.rules(project.cfg) == []  # a design answer, not a ruling on findings
+    actions.park(project, bead.id, "again", role="forge")
+    actions.decide(project, bead.id, "fix it", outcome="fix", rule="Lengths are always in metres.")
+    assert precedents.rules(project.cfg) == [f"Lengths are always in metres. ({bead.id})"]

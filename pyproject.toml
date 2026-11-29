@@ -17,7 +17,12 @@ build-backend = "hatchling.build"
 packages = ["src/forge"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pytest-xdist>=3.8.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

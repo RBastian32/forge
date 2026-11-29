@@ -1,0 +1,319 @@
+"""The review flow: findings in, judge when something would block, outcome out.
+
+The dispatcher calls these after a reviewer or judge session; the ``forge
+findings`` and ``forge rulings`` commands call the same functions when an
+engine cannot return structured output and submits a file instead.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from forge import actions, findings, gitops, precedents
+from forge.api import Project, Result
+from forge.beads import LABEL_FOLLOW_UP, Bead, Update
+from forge.findings import Finding, FindingsError, Review
+from forge.records import read_json, write_json_atomic
+
+
+def current_round(bead: Bead) -> int:
+    return max(bead.round, 1)
+
+
+def submit_findings(
+    project: Project, bead_id: str, data: Any, *, reviewer: str = "", session: str = ""
+) -> Result:
+    """Validate and store a reviewer's findings for the bead's current round,
+    and apply the blocking policy. Does not move the bead."""
+    bead = project.tracker.show(bead_id)
+    if bead.loop not in ("review", "judge"):
+        return Result.fail(f"{bead_id} is in state '{bead.loop}', not in review.", 2)
+    round_no = current_round(bead)
+    try:
+        review = findings.parse(data, bead=bead_id, round_no=round_no)
+    except FindingsError as exc:
+        return Result.fail(f"The findings are not usable: {exc}", 2)
+    store = project.store
+    bead_dir = store.bead_dir(bead_id)
+    state = store.bead_state(bead_id)
+    review.head = str(state.get("head", ""))
+    review.base = actions.base_of(project, bead)
+    review.reviewer = reviewer
+    previous = findings.latest(bead_dir, before=round_no)
+    changed = None
+    if previous is not None and previous.head and review.head:
+        try:
+            changed = gitops.changed_lines(project.cfg.primary, previous.head, review.head)
+        except gitops.GitError:
+            changed = None
+    findings.apply_policy(review, previous, changed)
+    findings.save(bead_dir, review)
+    for f in review.findings:
+        store.event(
+            "finding",
+            bead=bead_id,
+            session=session or None,
+            round=round_no,
+            id=f.id,
+            severity=f.severity,
+            reported=f.reported_severity,
+            proposed=f.proposed,
+            where=f.where(),
+            title=f.title,
+            demoted=f.demoted or None,
+        )
+    store.wake()
+    proposed = len(review.proposed())
+    return Result(
+        True,
+        f"{len(review.findings)} findings recorded for {bead_id} round {round_no} "
+        f"({proposed} proposed as blocking). End the session.",
+        data={
+            "bead": bead_id,
+            "round": round_no,
+            "findings": len(review.findings),
+            "proposed": proposed,
+        },
+    )
+
+
+def conclude_review(project: Project, bead: Bead, *, session: str = "") -> str:
+    """Move a reviewed bead on: to the judge if anything would block, else pass.
+
+    Returns ``pass``, ``judge`` or ``missing`` (no findings were stored).
+    """
+    review = findings.load(project.store.bead_dir(bead.id), current_round(bead))
+    if review is None:
+        return "missing"
+    proposed = review.proposed()
+    counts = f"{len(review.findings)} findings, {len(proposed)} proposed as blocking"
+    if proposed:
+        actions.transition(project, bead, "to-judge", "forge", reason=counts + ".", session=session)
+        return "judge"
+    listed = len(review.findings)
+    reason = "No findings." if not listed else f"{listed} non-blocking findings."
+    _pass(project, bead, review, reason, session=session)
+    return "pass"
+
+
+def _pass(project: Project, bead: Bead, review: Review, reason: str, *, session: str) -> None:
+    head = str(project.store.bead_state(bead.id).get("head", ""))
+    actions.transition(project, bead, "pass", "forge", reason=reason, session=session)
+    patch = ""
+    if head:
+        try:
+            patch = gitops.patch_id(project.cfg.primary, actions.base_of(project, bead), head)
+        except gitops.GitError:
+            patch = ""
+    project.store.set_bead_state(bead.id, reviewed_head=head, reviewed_patch=patch)
+
+
+# ---- the judge -------------------------------------------------------------------
+
+
+def disputes(project: Project, bead_id: str) -> list[dict[str, Any]]:
+    data = read_json(project.store.bead_dir(bead_id) / "disputes.json", [])
+    return data if isinstance(data, list) else []
+
+
+def dispute(project: Project, bead_id: str, finding_id: str, why: str, *, actor: str) -> Result:
+    """The coder says a confirmed finding is wrong. The judge reads this when
+    the finding comes up again; no code change is needed to hand off."""
+    if not why.strip():
+        return Result.fail('Say why: forge dispute <finding-id> "<why, with the evidence>"', 2)
+    known = {f.id for r in findings.load_all(project.store.bead_dir(bead_id)) for f in r.findings}
+    if finding_id not in known:
+        listed = ", ".join(sorted(known)) or "none"
+        return Result.fail(f"{finding_id} is not a finding of {bead_id} (known: {listed}).", 2)
+    rows = disputes(project, bead_id)
+    rows.append({"finding": finding_id, "why": why.strip(), "by": actor})
+    write_json_atomic(project.store.bead_dir(bead_id) / "disputes.json", rows)
+    project.store.set_bead_state(bead_id, disputed=True)
+    project.tracker.update(bead_id, Update(note=f"{actor} disputes {finding_id}: {why.strip()}"))
+    return Result(True, f"Dispute recorded for {finding_id}.", data={"finding": finding_id})
+
+
+def judge_input(project: Project, bead: Bead, review: Review) -> str:
+    """Everything the judge rules from: findings, disputes, hunks, precedents."""
+    cfg = project.cfg
+    parts = ["## Findings to rule on", findings.render(review.proposed())]
+    relevant = {f.id for f in review.proposed()} | {f.refers_to for f in review.proposed()}
+    said = [d for d in disputes(project, bead.id) if d.get("finding") in relevant]
+    if said:
+        parts.append("## The coder's disputes")
+        parts += [f"- {d['finding']}: {d['why']}" for d in said]
+    decisions = project.store.bead_state(bead.id).get("decisions") or []
+    if decisions:
+        parts.append(f"## Earlier decisions by {cfg.project.human} on this bead")
+        parts += [f"- {d.get('text', '')}" for d in decisions[-3:]]
+    hunks: list[str] = []
+    seen: set[tuple[str, int]] = set()
+    if review.head:
+        for f in review.proposed():
+            key = (f.file, f.line // 40)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                hunk = gitops.hunks_near(cfg.primary, review.base, review.head, f.file, f.line)
+            except gitops.GitError:
+                hunk = ""
+            if hunk:
+                hunks.append(f"### {f.where()} ({f.id})\n```diff\n{hunk[:6000]}\n```")
+    if hunks:
+        parts.append("## The diff hunks the findings point at")
+        parts += hunks
+    rules = precedents.load(cfg)
+    parts.append("## Precedents")
+    parts.append(rules or "(none yet)")
+    return "\n\n".join(parts)
+
+
+def submit_rulings(project: Project, bead_id: str, data: Any, *, session: str = "") -> Result:
+    bead = project.tracker.show(bead_id)
+    if bead.loop != "judge":
+        return Result.fail(f"{bead_id} is in state '{bead.loop}', not with the judge.", 2)
+    bead_dir = project.store.bead_dir(bead_id)
+    review = findings.load(bead_dir, current_round(bead))
+    if review is None:
+        return Result.fail(f"{bead_id} has no findings for round {current_round(bead)}.", 2)
+    try:
+        findings.apply_rulings(review, data)
+    except FindingsError as exc:
+        return Result.fail(f"The rulings are not usable: {exc}", 2)
+    findings.save(bead_dir, review)
+    for f in review.proposed():
+        project.store.event(
+            "ruling",
+            bead=bead_id,
+            session=session or None,
+            round=review.round,
+            id=f.id,
+            ruling=f.ruling,
+            reason=f.ruling_reason,
+            title=f.title,
+        )
+    project.store.wake()
+    counts = {r: sum(1 for f in review.proposed() if f.ruling == r) for r in findings.RULINGS}
+    return Result(
+        True,
+        f"Rulings recorded for {bead_id}: " + ", ".join(f"{n} {r}" for r, n in counts.items() if n),
+        data={"bead": bead_id, **counts},
+    )
+
+
+def file_follow_up(project: Project, bead: Bead, finding: Finding) -> str:
+    """One finding as a new, unassigned bead. Returns its id."""
+    body = [finding.problem]
+    if finding.evidence:
+        body.append(f"Evidence: {finding.evidence}")
+    if finding.spec:
+        body.append(f"Spec: {finding.spec}")
+    body.append(
+        f"Follow-up from {bead.id} ({bead.title}), review round {finding.round}, "
+        f"finding {finding.id} at {finding.where()}."
+    )
+    new = project.tracker.create(
+        finding.title,
+        issue_type="task",
+        description="\n\n".join(body),
+        labels=[LABEL_FOLLOW_UP],
+        priority=min(bead.priority + 1, 4),
+    )
+    return new.id
+
+
+def follow_up(project: Project, bead_id: str, finding_id: str) -> Result:
+    """The one-step way to turn a non-blocking finding into a bead."""
+    bead = project.tracker.show(bead_id)
+    bead_dir = project.store.bead_dir(bead_id)
+    for review in findings.load_all(bead_dir):
+        finding = review.get(finding_id)
+        if finding is None:
+            continue
+        if finding.follow_up:
+            return Result.fail(f"{finding_id} already has a follow-up bead: {finding.follow_up}", 2)
+        finding.follow_up = file_follow_up(project, bead, finding)
+        findings.save(bead_dir, review)
+        project.tracker.update(
+            bead_id, Update(note=f"Follow-up {finding.follow_up} filed for {finding_id}.")
+        )
+        return Result(
+            True,
+            f"Filed {finding.follow_up} for {finding_id}: {finding.title}",
+            data={"created": finding.follow_up, "finding": finding_id},
+        )
+    return Result.fail(f"{finding_id} is not a finding of {bead_id}.", 2)
+
+
+def conclude_judge(project: Project, bead: Bead, *, session: str = "") -> str:
+    """Act on the judge's rulings.
+
+    Returns ``pass``, ``returned``, ``escalated``, ``parked`` or ``missing``
+    (the judge left no usable rulings).
+    """
+    cfg, store = project.cfg, project.store
+    bead_dir = store.bead_dir(bead.id)
+    review = findings.load(bead_dir, current_round(bead))
+    if review is None or not review.judged:
+        return "missing"
+    if cfg.review.auto_follow_up:
+        filed = False
+        for f in review.findings:
+            if f.ruling == "follow_up" and not f.follow_up:
+                f.follow_up = file_follow_up(project, bead, f)
+                filed = True
+        if filed:
+            findings.save(bead_dir, review)
+    blocks = review.blocking()
+    questions = [f for f in review.findings if f.ruling == "spec_question"]
+    if questions:
+        question = review.question or "; ".join(f"{f.title} ({f.ruling_reason})" for f in questions)
+        actions.transition(project, bead, "escalate", "forge", reason=question, session=session)
+        return "escalated"
+    if not blocks:
+        others = len(review.findings)
+        _pass(
+            project,
+            bead,
+            review,
+            f"The judge ruled no finding blocking ({others} non-blocking).",
+            session=session,
+        )
+        return "pass"
+    titles = "; ".join(f.one_line() for f in blocks)
+    rounds_used = bead.round - int(store.bead_state(bead.id).get("rounds_base", 0))
+    if rounds_used >= cfg.review.max_rounds:
+        actions.transition(
+            project,
+            bead,
+            "park",
+            "forge",
+            reason=f"still {len(blocks)} blocking findings after {rounds_used} review rounds: "
+            f"{titles}",
+            session=session,
+        )
+        return "parked"
+    actions.transition(
+        project,
+        bead,
+        "return",
+        "forge",
+        reason=f"{len(blocks)} blocking findings: {titles}",
+        session=session,
+    )
+    store.set_bead_state(bead.id, disputed=False)
+    actions.promote(project, project.tracker.show(bead.id), f"review round {review.round} failed")
+    return "returned"
+
+
+def findings_list(project: Project, bead_id: str) -> Result:
+    """The non-blocking findings of a bead: what the human sees at merge."""
+    items = findings.non_blocking_list(project.store.bead_dir(bead_id))
+    if not items:
+        return Result(True, f"{bead_id}: no open non-blocking findings.", data={"findings": []})
+    text = (
+        f"{bead_id}: {len(items)} non-blocking findings. "
+        f"Turn one into a bead with: forge followup {bead_id} <id>\n" + findings.render(items)
+    )
+    return Result(True, text, data={"findings": [f.__dict__ for f in items]})

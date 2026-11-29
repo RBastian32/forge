@@ -502,12 +502,16 @@ def decide(
     *,
     outcome: str | None = None,
     via: str = "",
+    rule: str = "",
 ) -> Result:
     """Record the human's decision on an escalated or parked bead and route it.
 
     ``outcome``: "accept" sends the work to merge as it is, "fix" sends it to
     the coder with the decision in the brief, "review" restarts the review.
     When not given, it is read from the first words of the text.
+
+    A decision on an escalated bead is a ruling on review findings, so it is
+    added to the precedents the judge reads: ``rule`` if given, else the text.
     """
     if not text.strip():
         return Result.fail("The decision is empty.", 2)
@@ -547,6 +551,11 @@ def decide(
         no_progress=0,
         crashes=0,
     )
+    precedent = ""
+    if rule.strip() or state_of(bead) == "escalated":
+        from forge import precedents
+
+        precedent = precedents.append(cfg, rule.strip() or text, bead=bead_id)
     store.event(
         "decision",
         bead=bead_id,
@@ -554,11 +563,18 @@ def decide(
         text=text.strip(),
         via=via or None,
         round=bead.round,
+        was=state_of(bead),
+        precedent=precedent or None,
     )
     return Result(
         True,
         f"{bead_id}: decision recorded ({outcome}); now {planned.target}, with {planned.assignee}.",
-        data={"bead": bead_id, "outcome": outcome, "state": planned.target},
+        data={
+            "bead": bead_id,
+            "outcome": outcome,
+            "state": planned.target,
+            "precedent": precedent,
+        },
     )
 
 

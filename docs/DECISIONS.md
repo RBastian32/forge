@@ -36,7 +36,7 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D14. The prompt is: session brief, role prompt, project facts.** The brief includes the bead's spec, so a session does not spend turns on `bd show`, `bd state`, `git status` or working out which branch it is on. Role prompts are under 6 KB and describe good work, boundaries and the few `forge` commands; a test enforces the size.
 
-**D15. Claude Code sessions do not load the project's hooks or run `bd prime`.** forge passes its own settings with `--settings` and `--setting-sources user`, so a project `SessionStart` hook that prints the bd workflow (which contradicts "change state only through forge") does not run. `CLAUDE.md` still loads; its interactive section tells a forge-started session to skip it.
+**D15. Claude Code sessions do not load the project's hooks or run `bd prime`.** forge passes its own settings with `--settings` and `--setting-sources user`, and those settings set `disableAllHooks`, so a `SessionStart` hook that prints the bd workflow (which contradicts "change state only through forge", and cost turns in every old session) does not run. `CLAUDE.md` still loads; its interactive section tells a forge-started session to skip it.
 
 ## Safety
 
@@ -64,7 +64,7 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D25. Round 2 failures go to a stronger coder, not to the human.** loop-engineering escalated every failed round 2 (21 of 54 beads). In forge a failed round promotes the tier and returns the bead; only a spec question, or a bead that still fails at `max_rounds` (default 3), reaches the human.
 
-**D26. Human decisions become precedents.** `forge decide <bead> "<text>"` (or a Telegram reply) writes the "Decision from <human>" note, routes the bead, and appends a short rule to `.forge/precedents.md`. The rule is the `--rule` text if given; otherwise forge asks the cheap classifier model to compress the decision into one line, and falls back to the decision text itself. The judge reads the whole file. forge does not commit the file; the merge preconditions ignore `.forge/` the way they ignore `.beads/`.
+**D26. Human decisions become precedents.** `forge decide <bead> "<text>"` (or a Telegram reply) writes the "Decision from <human>" note, routes the bead, and, when the bead was escalated (so the decision is a ruling on review findings), appends one line to `.forge/precedents.md`: the `--rule` text if given, otherwise the decision text itself, cut at a sentence end. The first design asked a cheap model to compress the decision into a rule; that was dropped, because it made a human command slow and dependent on a model, and the human can reword the file at any time. The judge reads the whole file. forge does not commit the file; the merge preconditions ignore `.forge/` the way they ignore `.beads/`. `forge precedents seed` writes ten general rules drawn from the 38 decisions in the evidence.
 
 **D27. Reviewer output is read from three places, in order:** a findings file submitted with `forge findings submit`, the `structured_output` of the result event (Claude `--json-schema`, agy `--json-schema`), or a fenced JSON block in the final message (for `codex exec review`, which returns prose). If none parses, the review "did not run": one retry, then the bead is parked with a "Review not run" note.
 

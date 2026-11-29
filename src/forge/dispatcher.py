@@ -1,0 +1,1012 @@
+"""``forge run``: the one long-running process that owns a project.
+
+It reads the bead states, decides the next job for each free slot, starts a
+session for it in the right worktree, and applies the outcome. Everything a
+session used to spend turns on (which bead, which branch, what happened last
+time, the cost note, the handoff bookkeeping) is done here in code.
+
+The loop keeps nothing only in memory: beads are in bd, everything else is in
+``.forge/state``, and ``run.json`` says what is running right now.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import os
+import queue
+import signal
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from forge import actions, brief, engines, findings, gitops, ratelimit, review, sandbox
+from forge.api import Project
+from forge.beads import Bead, StaleGuard, TrackerBusy, TrackerError, Update, sort_key
+from forge.config import TIERS, Route, parse_duration
+from forge.engines.base import SessionSpec
+from forge.events import Event
+from forge.gate import run_gate
+from forge.ratelimit import Limits, format_wait, provider_of
+from forge.records import now_iso, write_json_atomic
+from forge.routing import Choice, Router
+from forge.runner import SessionResult, run_session
+from forge.states import NEW, InvalidTransition, state_of
+
+# Finish work in flight before starting new work: rulings, then reviews, then
+# fixes, then continuing, then new beads. Within a rank, bd priority decides.
+RANK = {"judge": 0, "review": 1, "returned": 2, "rebase": 2, "coding": 3, "blocked": 4, NEW: 4}
+NO_PROGRESS_BEFORE_PROMOTION = 2
+REVIEW_RETRIES = 1
+
+TIER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["tier", "reason"],
+    "additionalProperties": False,
+    "properties": {
+        "tier": {"type": "string", "enum": list(TIERS)},
+        "reason": {"type": "string"},
+    },
+}
+
+
+@dataclass
+class Job:
+    kind: str  # "code", "review", "judge" or "classify"
+    role: str
+    bead: Bead
+    tier: str
+    slot: str = ""
+    worktree: Path | None = None
+    choice: Choice | None = None
+    session_id: str = ""
+    started: float = 0.0
+    pgid: int = 0
+    state_before: str = ""
+    tier_before: str = ""
+
+    @property
+    def route(self) -> Route:
+        assert self.choice is not None and self.choice.route is not None
+        return self.choice.route
+
+
+class AlreadyRunning(Exception):
+    pass
+
+
+class PrepareError(Exception):
+    """A session cannot be started for this bead as things stand."""
+
+
+class Dispatcher:
+    def __init__(
+        self,
+        project: Project,
+        *,
+        notify: Callable[..., None] | None = None,
+        log: Callable[[str], None] | None = None,
+        clock: Callable[[], float] = time.time,
+        router: Router | None = None,
+    ) -> None:
+        self.project = project
+        self.cfg = project.cfg
+        self.tracker = project.tracker
+        self.store = project.store
+        self.clock = clock
+        self._notify = notify
+        self._log = log or (lambda text: print(text, flush=True))
+        self.limits = Limits(self.cfg.state_dir / "limits.json")
+        self.router = router or Router(self.cfg, self.limits, clock=clock)
+        self.stop = threading.Event()
+        self.running: dict[str, Job] = {}  # by slot
+        self.done: queue.Queue[tuple[Job, SessionResult | BaseException]] = queue.Queue()
+        self._said: dict[str, float] = {}
+        self._counter = 0
+        self._next_wake: float | None = None
+        self._tokens: tuple[float, float] = (0.0, 0.0)
+        self._bd_down = False
+        self._lock_fh: Any = None
+        self.sessions_started = 0
+        self.session_cap = 0  # 0: no cap on the number of sessions to start
+        self.started_at = clock()
+
+    # ---- talking ---------------------------------------------------------------
+    def log(self, text: str) -> None:
+        self._log(f"{time.strftime('%H:%M:%S', time.localtime(self.clock()))} {text}")
+
+    def say_once(self, key: str, text: str, *, every: float = 1800.0) -> bool:
+        """Log ``text`` unless the same thing was said recently."""
+        now = self.clock()
+        if now - self._said.get(key, -1e12) < every:
+            return False
+        self._said[key] = now
+        self.log(text)
+        return True
+
+    def notify(self, text: str, *, sound: bool = False, bead: str = "") -> None:
+        """One message to the human (Telegram when configured). Never raises."""
+        self.store.event("notice", text=text, bead=bead or None, sound=sound or None)
+        if self._notify is not None:
+            with contextlib.suppress(Exception):
+                self._notify(text, sound=sound, bead=bead)
+
+    # ---- the loop ----------------------------------------------------------------
+    def acquire_lock(self) -> None:
+        self.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        path = self.cfg.state_dir / "run.lock"
+        fh = path.open("a+")
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.seek(0)
+            pid = fh.read().strip() or "?"
+            fh.close()
+            raise AlreadyRunning(
+                f"forge run is already running for {self.cfg.project.name} (pid {pid})."
+            ) from None
+        fh.seek(0)
+        fh.truncate()
+        fh.write(str(os.getpid()))
+        fh.flush()
+        self._lock_fh = fh
+
+    def install_signals(self) -> None:
+        def handler(signum: int, frame: Any) -> None:
+            if self.stop.is_set():
+                raise KeyboardInterrupt
+            self.log(f"stopping (signal {signum}); interrupting running sessions")
+            self.stop.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, handler)
+
+    def run(self, *, once: bool = False, max_sessions: int = 0) -> int:
+        """Run until stopped. ``once``: return when there is nothing left to
+        start and nothing running (used by tests and for a single pass)."""
+        self.acquire_lock()
+        sandbox.ensure_shim(self.cfg.state_dir)
+        self.log(self.startup_line())
+        try:
+            self.session_cap = max_sessions
+            while not self.stop.is_set():
+                did = self.tick()
+                if did:
+                    continue
+                if once and not self.running:
+                    break
+                self.wait()
+        finally:
+            self.shutdown()
+        return 130 if self.stop.is_set() else 0
+
+    def startup_line(self) -> str:
+        cfg = self.cfg
+        ship = f"pr as {cfg.ship.github_account}" if cfg.ship.mode == "pr" else "local"
+        return (
+            f"forge run: {cfg.project.name} ({cfg.primary}); ship {ship}; "
+            f"{cfg.slots.coder} coder slots; session limit {cfg.session.timeout}"
+        )
+
+    def shutdown(self) -> None:
+        if self.running:
+            self.stop.set()
+            deadline = time.time() + 30
+            while self.running and time.time() < deadline:
+                try:
+                    job, result = self.done.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                self._finish_safely(job, result)
+        self.write_run_state(stopped=True)
+        if self._lock_fh is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(self._lock_fh, fcntl.LOCK_UN)
+                self._lock_fh.close()
+            self._lock_fh = None
+
+    def wait(self) -> None:
+        """Sleep until something may have changed: a session ended, a forge
+        command or bd touched its files, a limit ran out, or the slow poll."""
+        check = max(parse_duration(self.cfg.dispatch.wake_check), 0.05)
+        poll = parse_duration(self.cfg.dispatch.poll)
+        deadline = self.clock() + poll
+        if self._next_wake is not None:
+            deadline = min(deadline, self._next_wake)
+        while not self.stop.is_set():
+            try:
+                item = self.done.get(timeout=check)
+            except queue.Empty:
+                pass
+            else:
+                self.done.put(item)
+                return
+            if self.clock() >= deadline:
+                return
+            if self._current_tokens() != self._tokens:
+                return
+
+    def _current_tokens(self) -> tuple[float, float]:
+        try:
+            return (self.store.wake_token(), self.tracker.change_token())
+        except Exception:  # noqa: BLE001 - a stat failure must not stop the loop
+            return self._tokens
+
+    def tick(self, *, allow_start: bool = True) -> int:
+        """One pass: collect finished sessions, do code-only steps, start jobs.
+        Returns how many things happened."""
+        did = self.reap()
+        try:
+            beads = self.tracker.list()
+            ready = self.tracker.ready_ids()
+        except TrackerBusy as exc:
+            if not self._bd_down:
+                self.log(f"bd is unavailable ({exc}); waiting, not treating it as no work")
+            self._bd_down = True
+            return did
+        except TrackerError as exc:
+            self.say_once("bd-error", f"bd error: {exc}")
+            return did
+        self._bd_down = False
+        self._tokens = self._current_tokens()
+        self._next_wake = None
+        try:
+            moved = self.housekeeping(beads, ready)
+        except (TrackerError, gitops.GitError) as exc:
+            self.say_once(f"housekeeping:{exc}", f"error in a code step: {exc}")
+            moved = 0
+        if moved:
+            return did + moved
+        if allow_start and not self.stop.is_set():
+            did += self.schedule(beads, ready)
+        self.write_run_state()
+        return did
+
+    # ---- code-only steps -----------------------------------------------------------
+    def housekeeping(self, beads: list[Bead], ready: set[str]) -> int:
+        """Transitions that need no session. Later milestones add the merge
+        queue and the rebase check here."""
+        moved = 0
+        busy = {job.bead.id for job in self.running.values()}
+        for bead in beads:
+            if bead.id in busy:
+                continue
+            state = state_of(bead)
+            role = self.cfg.role_of(bead.assignee)
+            try:
+                if state in ("parked", "escalated") and role == "coder":
+                    # The human answered in a note and reassigned with bd, the
+                    # way loop-engineering worked.
+                    actions.transition(
+                        self.project, bead, "resume", "forge", reason="reassigned by the human"
+                    )
+                    self.store.set_bead_state(
+                        bead.id, rounds_base=bead.round, crashes=0, no_progress=0, gate_failures=0
+                    )
+                    moved += 1
+                elif state in ("parked", "escalated") and role == "reviewer":
+                    actions.transition(
+                        self.project, bead, "rereview", "forge", reason="reassigned by the human"
+                    )
+                    self.store.set_bead_state(bead.id, review_misses=0, crashes=0)
+                    moved += 1
+                else:
+                    moved += self.code_step(bead, state)
+            except (InvalidTransition, StaleGuard) as exc:
+                self.say_once(f"move:{bead.id}", f"{bead.id}: {exc}")
+        return moved
+
+    def code_step(self, bead: Bead, state: str) -> int:
+        """Hook for states handled entirely in code (merge queue, rebase check)."""
+        return 0
+
+    # ---- choosing jobs ---------------------------------------------------------------
+    def job_for(self, bead: Bead, ready: set[str]) -> Job | None:
+        state = state_of(bead)
+        role = self.cfg.role_of(bead.assignee)
+        tier = actions.tier_of(bead)
+        if bead.is_epic:
+            return None
+        if state in (NEW, "blocked"):
+            if role == "coder" and bead.status == "open" and bead.id in ready:
+                return Job("code", "coder", bead, tier)
+            return None
+        if state in ("coding", "returned", "rebase") and role == "coder":
+            return Job("code", "coder", bead, tier)
+        if state == "review" and role == "reviewer":
+            return Job("review", "reviewer", bead, tier)
+        if state == "judge":
+            return Job("judge", "judge", bead, tier)
+        return None
+
+    def free_slot(self, job: Job) -> str | None:
+        if job.kind == "code":
+            names = [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
+            free = [n for n in names if n not in self.running]
+            previous = self.store.bead_state(job.bead.id).get("slot")
+            if previous in free:
+                return str(previous)
+            # Prefer a slot no other waiting bead was last using.
+            return free[0] if free else None
+        name = "review" if job.kind in ("review", "judge") else "aux"
+        return None if name in self.running else name
+
+    def slot_path(self, slot: str) -> Path:
+        if slot.startswith("coder-"):
+            return self.cfg.coder_worktrees()[int(slot.split("-")[1]) - 1]
+        return self.cfg.reviewer_worktree()
+
+    def schedule(self, beads: list[Bead], ready: set[str]) -> int:
+        busy = {job.bead.id for job in self.running.values()}
+        jobs = [j for b in beads if b.id not in busy and (j := self.job_for(b, ready))]
+        jobs.sort(key=lambda j: (RANK.get(state_of(j.bead), 9), sort_key(j.bead)))
+        started = 0
+        for job in jobs:
+            if self.session_cap and self.sessions_started >= self.session_cap:
+                break
+            slot = self.free_slot(job)
+            if slot is None:
+                continue
+            choice = self.router.choose(job.role, job.tier)
+            if choice.route is None:
+                self._waiting(job, choice)
+                continue
+            if choice.note and self.say_once(f"route:{job.role}:{choice.note}", choice.note):
+                self.notify(choice.note)
+            job.slot, job.choice = slot, choice
+            if self.start(job):
+                started += 1
+        return started
+
+    def _waiting(self, job: Job, choice: Choice) -> None:
+        until = choice.wait_until
+        if until is not None:
+            self._next_wake = until if self._next_wake is None else min(self._next_wake, until)
+        clock = time.strftime("%H:%M", time.localtime(until)) if until else "?"
+        self.say_once(
+            f"wait:{choice.provider}:{clock}",
+            f"waiting  {job.bead.id} ({job.role}): {choice.note}"
+            + (f" (until {clock})" if until else ""),
+        )
+
+    # ---- starting a session -----------------------------------------------------------
+    def new_session_id(self, job: Job) -> str:
+        self._counter += 1
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.clock()))
+        return f"{stamp}-{self._counter:03d}-{job.role}-{job.bead.id}"
+
+    def start(self, job: Job) -> bool:
+        cfg = self.cfg
+        job.session_id = self.new_session_id(job)
+        try:
+            ctx = self.prepare(job)
+        except (
+            gitops.GitError,
+            TrackerError,
+            InvalidTransition,
+            StaleGuard,
+            OSError,
+            PrepareError,
+        ) as exc:
+            self.say_once(f"prepare:{job.bead.id}", f"cannot start {job.bead.id}: {exc}")
+            self._prepare_failed(job, str(exc))
+            return False
+        assert job.worktree is not None
+        # After prepare(): claiming a new bead already moved it to "coding".
+        job.state_before = state_of(job.bead)
+        job.tier_before = job.tier
+        engine = engines.get(job.route.engine)
+        budget = cfg.budget.role(job.role)
+        schema = {
+            "review": findings.REVIEW_SCHEMA,
+            "judge": findings.RULINGS_SCHEMA,
+            "classify": TIER_SCHEMA,
+        }.get(job.kind)
+        spec = SessionSpec(
+            session_id=job.session_id,
+            role=job.role,
+            bead=job.bead.id,
+            prompt=brief.build(self.project, job.bead, ctx),
+            route=job.route,
+            cwd=job.worktree,
+            cfg=cfg,
+            work_dir=cfg.state_dir / "sessions" / job.session_id,
+            max_turns=budget.max_turns,
+            max_usd=budget.max_usd,
+            schema=schema,
+            review_base=actions.base_of(self.project, job.bead) if job.kind == "review" else "",
+        )
+        launch = engine.launch(spec)
+        env = sandbox.session_env(
+            cfg,
+            role=job.role,
+            bead=job.bead.id,
+            session_id=job.session_id,
+            worktree=job.worktree,
+            shim_dir=sandbox.ensure_shim(cfg.state_dir),
+        )
+        header = {
+            "engine": job.route.engine,
+            "model": job.route.model,
+            "effort": job.route.effort,
+            "label": job.route.label(),
+            "role": job.role,
+            "agent": cfg.agent_name(job.role),
+            "bead": job.bead.id,
+            "title": job.bead.title,
+            "tier": job.tier,
+            "round": job.bead.round,
+            "slot": job.slot,
+            "cwd": str(job.worktree),
+            "kind": job.kind,
+        }
+        log_path = cfg.logs_dir / f"{job.session_id}.jsonl"
+        job.started = self.clock()
+        self.running[job.slot] = job
+        self.sessions_started += 1
+        self.store.event(
+            "session_started",
+            session=job.session_id,
+            bead=job.bead.id,
+            role=job.role,
+            kind=job.kind,
+            tier=job.tier,
+            slot=job.slot,
+            engine=job.route.engine,
+            model=job.route.model,
+            effort=job.route.effort,
+            label=job.route.label(),
+            route_source=job.choice.source if job.choice else None,
+            log=str(log_path),
+        )
+        self.log(
+            f"start    {job.slot:<8} {job.bead.id} {job.kind:<6} {job.route.label()}"
+            f"{' @' + job.route.effort if job.route.effort else ''} (tier {job.tier})"
+        )
+        self.write_run_state()
+
+        def target() -> None:
+            try:
+                outcome: SessionResult | BaseException = run_session(
+                    engine,
+                    launch,
+                    session_id=job.session_id,
+                    cwd=job.worktree or cfg.primary,
+                    env=env,
+                    log_path=log_path,
+                    header=header,
+                    timeout=cfg.session_timeout(job.route.engine),
+                    kill_grace=parse_duration(cfg.session.kill_grace),
+                    keep_awake=cfg.session.keep_awake,
+                    on_event=lambda event: self.on_event(job, event),
+                    on_start=lambda pgid: setattr(job, "pgid", pgid),
+                    stop=self.stop,
+                )
+            except BaseException as exc:  # noqa: BLE001 - reported by the main loop
+                outcome = exc
+            self.done.put((job, outcome))
+
+        threading.Thread(target=target, name=job.session_id, daemon=True).start()
+        return True
+
+    def _prepare_failed(self, job: Job, why: str) -> None:
+        """A bead whose session cannot even be prepared, three times running,
+        goes to the human instead of being retried forever."""
+        count = int(self.store.bead_state(job.bead.id).get("prepare_failures", 0)) + 1
+        self.store.set_bead_state(job.bead.id, prepare_failures=count)
+        if count < self.cfg.session.max_failures:
+            return
+        self.store.set_bead_state(job.bead.id, prepare_failures=0)
+        with contextlib.suppress(InvalidTransition, TrackerError):
+            bead = self.tracker.show(job.bead.id)
+            actions.transition(
+                self.project,
+                bead,
+                "park",
+                "forge",
+                reason=f"forge could not start a session: {why}",
+            )
+            self.notify(
+                f"{bead.id} parked: forge could not start a session ({why})",
+                sound=True,
+                bead=bead.id,
+            )
+
+    def on_event(self, job: Job, event: Event) -> None:
+        """Called from the session's reader thread for every parsed event."""
+        if event.kind == "tool":
+            self.store.event(
+                "tool_call",
+                session=job.session_id,
+                bead=job.bead.id,
+                role=job.role,
+                tool=event.tool,
+                detail=event.detail,
+            )
+        elif event.kind == "text" and event.detail.strip():
+            text = " ".join(event.detail.split())
+            self.store.event(
+                "message", session=job.session_id, bead=job.bead.id, role=job.role, text=text[:400]
+            )
+
+    # ---- preparing worktrees ---------------------------------------------------------
+    def prepare(self, job: Job) -> brief.Context:
+        if job.kind == "code":
+            return self.prepare_code(job)
+        return self.prepare_review(job)
+
+    def ensure_worktree(self, path: Path, ref: str) -> None:
+        if gitops.ensure_worktree(self.cfg.primary, path, ref):
+            self.log(f"created worktree {path}")
+            setup = self.cfg.project.setup.strip()
+            if setup:
+                result = run_gate(
+                    setup, path, timeout=parse_duration(self.cfg.project.gate_timeout)
+                )
+                if not result.passed:
+                    self.log(f"setup command failed in {path}: {result.summary()}")
+
+    def save_stray_work(self, worktree: Path) -> None:
+        """Commit whatever an earlier session left uncommitted, on its own
+        branch, before the worktree is switched to another bead."""
+        if not gitops.dirty_files(worktree, untracked=True):
+            return
+        branch = gitops.current_branch(worktree)
+        if branch == "HEAD":
+            gitops.git(worktree, "reset", "--quiet", "--hard")
+            gitops.git(worktree, "clean", "-fdq")
+            return
+        gitops.git(worktree, "add", "-A")
+        gitops.git(
+            worktree,
+            "-c",
+            "user.name=forge",
+            "-c",
+            "user.email=forge@localhost",
+            "commit",
+            "--quiet",
+            "--no-verify",
+            "-m",
+            "wip: uncommitted work saved by forge before the worktree was reused",
+        )
+        self.log(f"saved uncommitted work on {branch} before reusing {worktree.name}")
+
+    def prepare_code(self, job: Job) -> brief.Context:
+        cfg, bead = self.cfg, job.bead
+        base = actions.base_of(self.project, bead)
+        worktree = self.slot_path(job.slot)
+        self.ensure_worktree(worktree, base)
+        saved = self.store.bead_state(bead.id)
+        branch = (
+            bead.metadata.get("forge.branch")
+            or saved.get("branch")
+            or gitops.find_branch(cfg.primary, bead.id)
+            or gitops.branch_name(bead.id, bead.title)
+        )
+        current = gitops.current_branch(worktree)
+        if current != branch:
+            self.save_stray_work(worktree)
+            for other in gitops.worktrees(cfg.primary):
+                # A branch can be checked out in one worktree only.
+                if other.branch == branch and other.path != worktree.resolve():
+                    self.save_stray_work(other.path)
+                    gitops.checkout_detached(other.path, "HEAD")
+            gitops.checkout_branch(worktree, branch, create_from=base)
+        if state_of(bead) in (NEW, "blocked"):
+            actions.transition(self.project, bead, "claim", "forge", session=job.session_id)
+            job.bead = self.tracker.show(bead.id)
+        self.store.set_bead_state(bead.id, slot=job.slot, branch=branch, prepare_failures=0)
+        job.worktree = worktree
+        note = str(saved.get("session_note") or "")
+        if saved.get("session_note"):
+            self.store.set_bead_state(bead.id, session_note=None)
+        return brief.Context(
+            role="coder",
+            tier=job.tier,
+            route=job.route,
+            worktree=worktree,
+            branch=branch,
+            base=base,
+            session_note=note,
+            dirty=bool(gitops.dirty_files(worktree, untracked=True)),
+        )
+
+    def prepare_review(self, job: Job) -> brief.Context:
+        cfg, bead = self.cfg, job.bead
+        base = actions.base_of(self.project, bead)
+        worktree = cfg.reviewer_worktree()
+        self.ensure_worktree(worktree, base)
+        saved = self.store.bead_state(bead.id)
+        head = str(saved.get("head") or "")
+        branch = bead.metadata.get("forge.branch") or str(saved.get("branch") or "")
+        if not head and branch:
+            head = gitops.head(cfg.primary, branch)
+            self.store.set_bead_state(bead.id, head=head)
+        if not head:
+            raise PrepareError(f"{bead.id} has no handed-off commit to review")
+        gitops.git(worktree, "checkout", "--quiet", "--force", "--detach", head)
+        gitops.git(worktree, "clean", "-fdq")
+        if job.kind == "review" and not saved.get(f"review_started_r{bead.round}"):
+            self.tracker.update(bead.id, Update(note=f"Review round {bead.round} started"))
+            self.store.set_bead_state(bead.id, **{f"review_started_r{bead.round}": True})
+        self.store.set_bead_state(bead.id, prepare_failures=0)
+        job.worktree = worktree
+        return brief.Context(
+            role=job.role,
+            tier=job.tier,
+            route=job.route,
+            worktree=worktree,
+            branch=branch,
+            base=base,
+        )
+
+    # ---- finishing a session -----------------------------------------------------------
+    def reap(self) -> int:
+        count = 0
+        while True:
+            try:
+                job, result = self.done.get_nowait()
+            except queue.Empty:
+                return count
+            self._finish_safely(job, result)
+            count += 1
+
+    def _finish_safely(self, job: Job, result: SessionResult | BaseException) -> None:
+        self.running.pop(job.slot, None)
+        try:
+            if isinstance(result, BaseException):
+                self.log(
+                    f"error    {job.slot:<8} {job.bead.id} the session runner failed: {result!r}"
+                )
+                self.count_failure(job, f"the session runner failed: {result!r}", crashed=True)
+            else:
+                self.finish(job, result)
+        except Exception as exc:  # noqa: BLE001 - one bad bead must not stop the loop
+            self.log(f"error    after {job.session_id}: {exc!r}")
+            self.store.event(
+                "notice",
+                bead=job.bead.id,
+                session=job.session_id,
+                text=f"error while handling the session's outcome: {exc!r}",
+            )
+        self.write_run_state()
+
+    def finish(self, job: Job, result: SessionResult) -> None:
+        cfg = self.cfg
+        totals = result.totals
+        provider = provider_of(job.route.engine)
+        limit = ratelimit.detect(totals, self.clock())
+        if limit is not None:
+            entry = self.limits.mark(provider, limit, self.clock())
+            until = float(entry["until"])
+            self.store.event(
+                "rate_limit",
+                provider=provider,
+                until=until,
+                bead=job.bead.id,
+                session=job.session_id,
+                message=limit.message,
+                window=limit.window or None,
+                counted_as_session=not ratelimit.only_a_limit(totals),
+            )
+            clock = time.strftime("%H:%M", time.localtime(until))
+            wait = format_wait(until - self.clock())
+            self.log(f"limit    {provider} is at its usage limit until {clock} ({wait})")
+            if entry["new"]:
+                plan = (
+                    "forge will use the fallback routes meanwhile"
+                    if cfg.rate_limits.on_limit == "fallback"
+                    and cfg.rate_limits.fallback.role(job.role)
+                    else "forge is waiting"
+                )
+                self.notify(f"{provider} usage limit reached; resets {clock} (in {wait}). {plan}.")
+            if ratelimit.only_a_limit(totals):
+                # Not a session: no cost record, no bead note, no failure count.
+                with contextlib.suppress(OSError):
+                    result.log_path.rename(result.log_path.with_suffix(".limit.jsonl"))
+                return
+        self.record(job, result, limited=limit is not None)
+        if result.interrupted:
+            return
+        bead = self.tracker.show(job.bead.id)
+        if job.kind == "code":
+            self.after_code(job, result, bead, limited=limit is not None)
+        elif job.kind == "review":
+            self.after_review(job, result, bead, limited=limit is not None)
+        elif job.kind == "judge":
+            self.after_judge(job, result, bead, limited=limit is not None)
+
+    def outcome_of(self, result: SessionResult, limited: bool) -> str:
+        if result.interrupted:
+            return "interrupted"
+        if result.timed_out:
+            return "timeout"
+        if limited:
+            return "limit"
+        if result.totals.subtype == "error_max_turns":
+            return "max_turns"
+        if result.totals.subtype == "error_max_budget_usd":
+            return "budget"
+        if result.crashed or result.totals.is_error:
+            return "crash"
+        return "ok"
+
+    def record(self, job: Job, result: SessionResult, *, limited: bool) -> None:
+        """One cost record and one bead note per real session."""
+        cfg, totals = self.cfg, result.totals
+        engine = engines.get(job.route.engine)
+        cost, cost_kind = engine.cost(totals, job.route, cfg)
+        outcome = self.outcome_of(result, limited)
+        row = {
+            "session": job.session_id,
+            "bead": job.bead.id,
+            "role": job.role,
+            "kind": job.kind,
+            "agent": cfg.agent_name(job.role),
+            "tier": job.tier,
+            "round": job.bead.round,
+            "slot": job.slot,
+            "engine": job.route.engine,
+            "model": totals.model or job.route.model,
+            "effort": job.route.effort,
+            "label": job.route.label(),
+            "route_source": job.choice.source if job.choice else "config",
+            "started": now_iso(result.started),
+            "ended": now_iso(result.ended),
+            "wall_seconds": round(result.wall_seconds, 1),
+            "turns": totals.turns,
+            "tools": totals.tools,
+            "output_tokens": totals.output_tokens,
+            "thinking_tokens": totals.thinking_tokens,
+            "context_tokens": totals.context_tokens,
+            "cached_tokens": totals.cached_tokens,
+            "cost_usd": cost,
+            "cost_kind": cost_kind,
+            "exit_code": result.exit_code,
+            "outcome": outcome,
+            "log": str(result.log_path),
+        }
+        self.store.session_record(row)
+        self.store.event("session_ended", **{k: v for k, v in row.items() if k not in ("log",)})
+        note = cost_note(row)
+        with contextlib.suppress(TrackerError):
+            self.tracker.update(job.bead.id, Update(note=note))
+        self.log(
+            f"end      {job.slot:<8} {job.bead.id} {job.kind:<6} {outcome}: "
+            f"{note.removeprefix('Session cost: ')}"
+        )
+        if totals.rate is not None:
+            self.router_usage(provider_of(job.route.engine), totals)
+
+    def router_usage(self, provider: str, totals: Any) -> None:
+        """Hook: remember how full the provider's windows are (see usage.py)."""
+
+    # ---- outcomes ----------------------------------------------------------------------
+    def count_failure(self, job: Job, why: str, *, crashed: bool) -> None:
+        """A session ended without moving the bead. Crashes park the bead after
+        ``session.max_failures`` in a row; sessions that ran but did not finish
+        promote the tier after two, so a weak model never burns many sessions."""
+        store, cfg = self.store, self.cfg
+        bead = self.tracker.show(job.bead.id)
+        state = store.bead_state(bead.id)
+        if crashed:
+            crashes = int(state.get("crashes", 0)) + 1
+            store.set_bead_state(bead.id, crashes=crashes, session_note=why)
+            if crashes >= cfg.session.max_failures:
+                store.set_bead_state(bead.id, crashes=0)
+                reason = f"{crashes} sessions in a row failed ({why})"
+                self.park(bead, reason)
+                self.notify(
+                    f"{bead.id}: {reason}; parked for {cfg.project.human}", sound=True, bead=bead.id
+                )
+            return
+        stalled = int(state.get("no_progress", 0)) + 1
+        store.set_bead_state(bead.id, no_progress=stalled, session_note=why)
+        if stalled < NO_PROGRESS_BEFORE_PROMOTION:
+            return
+        store.set_bead_state(bead.id, no_progress=0)
+        if job.kind == "code":
+            new = actions.promote(self.project, bead, f"{stalled} sessions ended without a handoff")
+            if new is not None:
+                self.log(f"promote  {bead.id} to tier {new}: {stalled} sessions without a handoff")
+                return
+        self.park(bead, f"{stalled} sessions ended without finishing the {job.kind} step ({why})")
+        self.notify(
+            f"{bead.id} parked: no progress after {stalled} sessions", sound=True, bead=bead.id
+        )
+
+    def park(self, bead: Bead, reason: str) -> None:
+        with contextlib.suppress(InvalidTransition):
+            actions.transition(self.project, bead, "park", "forge", reason=reason)
+
+    def after_code(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        store, cfg = self.store, self.cfg
+        saved = store.bead_state(bead.id)
+        if saved.get("block_request") and state_of(bead) in ("coding", "returned", "rebase"):
+            outcome = actions.resolve_block(self.project, bead, str(saved["block_request"]))
+            self.log(f"block    {bead.id}: {outcome.message}")
+            if outcome.ok:
+                self.notify(outcome.message, sound=True, bead=bead.id)
+                return
+            self.count_failure(
+                job,
+                "You reported that the base branch fails the gate, but forge ran the gate on "
+                "the base and it passes. The failure comes from the branch.",
+                crashed=False,
+            )
+            return
+        moved = state_of(bead) != job.state_before or actions.tier_of(bead) != job.tier_before
+        if moved:
+            store.set_bead_state(bead.id, crashes=0, no_progress=0, session_note=None)
+            self.log(
+                f"moved    {bead.id}: {job.state_before} -> {state_of(bead)}"
+                + (
+                    f", tier {actions.tier_of(bead)}"
+                    if actions.tier_of(bead) != job.tier_before
+                    else ""
+                )
+            )
+            return
+        if limited:
+            store.set_bead_state(
+                bead.id,
+                session_note="The previous session was cut short by a "
+                "usage limit. Continue from its commits.",
+            )
+            return
+        if result.timed_out:
+            limit_text = (
+                cfg.local.timeout if job.route.engine == "claude-local" else cfg.session.timeout
+            )
+            self.notify(
+                f"{cfg.agent_name(job.role)} session timed out after {limit_text} on {bead.id}",
+                bead=bead.id,
+            )
+            self.count_failure(
+                job,
+                f"the previous session was stopped at the {limit_text} time "
+                "limit before it handed off",
+                crashed=False,
+            )
+        elif result.crashed:
+            self.count_failure(
+                job, f"the previous session failed (exit {result.exit_code})", crashed=True
+            )
+        else:
+            why = {
+                "error_max_turns": "the previous session reached its turn limit before "
+                "it handed off",
+                "error_max_budget_usd": "the previous session reached its budget before "
+                "it handed off",
+            }.get(
+                result.totals.subtype,
+                "the previous session ended without running forge handoff, "
+                "forge park or forge block",
+            )
+            self.count_failure(job, why, crashed=False)
+
+    def after_review(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        if state_of(bead) != "review":
+            self.log(f"moved    {bead.id}: review -> {state_of(bead)}")
+            return
+        bead_dir = self.store.bead_dir(bead.id)
+        round_no = review.current_round(bead)
+        stored = findings.load(bead_dir, round_no)
+        fresh = stored is not None and stored.head == str(
+            self.store.bead_state(bead.id).get("head", "")
+        )
+        if not fresh and result.structured is not None:
+            outcome = review.submit_findings(
+                self.project,
+                bead.id,
+                result.structured,
+                reviewer=job.route.label(),
+                session=job.session_id,
+            )
+            fresh = outcome.ok
+            if not outcome.ok:
+                self.log(f"review   {bead.id}: {outcome.message}")
+        if not fresh:
+            self.review_missing(job, result, bead, limited=limited, what="findings")
+            return
+        self.store.set_bead_state(bead.id, review_misses=0, crashes=0)
+        verdict = review.conclude_review(self.project, bead, session=job.session_id)
+        self.log(f"review   {bead.id} round {round_no}: {verdict}")
+
+    def after_judge(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        if state_of(bead) != "judge":
+            return
+        current = findings.load(self.store.bead_dir(bead.id), review.current_round(bead))
+        if (current is None or not current.judged) and result.structured is not None:
+            outcome = review.submit_rulings(
+                self.project, bead.id, result.structured, session=job.session_id
+            )
+            if not outcome.ok:
+                self.log(f"judge    {bead.id}: {outcome.message}")
+        verdict = review.conclude_judge(self.project, bead, session=job.session_id)
+        if verdict == "missing":
+            self.review_missing(job, result, bead, limited=limited, what="rulings")
+            return
+        self.store.set_bead_state(bead.id, review_misses=0, crashes=0)
+        self.log(f"judge    {bead.id} round {review.current_round(bead)}: {verdict}")
+
+    def review_missing(
+        self, job: Job, result: SessionResult, bead: Bead, *, limited: bool, what: str
+    ) -> None:
+        """The reviewer or judge left nothing usable: try once more, then park."""
+        if limited:
+            return
+        misses = int(self.store.bead_state(bead.id).get("review_misses", 0)) + 1
+        self.store.set_bead_state(bead.id, review_misses=misses)
+        why = (
+            f"exit {result.exit_code}"
+            if result.crashed
+            else "timed out"
+            if result.timed_out
+            else f"no usable {what} in its output"
+        )
+        if misses <= REVIEW_RETRIES:
+            self.log(f"{job.kind:<8} {bead.id}: no {what} ({why}); trying once more")
+            return
+        self.store.set_bead_state(bead.id, review_misses=0)
+        label = "Review not run" if job.kind == "review" else "Judge did not rule"
+        self.park(bead, f"{label}: {why} (session {job.session_id})")
+        self.notify(f"{bead.id} parked: {label.lower()} ({why})", sound=True, bead=bead.id)
+
+    # ---- run.json ------------------------------------------------------------------------
+    def write_run_state(self, *, stopped: bool = False) -> None:
+        now = self.clock()
+        data = {
+            "pid": os.getpid(),
+            "project": self.cfg.project.name,
+            "primary": str(self.cfg.primary),
+            "started": now_iso(self.started_at),
+            "updated": now_iso(now),
+            "running": not stopped,
+            "sessions": [
+                {
+                    "slot": job.slot,
+                    "session": job.session_id,
+                    "bead": job.bead.id,
+                    "title": job.bead.title,
+                    "role": job.role,
+                    "kind": job.kind,
+                    "tier": job.tier,
+                    "label": job.route.label(),
+                    "effort": job.route.effort,
+                    "started": now_iso(job.started),
+                    "pgid": job.pgid,
+                    "worktree": str(job.worktree),
+                    "log": str(self.cfg.logs_dir / f"{job.session_id}.jsonl"),
+                }
+                for job in self.running.values()
+            ],
+            "limits": {
+                provider: {"until": now_iso(float(entry["until"])), "message": entry.get("message")}
+                for provider, entry in self.limits.all_active(now).items()
+            },
+        }
+        with contextlib.suppress(OSError):
+            write_json_atomic(self.store.run_path, data)
+
+
+def cost_note(row: dict[str, Any]) -> str:
+    """The "Session cost:" bead note, in the form loop-engineering wrote."""
+    cost = row.get("cost_usd")
+    if row.get("cost_kind") == "local":
+        money = "$0.00 (local model)"
+    elif cost is None:
+        money = "cost unknown"
+    else:
+        money = f"${cost:.2f} est."
+    wall = int(row.get("wall_seconds") or 0)
+    minutes, seconds = divmod(wall, 60)
+    hours, minutes = divmod(minutes, 60)
+    clock = f"{hours}h{minutes:02d}m" if hours else f"{minutes}m{seconds:02d}s"
+    return (
+        f"Session cost: {row['agent']}, {row['label']}, {money}, {clock} wall, "
+        f"{row.get('turns', 0)} turns"
+    )

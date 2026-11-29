@@ -155,3 +155,22 @@ def test_a_missing_summary_file_is_an_error_not_a_traceback(bd_project, bead, re
     proc = forge("handoff", bead.id, "--summary-file", "/nope/missing.md", "--json", cwd=repo)
     assert proc.returncode != 0 and "Traceback" not in proc.stderr
     assert json.loads(proc.stdout)["ok"] is False
+
+
+def test_precedents_can_be_seeded_shown_and_added(bd_project, repo) -> None:
+    assert "No precedents yet" in forge("precedents", cwd=repo).stdout
+    assert forge("precedents", "seed", cwd=repo).returncode == 0
+    shown = json.loads(forge("precedents", "--json", cwd=repo).stdout)
+    assert len(shown["rules"]) >= 8
+    proc = forge("precedents", "add", "Hand-written fixtures are fine.", cwd=repo)
+    assert proc.returncode == 0 and "- Hand-written fixtures are fine." in proc.stdout
+    assert "already exists" in forge("precedents", "seed", cwd=repo).stdout
+    env = {"FORGE_ROLE": "judge", "FORGE_SESSION": "s", "FORGE_PROJECT": str(repo)}
+    assert (
+        forge("precedents", "add", "judges cannot write rules", cwd=repo, env=env).returncode == 2
+    )
+
+
+def test_the_prompt_command_shows_what_a_session_would_get(bd_project, bead, repo) -> None:
+    out = json.loads(forge("prompt", bead.id, "--role", "coder", "--json", cwd=repo).stdout)
+    assert out["prompt"].startswith("# Session brief") and out["bytes"] < 8192

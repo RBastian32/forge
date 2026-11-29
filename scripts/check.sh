@@ -8,7 +8,7 @@ uv run ruff format --check src tests
 uv run ruff check src tests
 uv run mypy
 if [ "$1" = "--fast" ]; then
-    uv run pytest -m "not realbd"
+    uv run pytest -n 6 -m "not realbd"
 else
-    uv run pytest
+    uv run pytest -n 6
 fi
