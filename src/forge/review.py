@@ -421,7 +421,9 @@ def conclude_judge(project: Project, bead: Bead, *, session: str = "") -> str:
     learned = lessons.record_review(cfg, bead.id, review)
     if learned:
         store.event("notice", bead=bead.id, text=f"{len(learned)} lesson(s) recorded")
-    actions.promote(project, project.tracker.show(bead.id), f"review round {review.round} failed")
+    fresh = project.tracker.show(bead.id)
+    if actions.tier_of(fresh) == "trivial" or rounds_used >= cfg.review.promote_after:
+        actions.promote(project, fresh, f"review round {review.round} failed")
     return "returned"
 
 

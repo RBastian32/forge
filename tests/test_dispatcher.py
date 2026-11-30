@@ -603,14 +603,11 @@ def test_a_proposed_blocker_goes_to_the_judge_and_back_to_the_coder(h: Harness) 
     assert "**r1-1** [P0] `hello.txt:1`: Greets the wrong planet" in prompt
     assert "Ruling (blocks): because blocks" in prompt
     # the second reviewer was told what to check
-    # (the bead is on the hard tier now, so this review ran as `codex exec review`)
+    # (the bead is on the hard tier now, so this review ran on Codex: a plain
+    # `codex exec`, whose review subcommand takes no prompt together with --base)
     second = [c for c in h.engines.calls() if c["role"] == "reviewer"][1]
-    assert second["engine"] == "codex" and second["argv"][:4] == [
-        "exec",
-        "review",
-        "--base",
-        "main",
-    ]
+    assert second["engine"] == "codex" and second["argv"][0] == "exec"
+    assert "review" not in second["argv"][:3] and "--base" not in second["argv"]
     second_review = second["argv"][-1]
     assert "This is review round 2." in second_review and "**r1-1**" in second_review
     rulings = h.events("ruling")

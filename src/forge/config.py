@@ -239,6 +239,11 @@ class Review:
     # From the second round: when every confirmed finding came with a test,
     # the round passes as soon as those tests pass, without a reviewer session.
     round2: Literal["repro", "session"] = "repro"
+    # Failed review rounds before a bead moves up a tier. A trivial bead (the
+    # local model) always moves up after the first; a confirmed finding on a
+    # standard bead is a narrow fix, with the failing test in hand, that the
+    # same model can make.
+    promote_after: int = 2
 
 
 @dataclass(frozen=True)

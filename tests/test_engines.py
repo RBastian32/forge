@@ -345,18 +345,17 @@ def test_codex_command_line(cfg: Config, worktree: Path, tmp_path: Path) -> None
     assert launch.output_file == tmp_path / "work" / "last-message.txt"
 
 
-def test_codex_full_review_uses_the_review_command(
+def test_a_codex_review_is_a_plain_exec_that_may_write_its_test(
     cfg: Config, worktree: Path, tmp_path: Path
 ) -> None:
     route = Route(engine="codex", effort="high", mode="full")
     launch = engines.get("codex").launch(
         spec(cfg, worktree, tmp_path, route, role="reviewer", review_base="main")
     )
-    assert launch.argv[:5] == ["codex", "exec", "review", "--base", "main"]
-    assert "--json" in launch.argv
-    # a coder on the same route does not
-    launch = engines.get("codex").launch(spec(cfg, worktree, tmp_path, route, review_base="main"))
-    assert "review" not in launch.argv[:3]
+    # `codex exec review --base main "<prompt>"` is refused by the real CLI
+    assert launch.argv[:2] == ["codex", "exec"] and "review" not in launch.argv[:3]
+    assert "--base" not in launch.argv and launch.argv[-1] == "DO THE WORK"
+    assert launch.argv[launch.argv.index("--sandbox") + 1] == "workspace-write"
 
 
 def test_codex_lean_leaves_out_the_users_plugins_but_keeps_their_model(

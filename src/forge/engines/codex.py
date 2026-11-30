@@ -49,12 +49,11 @@ class CodexEngine:
         cfg = spec.cfg
         settings = cfg.engines.get("codex")
         spec.work_dir.mkdir(parents=True, exist_ok=True)
-        # A full review on Codex uses its review command, which reads the diff
-        # against the base itself; the prompt becomes its instructions.
-        review = spec.role == "reviewer" and spec.route.mode == "full" and bool(spec.review_base)
+        # Every Codex session is a plain `codex exec` with forge's brief. Its
+        # review subcommand refuses a prompt together with --base (seen on the
+        # first real hard bead), and a reviewer has to write its proving test,
+        # which that subcommand's read-only run would not allow.
         argv = [settings.bin or "codex", "exec"]
-        if review:
-            argv += ["review", "--base", spec.review_base]
         argv += ["--json", "--skip-git-repo-check"]
         model = spec.route.model
         if settings.lean:
@@ -66,7 +65,7 @@ class CodexEngine:
             argv += ["-m", model]
         if spec.route.effort:
             argv += ["-c", f"model_reasoning_effort={spec.route.effort}"]
-        if settings.sandbox == "on" and not review:
+        if settings.sandbox == "on":
             roots = [str(p) for p in sandbox.write_roots(cfg, spec.cwd)]
             argv += [
                 "--sandbox",
@@ -76,7 +75,7 @@ class CodexEngine:
                 "-c",
                 "sandbox_workspace_write.network_access=true",
             ]
-        elif settings.sandbox != "on":
+        else:
             argv.append("--dangerously-bypass-approvals-and-sandbox")
         output = spec.work_dir / "last-message.txt"
         if spec.schema is not None:

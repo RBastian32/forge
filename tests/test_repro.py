@@ -14,7 +14,10 @@ from forge.config import Config
 from conftest import FakeEngines
 
 # The "tests" here are shell scripts: exit 0 passes, exit 1 fails, 2 cannot run.
-PROOF = ('[review]\nrequire_repro = "off"\n', '[review]\nrepro_command = "sh {file}"\n')
+PROOF = (
+    '[review]\nrequire_repro = "off"\npromote_after = 1\n',
+    '[review]\nrepro_command = "sh {file}"\n',
+)
 # Passes while hello.txt does not hold the bare word "hello": true on the base
 # (no such file), false after the coder's first commit, true again after the fix.
 REGRESSION = "if grep -qx hello hello.txt 2>/dev/null; then exit 1; fi\n"
@@ -105,6 +108,15 @@ def test_a_fix_that_leaves_the_test_failing_comes_back_again(hp: Harness) -> Non
     assert [s["role"] for s in hp.sessions()] == ["coder", "reviewer", "coder", "coder"]
     assert (got.loop, got.round) == ("merge-wait", 3), hp.log()
     assert [e["failing"] for e in hp.events("repro_round")] == [1, 0]
+    # one confirmed finding is a narrow fix for the same model; the second
+    # failed round moves the bead up a tier
+    models = [
+        c["argv"][c["argv"].index("--model") + 1]
+        for c in hp.engines.calls()
+        if c["role"] == "coder"
+    ]
+    assert models == ["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+    assert got.tier == "hard"
     third = [c for c in hp.engines.calls() if c["role"] == "coder"][2]["argv"][1]
     assert "Not fixed: the test that proved r1-1 still fails." in third
 

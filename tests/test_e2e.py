@@ -71,6 +71,7 @@ kill_grace = "2s"
 
 [review]
 require_repro = "off"
+promote_after = 1
 
 [schedule]
 balance = false
