@@ -735,3 +735,18 @@ def test_forge_queue_prints_and_supports_json(
     assert code_ == 0 and "Thing" in out
     code_, out, _ = run_cli(capsys, "queue", "--json")
     assert json.loads(out)["ok"] is True
+
+
+def test_a_single_log_can_be_read_outside_any_project(tmp_path, monkeypatch, capsys) -> None:
+    from pathlib import Path
+
+    from forge import cli
+
+    fixture = Path(__file__).parent / "fixtures" / "claude-ok.jsonl"
+    elsewhere = tmp_path / "no-project-here"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert cli.main(["watch", "--summary", str(fixture)]) == 0
+    assert '"turns": 4' in capsys.readouterr().out
+    assert cli.main(["watch", "--file", str(fixture)]) == 0
+    assert cli.main(["watch"]) == 2  # following needs a project

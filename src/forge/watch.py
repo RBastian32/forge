@@ -987,8 +987,18 @@ def _out(args: argparse.Namespace, *, tui: bool = False) -> Writer:
 
 def cmd_watch(args: argparse.Namespace) -> Result:
     from forge import cli
+    from forge.config import ConfigError
 
-    project = cli._project(args)
+    try:
+        project = cli._project(args)
+    except ConfigError:
+        if not (args.summary or args.file):
+            raise
+        # Reading one log needs no project: use the built-in settings.
+        from forge import evaljudge
+        from forge.api import Project
+
+        project = Project.for_config(evaljudge.fallback_config())
     if args.summary or args.file:
         target = Path(args.summary or args.file).expanduser()
         if not target.is_file():

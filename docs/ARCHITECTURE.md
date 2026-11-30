@@ -55,6 +55,14 @@ This document describes the modules, the bead state machine and the data flow. T
 | `watch.py`, `stats.py`, `evaljudge.py` | The live view and summary, the statistics, and the judge replay. |
 | `setup/` | `init`, `update`, `doctor`, `layout`, `migrate`. |
 | `cli.py` | The `forge` command: argument parsing and printing only. Every command has `--json`. |
+| `routes.py` | `forge route`: the route in effect per role and tier, manual overrides, the presets. |
+| `service.py`, `skillcli.py`, `skills/` | The launchd agent that brings `forge run` back after a restart; the Claude Code skills and their installer. |
+| `secretscan.py`, `testsfirst.py`, `flaky.py`, `speccheck.py` | The checks around a handoff and a start: secrets in the diff, proof that new tests fail on the base, one rerun of a failing gate with a list of flaky tests, and the spec a bead needs before it starts. |
+| `contextpack.py`, `lessons.py` | What the coder's brief adds from the project itself: the files a bead probably touches, and one line per finding the judge confirmed before. |
+| `mutation.py` | Mutation testing for the tiers that ask for it; survivors become non-blocking findings. |
+| `spend.py`, `forecast.py` | The shared ledger and the budgets; the cost forecast of `forge run --dry-run`. |
+| `inbox.py`, `showbead.py`, `control.py` | Everything that waits for the human in one list; one bead's timeline; pause, drain and quiet hours. |
+| `usage.py`, `evaljudge.py`, `watch.py`, `queueview.py`, `stats.py`, `eventscli.py` | Usage per provider; the judge replay; the live views and the statistics. |
 
 ## Files in a project
 
@@ -63,6 +71,9 @@ This document describes the modules, the bead state machine and the data flow. T
   forge.toml                 the one configuration file (committed)
   .forge/
     precedents.md            the human's rulings as short rules (commit it when you like)
+    lessons.md               one line per confirmed finding; the coder reads it
+    flaky.json               tests that failed once and passed on a rerun
+    version.json             the forge version this project was set up with
     state/                   runtime state, ignored by git
       sessions.jsonl         one record per real session (cost, turns, outcome)
       events.jsonl           the event stream: sessions, tool calls, state changes, findings, rulings, costs, limits
@@ -71,6 +82,9 @@ This document describes the modules, the bead state machine and the data flow. T
       limits.json            per-provider limit state
       telegram/              sent.jsonl, offset, reply.lock
       wake                   touched by every state command to wake the dispatcher
+      control.json           pause and drain
+      routes.json            manual route overrides (forge route set)
+      main.json              the last base-branch commit that was gated
     logs/<session>.jsonl     the raw event stream of each session, with a header line
 <primary>-forge/             worktrees (configurable; migrate reuses existing ones)
   coder-1/ coder-2/ ...      the coder slots
@@ -142,6 +156,22 @@ Rounds: the round goes up by one each time a bead enters `review` from `coding` 
 7. **Merge.** `local`: the merge queue does a trial merge and runs the gate in the merge worktree, then merges into `main` in the primary checkout with `--no-ff`, closes the bead and assigns it to the human with the list of non-blocking findings. `pr`: code pushes the branch, opens or updates the PR, posts the review as a comment, and waits for the human to merge.
 8. **Record.** Every real session appends one cost record and one "Session cost:" note. A rate-limit reply does neither.
 
+## The checks along the way
+
+A bead passes these in order; each is code, and each stops the bead at the cheapest point.
+
+| When | Check | If it fails |
+|---|---|---|
+| Before the first session | The spec: a description, numbered acceptance criteria, the supported ranges (`[spec]`) | Parked for the human with what is missing; no session is paid for |
+| Before any session | Budgets (per bead, per day, per account) and, for hard beads, a usage window that is nearly full (`[spend]`) | Parked (bead budget) or forge waits (day, account, window) |
+| In `forge handoff` | A secret in any commit of the branch (`[secrets]`) | Refused; the same session fixes it |
+| In `forge handoff` | The gate, run once more if it fails (`[flaky]`) | First failure: the session fixes it. Second: the tier is promoted |
+| In `forge handoff` | New tests fail on the base commit (`[tests]`) | Reported to the reviewer, or refused when required |
+| After review | The severity policy and the round-2 rule; then the judge | Returned, escalated, or passed |
+| Before the merge | Mutation testing, for the tiers that ask for it (`[mutation]`) | Survivors are added as non-blocking findings |
+| At the merge | A second secret scan; the gate on the merged tree | Parked, or sent back for a rebase |
+| When the base branch moves | The gate on the new commit, unless forge's own merge produced it | The broken-main bug is filed at once |
+
 ## Planning an epic
 
 `forge plan <epic>` starts a planner session on a strong model. It decides whether the epic splits cleanly. If not, the epic stays one bead on the `hard` tier. If it does, the planner commits the contracts (interfaces, data formats, failing tests) on an epic branch and returns child beads, each with its own gate command (its contract tests). The human reviews the plan (`forge plan show`, `forge plan approve`). Then the children run in parallel coder slots with the epic branch as their base; each child gets only its gate, and merges into the epic branch through the merge queue. When all children are merged, one integration review on a strong model checks the joins, and the epic branch merges like any bead.
@@ -188,6 +218,9 @@ forge will get a desktop or web interface later. Nothing in the core assumes a t
 | A pull request that passed review (`pr` mode) | `merge` | Approve and merge on GitHub; forge notices the merge |
 | Merged work to look over, with its non-blocking findings (`local` mode) | `accept` | `forge done <bead>`, and `forge followup <bead> <finding>` for anything worth a bead |
 | A broken base branch | `blocked` plus a `broken-main` bug | Fix or assign the bug |
+| A bead whose spec is incomplete, or that is over its budget | `parked` | Fix the bead and `forge assign <bead>`; or raise the budget and `forge decide` |
+
+`forge inbox` lists all of these, each with the command that answers it.
 
 Everything else (routing, promotion, rate-limit waits, merges in `local` mode, follow-up beads from the judge) happens without approval and is visible in the event stream.
 

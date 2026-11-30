@@ -474,8 +474,11 @@ def _report(
         out.append("Changed:")
         out += [f"  - {c}" for c in changed]
     out.append(
-        "Routing: the old coder and reviewer became [routing.standard]; the trivial and hard "
-        "tiers, the judge and the planner keep forge's defaults. Review them in forge.toml."
+        "Routing: the old coder and reviewer became [routing.standard] only. Everything else "
+        "uses forge's defaults, which may be other models than this project used: trivial "
+        "beads on the local model, hard beads on Opus with a Codex review, the judge and the "
+        "planner on Opus, the tier classifier on Haiku. `forge route` shows the result; change "
+        "it in forge.toml or with `forge route set`."
     )
     if beads:
         states = ", ".join(f"{s}: {n}" for s, n in beads["by_state"].items()) or "none"

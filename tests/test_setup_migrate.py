@@ -185,7 +185,7 @@ def test_apply_writes_a_forge_toml_that_reuses_both_worktrees(old: Path, fake_bd
     assert cfg.project.gate == "uv run ruff check . && uv run pytest -q"
     assert "Python 3.13" in cfg.project.facts and "Check the CLI help text" in cfg.project.facts
     assert "None" not in cfg.project.facts and "always runs the default" not in cfg.project.facts
-    assert "trivial and hard" in result.message
+    assert "trivial beads on the local model, hard beads on Opus" in result.message
 
 
 def test_apply_ignores_state_installs_precedents_and_keeps_loop(old: Path, fake_bd: Path) -> None:

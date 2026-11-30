@@ -110,6 +110,34 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D46. The judge evaluation is labelled by hand.** `docs/evidence/judge-eval-labels.jsonl` marks 56 of the 163 findings as "the human said fix" (27) or "the human accepted it" (29), from the 38 decision texts; findings no decision speaks about are left out. `forge eval judge` reports agreement, both kinds of error, and cost, under a spend cap. It also says what it cannot show: the evidence has no specs or diffs, and the shipped precedents were written from the same decisions.
 
+## Coming back after a restart, and skills
+
+**D47. A launchd agent per project, with no secret in it.** `forge service install` writes `~/Library/LaunchAgents/com.forge.<project>.plist`: run at load, restart after a crash but not after a clean exit, output to `~/Library/Logs/forge/<project>.log`, and the `PATH` of the shell that installed it (launchd gives a process almost none). Tokens are never written there; if the project has an `.envrc`, the agent starts forge through `direnv exec`, as the old loop did. `forge run --service` exits cleanly when a `forge run` you started by hand already holds the project, so that launchd does not start it again every 30 seconds.
+
+**D48. `forge layout` finds its panes by name.** Each pane is renamed to a stable name (`forge-run:<project>` and so on), so a second run reuses what exists and creates only what is missing. How Herdr reports a renamed or an ended pane is not documented by `herdr-app commands`; the assumptions are in the module's comments, and `--dry-run` shows the steps without running any.
+
+**D49. Skills ship inside the package and are linked, not copied.** `forge skill install` makes one symbolic link per skill in `~/.claude/skills`, so the skills stay current with forge. It never replaces or removes a folder that is not its own link. `skills/` at the top of the repository is a link to `src/forge/skills/`.
+
+## Checks that stop waste early (milestone 9)
+
+**D50. The checks run where the mistake is cheapest to fix.** A secret, a failing gate and tests that do not test the change are all caught inside `forge handoff`, where the coder's own session can still fix them; the merge queue and the push repeat the secret scan as a second line. The spec check runs before a bead's first session is paid for. Mutation testing and the gate on a moved base branch run in the background in the merge slot, because they use the merge worktree and must not overlap a merge.
+
+**D51. The secret scan reads every commit of the branch, not the net diff.** A secret that one commit adds and a later one deletes is still in the history that gets merged or pushed. No message, note or event ever contains the value: only the file, the line and the kind.
+
+**D52. A gate failure is believed after one rerun.** A failing gate is run once more (`[flaky] rerun`). If the second run passes, the tests that failed the first time go on `.forge/flaky.json`, the gate counts as passed, and the event says which tests were flaky. This also applies to the check of the base branch, so a flaky test can never file a broken-main bug. One rerun, never more: a test that fails twice is a failure.
+
+**D53. "Tests first" is proved on the base commit.** forge checks out the base in a temporary worktree, adds only the branch's new or changed test files, and runs them: they must fail. That is a property of the result, which is what can be checked; forge does not look at the order of commits. The default is to report it (`[tests] first = "warn"`), because some beads have no such tests for good reasons.
+
+**D54. Lessons and precedents are two files with two readers.** `.forge/precedents.md` holds the human's rulings and is read by the judge. `.forge/lessons.md` holds one mechanical line per finding the judge confirmed and is read by the coder, newest 20 by default. Lessons are written without a model call (the finding's title and the judge's reason), so they are plain rather than polished; the file is meant to be edited.
+
+**D55. Budgets are estimates in one shared ledger.** Every real session appends its estimated cost to `~/.local/state/forge/spend.jsonl`, whichever project it ran for. A bead over `per_bead_usd` is parked for the human; a day or account cap makes forge wait until local midnight; a warning goes out at 80 %. Separately, a hard bead does not start while its provider's 5-hour window is nearly full: it would be the session most likely to be cut off halfway.
+
+**D56. Pause, drain and stop are states in a file.** `forge pause` and `forge drain` write `.forge/state/control.json`; the dispatcher reads it on every pass. Paused: no new session starts, running ones finish, merges continue. Drain: the same, and `forge run` exits once nothing is running, clearing the flag. `forge stop` is a drain; `forge stop --force` signals the dispatcher, which interrupts its sessions as Ctrl-C does. Quiet hours mute the sound of every message and, if asked, hold new sessions.
+
+**D57. The base branch is gated when something other than forge moved it.** forge's own merge was gated on the exact commit that landed, so it is not run twice. Any other new commit on the base (yours, or a pull request merged on GitHub) gets one gate run in the merge worktree; a failure files the broken-main bug at once and tells you with sound.
+
+**D58. `forge.toml` is re-read when it changes.** Before each pass the dispatcher compares the file's modification time; a changed file that loads replaces the settings for the next job, and one that does not load is reported and ignored. The old loop re-read its prompt and overlay before every session, and people relied on that.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.
