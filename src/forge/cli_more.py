@@ -348,13 +348,14 @@ def register(add: Any) -> None:
     p.add_argument("-k", type=int, default=6, help="cases, nearest: how many to show")
     p.add_argument("--data", help="import: folder with the labelled findings")
 
-    from forge import evaljudge, eventscli, routes, service, skillcli, stats, watch
+    from forge import bench, evaljudge, eventscli, routes, service, skillcli, stats, watch
     from forge.setup import cli as setup_cli
     from forge.setup import layoutcli
     from forge.telegram import cli as telegram_cli
 
     telegram_cli.register(add)
     evaljudge.register(add)
+    bench.register(add)
     routes.register(add)
     watch.register(add)  # "watch" and "queue"
     stats.register(add)
