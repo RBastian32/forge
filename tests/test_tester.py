@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_dispatcher import HANDOFF, Harness, code, harness_with, review_with
+from test_dispatcher import HANDOFF, Harness, code, finding, harness_with, review_with, rule
 
 from forge import questions
 from forge.dispatcher import Job
@@ -156,6 +156,67 @@ def test_the_tester_is_told_what_the_human_answered(ht: Harness) -> None:
     assert "do not ask the same thing again" in brief
     assert ht.show(bead.id).loop == "merge-wait"
     assert actions.tier_of(ht.show(bead.id)) == "standard"
+
+
+LADDER = (
+    '[tests]\nfirst = "off"\ntester = []\n',
+    '[tests]\nfirst = "off"\n[routing]\nladder = "haiku"\n',
+)
+
+
+def coder_models(h: Harness) -> list[str]:
+    return [s["label"] for s in h.sessions() if s["role"] == "coder"]
+
+
+def test_a_cheaper_model_gets_the_first_try_when_the_tests_came_first(
+    repo: Path, engines: FakeEngines
+) -> None:
+    h = harness_with(repo, engines, "", replace=LADDER)
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "tester"}, "steps": WRITE_TESTS},
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run()
+    assert h.show(bead.id).loop == "merge-wait", h.log()
+    assert coder_models(h) == ["cc/claude-haiku-5-5"]
+    assert h.project.store.bead_state(bead.id)["rung"] == "cheap"
+    assert "ladder   " in h.log() and "first try on cc/claude-haiku-5-5" in h.log()
+    # a trivial bead, and one whose tests were not written first, are not touched
+    small = h.bead("Small", labels=["tier:trivial"])
+    h.project.store.set_bead_state(small.id, coder_provider="")
+    d = h.dispatcher()
+    plain = d.router.choose("coder", "trivial")
+    assert d.cheap_first(Job("code", "coder", small, "trivial"), plain) is plain
+    untested = h.bead("No tests first")
+    usual = d.router.choose("coder", "standard")
+    assert d.cheap_first(Job("code", "coder", untested, "standard"), usual) is usual
+
+
+def test_a_failed_first_round_moves_the_bead_to_the_tiers_own_coder(
+    repo: Path, engines: FakeEngines
+) -> None:
+    h = harness_with(repo, engines, "", replace=LADDER)
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "tester"}, "steps": WRITE_TESTS},
+        {"match": {"role": "coder", "n": 1}, "steps": code()},
+        {"match": {"role": "reviewer", "n": 1}, "steps": review_with(finding())},
+        {"match": {"role": "judge"}, "steps": rule(("r1-1", "blocks"))},
+        {"match": {"role": "coder", "n": 2}, "steps": code(text="hello, world\n")},
+        {"match": {"role": "reviewer", "n": 2}, "steps": review_with()},
+    )
+    h.run()
+    got = h.show(bead.id)
+    assert got.loop == "merge-wait", h.log()
+    # the cheap try, then the standard coder; the tier itself did not change
+    assert coder_models(h) == ["cc/claude-haiku-5-5", "cc/claude-sonnet-5-5"]
+    assert got.tier == "standard"
+    assert h.project.store.bead_state(bead.id)["rung"] == "up"
+    (moved,) = h.events("promotion")
+    assert (moved["source"], moved["target"]) == ("standard, cheaper first try", "standard")
+    assert "the standard tier's own coder takes over" in got.notes
 
 
 def test_trivial_beads_and_work_under_way_get_no_tester(ht: Harness) -> None:

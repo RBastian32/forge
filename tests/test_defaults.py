@@ -58,6 +58,35 @@ def test_the_defaults_are_the_ones_under_test(shipped: Harness) -> None:
     assert cfg.spec.check == "require" and cfg.review.require_repro == "require"
     assert cfg.review.promote_after == 2 and cfg.schedule.balance and cfg.schedule.cross_check
     assert cfg.ship.push is True
+    assert cfg.routing.ladder == "haiku"  # a cheaper first try, since the measurement
+
+
+def test_the_cheap_first_try_does_not_pull_work_back_from_another_subscription(
+    shipped: Harness,
+) -> None:
+    from forge.config import Route
+    from forge.dispatcher import Job
+    from forge.routing import Choice
+
+    h = shipped
+    bead = h.project.tracker.create("T", assignee="Ralph", labels=["tier:standard"])
+    h.project.store.set_bead_state(bead.id, tests_by="claude")
+    d = h.dispatcher()
+    job = Job("code", "coder", bead, "standard")
+    # the scheduler chose Codex to spread the load: it stays there
+    away = Choice(Route(engine="codex", model="", effort="medium"), "balance", provider="codex")
+    assert d.cheap_first(job, away) is away
+    # the coder would be Sonnet: Haiku gets the first try
+    home = Choice(
+        Route(engine="claude", model="claude-sonnet-5-5", effort="medium"), "config",
+        provider="claude",
+    )  # fmt: skip
+    first = d.cheap_first(job, home)
+    assert first.source == "ladder" and first.route.model == "claude-haiku-5-5"
+    assert first.wanted is home.route
+    # after a failed try the bead is on the tier's own coder
+    h.project.store.set_bead_state(bead.id, rung="up")
+    assert d.cheap_first(job, home) is home
 
 
 def test_a_bead_on_the_shipped_defaults_from_assignment_to_github(shipped: Harness) -> None:

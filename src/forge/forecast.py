@@ -17,22 +17,23 @@ from forge.api import Project, Result
 from forge.config import ROLES, TIERS
 from forge.states import next_tier
 
-# ASSUMPTIONS, not measurements. They are only used for a (tier, role) pair with
-# fewer than ``min_samples`` finished sessions. Derived loosely from
-# docs/evidence/sandbox-metrics.md (a real coder session cost $0.5 to $3.0 and
-# 15 to 33 turns; a bead with one review round cost about $1 in coder sessions,
-# one with two rounds about $3) and from the prices in docs/evidence/research.md.
+# Used only for a (tier, role) pair with fewer than ``min_samples`` finished
+# sessions in the project. The rows marked "measured" are means of forge's own
+# real sessions on 2026-11-30 (the trial project and the two measurement
+# projects, lean sessions on Claude): a standard bead cost $0.20 to $0.32 in
+# all. The first guesses, taken from the old loop's sessions, were about ten
+# times that. The other rows are still assumptions.
 # (cost in dollars, turns, wall seconds)
 DEFAULTS: dict[tuple[str, str], tuple[float, float, float]] = {
-    ("trivial", "coder"): (0.30, 12, 180),
-    ("standard", "coder"): (1.20, 25, 600),
-    ("hard", "coder"): (3.00, 35, 1500),
-    ("trivial", "reviewer"): (0.10, 8, 120),
-    ("standard", "reviewer"): (0.35, 14, 300),
-    ("hard", "reviewer"): (0.80, 20, 600),
-    ("trivial", "judge"): (0.10, 6, 90),
-    ("standard", "judge"): (0.25, 10, 200),
-    ("hard", "judge"): (0.60, 14, 400),
+    ("trivial", "coder"): (0.05, 12, 90),
+    ("standard", "coder"): (0.10, 8, 30),  # measured (Sonnet): $0.07 to $0.16
+    ("hard", "coder"): (0.35, 12, 90),  # measured (Opus)
+    ("trivial", "reviewer"): (0.05, 4, 10),  # measured
+    ("standard", "reviewer"): (0.10, 5, 25),  # measured
+    ("hard", "reviewer"): (0.15, 8, 40),  # measured
+    ("trivial", "judge"): (0.05, 3, 10),
+    ("standard", "judge"): (0.06, 3, 10),  # measured (Opus)
+    ("hard", "judge"): (0.08, 3, 15),  # measured (Opus)
     ("trivial", "planner"): (0.40, 10, 200),
     ("standard", "planner"): (1.00, 18, 500),
     ("hard", "planner"): (2.00, 25, 900),
@@ -40,9 +41,9 @@ DEFAULTS: dict[tuple[str, str], tuple[float, float, float]] = {
     ("standard", "classifier"): (0.03, 3, 30),
     ("hard", "classifier"): (0.05, 4, 40),
     # The tester writes a bead's tests before the coder starts.
-    ("trivial", "tester"): (0.10, 8, 120),
-    ("standard", "tester"): (0.25, 12, 240),
-    ("hard", "tester"): (0.50, 16, 400),
+    ("trivial", "tester"): (0.08, 8, 30),
+    ("standard", "tester"): (0.12, 9, 40),  # measured
+    ("hard", "tester"): (0.20, 12, 60),
 }
 
 DEFAULT_ROUNDS = 1.3

@@ -506,7 +506,7 @@ def bead_detail(project: Project, bead_id: str) -> Result:
 def windows(cfg: Any, meter: Usage, now: float) -> list[dict[str, Any]]:
     rows = []
     for provider in PROVIDERS:
-        quota = meter.quota(provider)
+        quota = meter.quota_soon(provider)  # the page never waits for a usage probe
         rows.append(
             {
                 "provider": provider,
@@ -515,7 +515,9 @@ def windows(cfg: Any, meter: Usage, now: float) -> list[dict[str, Any]]:
                 "weekly": quota.active_weekly(now),
                 "weekly_resets_at": quota.weekly_resets_at,
                 "headroom": quota.headroom(now),
-                "hot": meter.hot(provider),
+                "hot": quota.hot_reason(
+                    now, cfg.rate_limits.five_hour_threshold, cfg.rate_limits.weekly_threshold
+                ),
             }
         )
     return rows
@@ -1063,7 +1065,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data["app"] = hub.about(project)
             self._json(200, data)
         elif path == "/api/setup" and project is not None:
-            self._json(200, hub.check_setup(project))
+            # The checks take some seconds (they ask each tool for its version):
+            # a result from the last few minutes is shown as it is.
+            kept = hub.setup.get(str(project.cfg.primary))
+            fresh = kept is not None and time.time() - float(kept["at"]) < 300
+            self._json(200, kept if fresh else hub.check_setup(project))
         elif path.startswith("/api/bead/") and project is not None:
             found = bead_detail(project, unquote(path.rsplit("/", 1)[-1]))
             self._json(

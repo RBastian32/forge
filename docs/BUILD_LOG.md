@@ -495,3 +495,34 @@ Done:
 
 Not done, on purpose (reasons in ROADMAP.md): splitting `dispatcher.py` into a package, moving the research tools, rotating the event log, and moving the terminal watcher's descriptions.
 
+### Stage 6: a cheaper model for the first try (2026-11-30)
+
+**Built:** `[routing] ladder` (`dispatcher.cheap_first`, `actions.promote`): a standard bead whose tests were written first is coded by a cheaper model first; a failed gate, a failed first review round or stalled sessions move it to the tier's own coder without changing its tier.
+
+**Measured:** two throwaway projects with the same six standard beads (durations, one CSV line, semantic versions, integer intervals, an LRU cache, an expression evaluator), each with a full spec. Every session on Claude, so that each has a price: tester and reviewer on Sonnet in both; the coder on Sonnet in one and on Haiku first in the other. Six beads and not the eight planned, to stay inside the $4 named, once the trial's records showed what a tester and a reviewer cost.
+
+| | Sonnet codes | Haiku codes first |
+|---|---|---|
+| Merged | 6 of 6 | 6 of 6 |
+| Passed the first review | 6 of 6 | 6 of 6 |
+| Moved up to Sonnet | n/a | 0 |
+| Cost for six beads (est.) | $1.60 | $1.21 |
+| Cost per bead (est.) | $0.27 | $0.20 |
+| Tester / coder / reviewer (est.) | $0.65 / $0.48 / $0.47 | $0.66 / $0.07 / $0.48 |
+| Session time, all six | 460 s | 835 s |
+| Coding time, all six | 104 s | 435 s |
+| The other arm's tests on this arm's code | 509 of 509 pass | 453 of 453 pass |
+
+Total for the measurement: $2.81 estimated.
+
+What it does not show: how a cheap try fails (none did), anything about beads inside a large existing code base, or anything about Haiku at a lower effort. The tests were written separately in each arm, which is why each arm's code was also run against the other's tests.
+
+**Decided by the plan's rule** (cheaper, no more failed rounds): on by default, D84. **The larger finding** is D85: the coder was never the expensive part.
+
+**Two more things the page check turned up, after it began to hang:**
+
+- The page's data call ran Gemini's usage probe (`agy -p /usage`, up to twenty seconds) whenever that reading had run out, so the screen could stall for that long. The page now gets the last reading at once and the probe runs in the background (`Usage.quota_soon`).
+- The check itself handed Chrome its temporary home folder, and Chrome then hung. Chrome now keeps the real one; the check takes under four seconds.
+
+The setup drawer also showed "Checking" for about thirteen seconds each time; it now shows a result from the last five minutes if there is one.
+

@@ -120,9 +120,32 @@ def changed_tester_files(project: Project, bead_id: str, cwd: Path) -> list[str]
 # ---- promotion ---------------------------------------------------------------
 
 
+RUNG_CHEAP, RUNG_UP = "cheap", "up"
+
+
+def on_cheap_rung(project: Project, bead_id: str) -> bool:
+    """True while a bead is on its first, cheaper try ([routing] ladder)."""
+    return project.store.bead_state(bead_id).get("rung") == RUNG_CHEAP
+
+
 def promote(project: Project, bead: Bead, why: str) -> str | None:
-    """Move ``bead`` up one tier. Returns the new tier, or None at the top."""
+    """Move ``bead`` up one tier. Returns the new tier, or None at the top.
+
+    A bead on its first, cheaper try moves to its tier's own coder instead:
+    the tier stays, and the next step up from there is the next tier.
+    """
     old = tier_of(bead)
+    if on_cheap_rung(project, bead.id):
+        project.store.set_bead_state(bead.id, rung=RUNG_UP, gate_failures=0, no_progress=0)
+        project.tracker.update(
+            bead.id, Update(note=f"The cheaper first try did not finish it ({why}); "
+                            f"the {old} tier's own coder takes over.")
+        )  # fmt: skip
+        project.store.event(
+            "promotion", bead=bead.id, source=f"{old}, cheaper first try", target=old, reason=why
+        )
+        project.store.wake()
+        return old
     new = next_tier(old)
     if new is None:
         return None

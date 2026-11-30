@@ -125,6 +125,14 @@ class Routing:
         )
     )
 
+    # A cheaper model for the first try at a standard bead whose tests were
+    # written first: a model shortcut such as "haiku" ("": off). A failed gate,
+    # a failed first review round or sessions that do not finish move the bead
+    # to the tier's own coder. It applies when the coder would run on the same
+    # provider anyway. Measured on six beads (BUILD_LOG.md): the same tests
+    # passed, a quarter less cost per bead, about twice the coding time.
+    ladder: str = "haiku"
+
     def tier(self, tier: str) -> TierRoutes:
         return typing.cast(TierRoutes, getattr(self, tier))
 

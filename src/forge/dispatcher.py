@@ -985,8 +985,9 @@ class Dispatcher:
                 continue
             if self.spec_blocked(job):
                 continue
-            choice = self.router.choose(
-                job.route_role or job.role, job.tier, avoid=self.coded_on(job)
+            choice = self.cheap_first(
+                job,
+                self.router.choose(job.route_role or job.role, job.tier, avoid=self.coded_on(job)),
             )
             if choice.route is None:
                 self._waiting(job, choice)
@@ -1009,6 +1010,38 @@ class Dispatcher:
             if self.start(job):
                 started += 1
         return started
+
+    def cheap_first(self, job: Job, choice: Choice) -> Choice:
+        """``[routing] ladder``: a standard bead whose tests were written first
+        gets its first try from a cheaper model. The tests say when it is done,
+        so a failed try is found by running them, and the bead then moves to
+        the tier's own coder (``actions.promote``)."""
+        spec = self.cfg.routing.ladder.strip()
+        if not spec or job.kind != "code" or job.tier != "standard":
+            return choice
+        if choice.route is None or choice.source == "override":  # waiting, or set by hand
+            return choice
+        saved = self.store.bead_state(job.bead.id)
+        if saved.get("tests_by") in (None, "", "none") or saved.get("rung") == actions.RUNG_UP:
+            return choice
+        from forge import routes
+
+        try:
+            cheap = routes.parse_spec(spec, "coder")
+        except routes.RouteError as exc:
+            self.say_once("ladder:bad", f"[routing] ladder is ignored: {exc}")
+            return choice
+        if self.router._blocked(cheap)[0]:  # at its limit: the usual coder goes first
+            return choice
+        if provider_of(cheap.engine) != provider_of(choice.route.engine):
+            # The scheduler sent this job to another subscription to spread the
+            # load. The cheap try replaces a dearer model of its own provider;
+            # it does not pull work back.
+            return choice
+        if saved.get("rung") != actions.RUNG_CHEAP:
+            self.store.set_bead_state(job.bead.id, rung=actions.RUNG_CHEAP)
+            self.log(f"ladder   {job.bead.id}: first try on {cheap.label()}")
+        return Choice(cheap, "ladder", provider=provider_of(cheap.engine), wanted=choice.route)
 
     def coded_on(self, job: Job) -> str:
         """The provider a job should stay off: for a review or a ruling, the

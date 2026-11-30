@@ -153,3 +153,34 @@ def test_the_swap_thresholds_come_from_the_configuration(tmp_path: Path) -> None
     assert Usage(stricter).hot("claude") == "5-hour window at 80%"
     weekly = make(tmp_path, {"rate_limits": {"weekly_threshold": 0.9}})
     assert Usage(weekly).hot("claude") == "weekly window at 90%"
+
+
+def test_the_page_never_waits_for_the_gemini_probe(cfg, monkeypatch) -> None:
+    # Found by the page check: `agy -p /usage` can take twenty seconds, and it
+    # ran inside the page's data call.
+    import threading
+
+    from forge import usage as usage_mod
+
+    release, calls = threading.Event(), []
+
+    def slow(binary: str = "agy") -> usage_mod.Quota:
+        calls.append(binary)
+        release.wait(5)
+        return usage_mod.Quota("agy", five_hour=40.0, weekly=10.0, source="agy -p /usage")
+
+    monkeypatch.setattr(usage_mod, "read_agy", slow)
+    meter = usage_mod.Usage(cfg)
+    first = meter.quota_soon("agy")  # returns at once, with nothing known yet
+    assert first.five_hour is None
+    from forge import ui
+
+    rows = ui.windows(cfg, meter, 0.0)  # everything the page shows about usage
+    assert [r["provider"] for r in rows] == ["claude", "codex", "agy"] and len(calls) == 1
+    assert meter.quota_soon("agy").five_hour is None and len(calls) == 1  # one probe, not two
+    release.set()
+    for _ in range(200):
+        if meter.quota_soon("agy").five_hour is not None:
+            break
+        threading.Event().wait(0.01)
+    assert meter.quota_soon("agy").five_hour == 40.0 and len(calls) == 1

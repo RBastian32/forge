@@ -131,3 +131,10 @@ The helper may run `forge assign`, `forge plan`, `forge tier` and `forge followu
 "New project" on the page sets the ship mode to `local` (forge merges and pushes the main branch itself) and creates a private repository unless you pick otherwise.
 
 **If not:** change `[ship] mode = "pr"` in that project's `forge.toml` to get a pull request per bead that waits for you.
+
+## 22. Haiku gets the first try at a standard bead
+
+After the measurement (D84), a standard bead whose tests were written first is coded by Haiku first, and by Sonnet only when that try fails its checks or its first review.
+
+**Assumed:** a quarter less cost per bead is worth coding sessions that take about four times as long (about 70 seconds against 17 per bead here). **The cost:** thin evidence (six beads, none failed). **If not:** `ladder = ""` under `[routing]` in `forge.toml` turns it off; `ladder = "haiku-med"` tries a lower effort, which may be faster.
+

@@ -38,7 +38,10 @@ CHROMES = (
     "chromium-browser",
 )
 EXPECTED = ("decide", "follow-up", "drop", "run", "chat", "chat-clear", "new-project", "seen")
+# Animations and transitions are switched off, so that a click acts at once and
+# nothing waits on frames being drawn.
 DRIVER = """
+<style>*, *::before, *::after { animation: none !important; transition: none !important; }</style>
 <script>
 (async () => {
   const errors = [];
@@ -184,6 +187,7 @@ def build(root: Path) -> Any:
 
 def main() -> int:
     binary = chrome()
+    browser_env = dict(os.environ)  # Chrome keeps the real home folder: it hangs without one
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["HOME"] = tmp  # the list of known projects is written under the home folder
         from forge import ui
@@ -224,7 +228,7 @@ def main() -> int:
             proc = subprocess.run(
                 [binary, "--headless=new", "--disable-gpu", "--window-size=1500,1000",
                  f"--user-data-dir={tmp}/chrome", "--virtual-time-budget=90000", "--dump-dom", url],
-                capture_output=True, text=True, timeout=240, check=False,
+                capture_output=True, text=True, timeout=240, check=False, env=browser_env,
             )  # fmt: skip
         finally:
             server.shutdown()

@@ -18,6 +18,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -236,6 +237,7 @@ class Usage:
         self.clock = clock
         self.path = cfg.state_dir / "usage.json"
         self._cache: dict[str, tuple[float, Quota]] = {}
+        self._probing = False
 
     # ---- what forge saw itself ----
     def observe(self, provider: str, rate: RateInfo) -> None:
@@ -280,6 +282,31 @@ class Usage:
         quota = self._read(provider, now)
         self._cache[provider] = (now, quota)
         return quota
+
+    def quota_soon(self, provider: str) -> Quota:
+        """Like ``quota``, for a caller that must not wait (the app's page).
+
+        Gemini's reading comes from running ``agy``, which can take up to
+        twenty seconds. Here the last reading is returned at once, and a
+        reading that has run out is fetched again in the background.
+        """
+        if provider != "agy":
+            return self.quota(provider)  # these are read from files
+        now = self.clock()
+        cached = self._cache.get(provider)
+        if cached and now - cached[0] < AGY_CACHE_SECONDS:
+            return cached[1]
+        if not self._probing:
+            self._probing = True
+
+            def probe() -> None:
+                try:
+                    self._cache[provider] = (self.clock(), self._read(provider, self.clock()))
+                finally:
+                    self._probing = False
+
+            threading.Thread(target=probe, daemon=True).start()
+        return cached[1] if cached else Quota(provider)
 
     def _read(self, provider: str, now: float) -> Quota:
         cfg = self.cfg
