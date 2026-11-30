@@ -484,3 +484,14 @@ The user looked at the rebuilt screen and asked for: a GitHub repository for `gr
 
 Real-model spend for this section: about $1.10 estimated on Claude, plus one Codex session without a price. That is a little over the $1 the plan named. $0.66 of it is the helper's six chat turns (about $0.11 a turn on Sonnet), which is more than a chat turn should cost; a cheaper model for the helper is worth trying.
 
+### Stage 5: code health (2026-11-30)
+
+Done:
+
+- **An end-to-end test on the shipped defaults** (`tests/test_defaults.py`). The shared test settings switch off tests-first, the spec check, proof by test and the scheduler; this test keeps them all. One bead goes from assignment through the tester, the coder, a review with one finding proved by a test and one that fails on the base too, a second round settled by the kept test, the merge and the push; the older defect becomes a follow-up that forge's own check accepts.
+- **A page check** (`scripts/ui-check.sh`, `scripts/ui_check.py`). Headless Chrome loads the page against a made-up project with one of everything, and a script added to the page clicks every button. It fails on a JavaScript error, on an action the server refuses, or when a button's action never arrives. Result now: 35 buttons clicked, 13 actions sent, none refused. This check would have caught "Assign it".
+- **The page reads only new lines** (`records.Tail`, `Store.events_so_far`): the event stream and the session records are read once and then only for what was appended.
+- **Events in plain words in one place** (`describe.py`) for the page and a bead's history; the page's own JavaScript copy is gone.
+
+Not done, on purpose (reasons in ROADMAP.md): splitting `dispatcher.py` into a package, moving the research tools, rotating the event log, and moving the terminal watcher's descriptions.
+

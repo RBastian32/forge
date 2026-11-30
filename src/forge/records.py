@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, is_dataclass
@@ -75,6 +76,48 @@ def read_jsonl(path: Path) -> Iterator[dict[str, Any]]:
         return
 
 
+class Tail:
+    """A JSONL file that only grows, read once and then only for what was added.
+
+    The app asks for the whole event stream every two seconds; reading the file
+    from the start each time costs more with every line written. A file that
+    was replaced or cut short is read again from the start.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.rows: list[dict[str, Any]] = []
+        self._offset = 0
+        self._file: tuple[int, int] | None = None
+        self._lock = threading.Lock()
+
+    def read(self) -> list[dict[str, Any]]:
+        """Every well-formed line so far. The list is shared: do not change it."""
+        with self._lock:
+            try:
+                stat = self.path.stat()
+            except OSError:
+                self.rows, self._offset, self._file = [], 0, None
+                return self.rows
+            file = (stat.st_dev, stat.st_ino)
+            if file != self._file or stat.st_size < self._offset:
+                self.rows, self._offset, self._file = [], 0, file
+            if stat.st_size > self._offset:
+                with self.path.open("rb") as fh:
+                    fh.seek(self._offset)
+                    chunk = fh.read()
+                whole = chunk.rfind(b"\n") + 1  # a line still being written waits
+                for line in chunk[:whole].splitlines():
+                    try:
+                        row = json.loads(line)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                    if isinstance(row, dict):
+                        self.rows.append(row)
+                self._offset += whole
+            return self.rows
+
+
 def write_json_atomic(path: Path, data: Any, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -96,6 +139,21 @@ class Store:
 
     def __init__(self, state_dir: Path) -> None:
         self.dir = state_dir
+        self._tails: dict[Path, Tail] = {}
+
+    def _tail(self, path: Path) -> list[dict[str, Any]]:
+        if path not in self._tails:
+            self._tails[path] = Tail(path)
+        return self._tails[path].read()
+
+    def events_so_far(self) -> list[dict[str, Any]]:
+        """The event stream as a list that is only added to between calls: for
+        a caller that asks again and again (the app). Do not change the list."""
+        return self._tail(self.events_path)
+
+    def sessions_so_far(self) -> list[dict[str, Any]]:
+        """The session records, read like ``events_so_far``."""
+        return self._tail(self.sessions_path)
 
     # ---- paths ----
     @property

@@ -46,7 +46,7 @@ def _last_line(notes: str, marker: str) -> str:
 
 def _last_changes(project: Project) -> dict[str, str]:
     out: dict[str, str] = {}
-    for event in project.store.events():
+    for event in project.store.events_so_far():
         if event.get("type") == "state_changed" and event.get("bead"):
             out[str(event["bead"])] = str(event.get("ts") or "")
     return out

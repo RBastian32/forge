@@ -144,8 +144,8 @@ def timeline(project: Project, bead_id: str) -> Result:
     except TrackerError:
         return Result.fail(f"No bead {bead_id}.", 2)
     store = project.store
-    events = [e for e in store.events() if e.get("bead") == bead.id]
-    sessions = [s for s in store.sessions() if s.get("bead") == bead.id]
+    events = [e for e in store.events_so_far() if e.get("bead") == bead.id]
+    sessions = [s for s in store.sessions_so_far() if s.get("bead") == bead.id]
     reviews = findings.load_all(store.bead_dir(bead.id))
     base = actions.base_of(project, bead)
     branch = (

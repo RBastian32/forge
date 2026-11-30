@@ -127,8 +127,9 @@ def snapshot(project: Project, *, usage: Usage | None = None) -> dict[str, Any]:
     run = read_json(store.run_path, {}) or {}
     running = bool(run.get("running")) and _alive(run.get("pid"))
     live = run.get("sessions", []) if running else []
-    sessions = list(store.sessions())
-    events = list(store.events())
+    # Read once, then only what was added: the page asks every two seconds.
+    sessions = store.sessions_so_far()
+    events = store.events_so_far()
     figures = stats.compute(sessions, events)
     open_beads = actions.status(project).data.get("beads", [])
     waiting = inbox.collect(project)

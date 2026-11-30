@@ -36,4 +36,8 @@ Ideas that came up while building forge and were not part of the brief. None is 
 - **In the page.** Settings (routing, budgets), the diff of a bead, a history of what the person decided, approving a plan with a button (today: in the chat).
 - **Cheap model first.** A standard bead whose tests were written first could start on Haiku and move up on a failed gate or round. Planned as a measured experiment; not built.
 - **The dispatcher is one 2,000-line class.** Splitting it into a package (preparing a job, what follows each kind of job, budgets, pull requests) is a pure move that has not been done.
+- **The page check in the gate.** `scripts/ui-check.sh` clicks every button of the page in headless Chrome against a made-up project. It is run by hand, because it needs Chrome; a project's CI could run it.
+- **The research tools stay where they are.** `evaljudge.py`, `bench.py` and `benchbuild.py` (1,700 lines) were to move to their own package. Two runtime modules use `evaljudge` (`watch` for its fallback settings, `rulings` to import the old cases), and loading all three costs little at start, so the move would only tidy. Not done.
+- **Rotating `events.jsonl`.** The app now reads only the lines added since it last looked, which removes the cost that rotation was meant to remove. Rotating would also cut the history that `forge show` and the "passed their first review" figure read, so it is not done.
+- **One description of events for the terminal too.** The page and a bead's history share `describe.py`. `forge watch` keeps its own terse form (`watch.describe_event`), which is written for a narrow pane.
 
