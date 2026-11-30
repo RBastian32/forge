@@ -149,3 +149,13 @@ def test_an_empty_forecast_says_so(project: Project) -> None:
     result = forecast(project, [])
     assert result.ok and result.data["total"]["expected"] == 0
     assert "nothing" in result.message.lower()
+
+
+def test_a_bead_that_starts_with_its_tests_costs_a_tester_session_more() -> None:
+    from forge.forecast import averages, forecast_bead
+
+    table = averages([])
+    code = forecast_bead("standard", "code", table, 1.0)
+    test = forecast_bead("standard", "test", table, 1.0)
+    assert test["expected"] == pytest.approx(code["expected"] + 0.25)
+    assert test["low"] > code["low"]

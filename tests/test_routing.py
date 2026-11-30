@@ -239,6 +239,20 @@ def test_the_check_stays_off_the_provider_that_wrote_the_code(tmp_path: Path) ->
     assert off.choose("reviewer", "standard", avoid="claude").source == "config"
 
 
+def test_a_provider_short_on_room_is_not_used_just_to_be_a_different_one(tmp_path: Path) -> None:
+    # measured on the first real run: Claude 0.97, Codex 0.27, Gemini 0.28
+    r = balancing(tmp_path, {"claude": 0.97, "codex": 0.27, "agy": 0.28})
+    stays = r.choose("reviewer", "standard", avoid="claude")
+    assert stays.route is not None and stays.route.engine == "claude"
+    # one of them has room again: the check moves there
+    r = balancing(tmp_path, {"claude": 0.97, "codex": 0.27, "agy": 0.6})
+    assert r.choose("reviewer", "standard", avoid="claude").route.engine == "agy"  # type: ignore[union-attr]
+    # the floor is a setting
+    room = {"claude": 0.97, "codex": 0.27, "agy": 0.05}
+    eager = balancing(tmp_path, room, cross_min_room=0.1)
+    assert eager.choose("reviewer", "standard", avoid="claude").route.engine == "codex"  # type: ignore[union-attr]
+
+
 def test_the_local_model_the_planner_and_a_manual_route_are_never_moved(tmp_path: Path) -> None:
     r = balancing(tmp_path, {"claude": 0.1, "codex": 3.0})
     assert r.choose("coder", "trivial").route.engine == "claude-local"  # type: ignore[union-attr]

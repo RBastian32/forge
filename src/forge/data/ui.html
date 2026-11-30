@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>forge</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1c1b19; --soft: #6b6862; --line: #e3e0d9;
+    --accent: #2f6f4f; --warn: #a85a12; --bad: #a3271f; --bar: #d9d5cc; --chip: #efede8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614; --panel: #1e201d; --ink: #ecebe6; --soft: #a09d95; --line: #30332e;
+      --accent: #7fc79e; --warn: #e0a55c; --bad: #f08a80; --bar: #3a3d37; --chip: #2a2d28;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px;
+    padding: 18px 16px 10px; max-width: 1080px; margin: 0 auto;
+  }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  .state { color: var(--soft); }
+  .state b { color: var(--accent); font-weight: 600; }
+  .state b.off { color: var(--warn); }
+  main {
+    max-width: 1080px; margin: 0 auto; padding: 0 16px 40px;
+    display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr);
+  }
+  section {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; grid-column: span 12; min-width: 0;
+  }
+  @media (min-width: 860px) { section.half { grid-column: span 6; } }
+  h2 {
+    font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--soft);
+    margin: 0 0 10px; font-weight: 600;
+  }
+  .empty { color: var(--soft); }
+  .item { padding: 10px 0; border-top: 1px solid var(--line); }
+  .item:first-of-type { border-top: 0; padding-top: 0; }
+  .title { font-weight: 600; }
+  .id { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--soft); }
+  .why { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  textarea {
+    width: 100%; min-height: 64px; padding: 8px; border-radius: 8px; resize: vertical;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+  button {
+    font: inherit; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+  }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  button:disabled { opacity: .5; cursor: default; }
+  .said { color: var(--soft); font-size: 13.5px; }
+  .said.bad { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 5px 8px 5px 0; vertical-align: top; }
+  th { font-weight: 600; color: var(--soft); font-size: 12.5px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chip {
+    display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip);
+    font-size: 12.5px; white-space: nowrap;
+  }
+  .chip.human { color: var(--warn); }
+  .meter { margin: 8px 0 12px; }
+  .meter .name { display: flex; justify-content: space-between; gap: 8px; }
+  .bar { height: 8px; border-radius: 999px; background: var(--bar); overflow: hidden; margin-top: 4px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .bar i.warn { background: var(--warn); }
+  .bar i.bad { background: var(--bad); }
+  .feed { max-height: 340px; overflow: auto; font-size: 13.5px; }
+  .feed div { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .feed div:first-child { border-top: 0; }
+  .feed time { color: var(--soft); font: 12px ui-monospace, Menlo, monospace; margin-right: 6px; }
+  .scroll { overflow-x: auto; }
+  #error { color: var(--bad); padding: 0 16px; max-width: 1080px; margin: 0 auto 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="project">forge</h1>
+  <span class="state" id="state">loading…</span>
+</header>
+<div id="error" hidden></div>
+<main>
+  <section id="needs"><h2>Needs you</h2><div id="inbox" class="empty">Nothing.</div></section>
+  <section class="half"><h2>Working now</h2><div id="sessions" class="empty">Nothing is running.</div></section>
+  <section class="half"><h2>Usage left</h2><div id="usage"></div><div id="cost" class="said"></div></section>
+  <section><h2>Beads</h2><div class="scroll" id="beads"></div></section>
+  <section><h2>Recent</h2><div class="feed" id="feed"></div></section>
+</main>
+<script>
+const TOKEN = "__FORGE_TOKEN__";
+const drafts = {};          // bead -> text being typed, kept across refreshes
+const said = {};            // bead -> {text, bad}: the answer to the last action
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const clock = (iso) => (iso || "").slice(11, 16);
+const ago = (start, now) => {
+  const s = Math.max(0, Math.round(now - Date.parse(start) / 1000));
+  return s < 90 ? s + " s" : Math.round(s / 60) + " min";
+};
+const until = (epoch, now) => {
+  if (!epoch) return "";
+  const m = Math.round((epoch - now) / 60);
+  if (m <= 0) return "";
+  return m < 90 ? "resets in " + m + " min" : m < 2880 ? "resets in " + Math.round(m / 60) + " h"
+    : "resets in " + Math.round(m / 1440) + " days";
+};
+
+async function send(action, body, button) {
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/do/" + action, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-Forge-Token": TOKEN},
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    said[body.bead] = {text: data.message || data.error || "", bad: !res.ok};
+    if (res.ok) delete drafts[body.bead];
+  } catch (err) {
+    said[body.bead] = {text: String(err), bad: true};
+  }
+  refresh();
+}
+
+function inboxItem(item) {
+  const box = el("div", "item");
+  const head = el("div");
+  head.append(el("span", "title", item.title), " ", el("span", "id", item.bead));
+  box.append(head, el("div", "why", item.why));
+  const row = el("div", "row");
+  if (item.kind === "parked" || item.kind === "spec-question") {
+    const text = el("textarea");
+    text.placeholder = "Your answer. It goes to the coder with the bead.";
+    text.value = drafts[item.bead] || "";
+    text.oninput = () => { drafts[item.bead] = text.value; };
+    box.append(text);
+    const fix = el("button", "main", "Answer and continue");
+    fix.onclick = () => send("decide", {bead: item.bead, text: text.value, outcome: "fix"}, fix);
+    const accept = el("button", "", "Accept the work as it is");
+    accept.onclick = () => send("decide", {bead: item.bead, text: text.value || "Accept as it is.", outcome: "accept"}, accept);
+    row.append(fix, accept);
+  } else if (item.kind === "merged") {
+    const done = el("button", "main", "Looked it over: done");
+    done.onclick = () => send("done", {bead: item.bead}, done);
+    row.append(done);
+  } else if (item.command) {
+    row.append(el("span", "id", item.command));
+  }
+  const note = said[item.bead];
+  if (note) row.append(el("span", "said" + (note.bad ? " bad" : ""), note.text));
+  box.append(row);
+  return box;
+}
+
+function meter(label, used, tail) {
+  const box = el("div", "meter");
+  const name = el("div", "name");
+  name.append(el("span", "", label), el("span", "said", tail));
+  const bar = el("div", "bar"), fill = el("i");
+  const left = used == null ? null : Math.max(0, 100 - used);
+  fill.style.width = (left == null ? 0 : left) + "%";
+  if (left != null && left < 15) fill.className = "bad"; else if (left != null && left < 35) fill.className = "warn";
+  bar.append(fill);
+  box.append(name, bar);
+  return box;
+}
+
+function render(d) {
+  $("project").textContent = d.project;
+  const state = $("state");
+  state.replaceChildren();
+  const flag = el("b", d.running ? "" : "off", d.running ? "running" : "stopped");
+  state.append("forge is ", flag, d.running ? "" : " — start it with: forge run");
+
+  const inbox = $("inbox");
+  // Rebuild only when the list changed, so that typing is not interrupted.
+  const key = JSON.stringify([d.inbox.map((i) => [i.bead, i.kind, i.why]), said]);
+  if (inbox.dataset.key !== key) {
+    inbox.dataset.key = key;
+    inbox.className = d.inbox.length ? "" : "empty";
+    inbox.replaceChildren(...(d.inbox.length ? d.inbox.map(inboxItem) : ["Nothing. forge will stop here only for a question."]));
+  }
+
+  const sessions = $("sessions");
+  sessions.className = d.sessions.length ? "" : "empty";
+  sessions.replaceChildren(...(d.sessions.length ? d.sessions.map((s) => {
+    const box = el("div", "item");
+    const head = el("div");
+    head.append(el("span", "chip", s.role), " ", el("span", "title", s.title || s.bead), " ", el("span", "id", s.bead));
+    box.append(head, el("div", "said", s.label + (s.effort ? " @" + s.effort : "") + " · " + s.slot + " · " + ago(s.started, d.now)));
+    return box;
+  }) : ["Nothing is running."]));
+
+  const names = {claude: "Claude", codex: "Codex", agy: "Gemini"};
+  $("usage").replaceChildren(...d.usage.flatMap((u) => {
+    if (u.five_hour == null && u.weekly == null) return [meter(names[u.provider] + ": no reading yet", null, "")];
+    const rows = [];
+    if (u.five_hour != null) rows.push(meter(names[u.provider] + " · 5-hour window: " + Math.round(100 - u.five_hour) + "% left", u.five_hour, until(u.five_hour_resets_at, d.now)));
+    if (u.weekly != null) rows.push(meter(names[u.provider] + " · week: " + Math.round(100 - u.weekly) + "% left", u.weekly, until(u.weekly_resets_at, d.now)));
+    return rows;
+  }));
+  const c = d.cost;
+  $("cost").textContent = "Spent on this project: $" + c.cost_usd.toFixed(2) + " est. in " + c.sessions + " sessions"
+    + (c.unknown ? " (" + c.unknown + " without a price)" : "");
+
+  const table = el("table");
+  const head = el("tr");
+  ["Bead", "", "State", "Tier", "Waiting on"].forEach((h) => head.append(el("th", "", h)));
+  table.append(head);
+  d.beads.forEach((b) => {
+    const tr = el("tr");
+    const who = el("span", "chip" + (b.waiting_on === "human" ? " human" : ""), b.waiting_on === "human" ? "you" : b.waiting_on);
+    tr.append(el("td", "id", b.id), el("td", "", b.title), el("td", "", b.state + (b.round ? " r" + b.round : "")), el("td", "", b.tier || "-"));
+    const last = el("td"); last.append(who); tr.append(last);
+    table.append(tr);
+  });
+  $("beads").replaceChildren(d.beads.length ? table : el("div", "empty", "No open beads."));
+
+  $("feed").replaceChildren(...d.events.map((e) => {
+    const line = el("div");
+    line.append(el("time", "", clock(e.ts)), describe(e));
+    return line;
+  }));
+}
+
+function describe(e) {
+  const b = e.bead ? e.bead + ": " : "";
+  switch (e.type) {
+    case "state_changed": return b + (e.source || "new") + " → " + e.target + (e.reason ? " (" + e.reason + ")" : "");
+    case "session_started": return b + e.role + " started on " + e.label;
+    case "session_ended": return b + e.role + " ended, " + e.outcome + (e.cost_usd != null ? ", $" + Number(e.cost_usd).toFixed(2) : "") + ", " + e.turns + " turns";
+    case "merge": return b + "merged";
+    case "finding": return b + "finding " + e.id + " [" + e.severity + "] " + e.title;
+    case "ruling": return b + e.id + " ruled " + e.ruling;
+    case "repro": return b + "the test for " + e.id + " " + e.here + (e.base ? " (on the base: " + e.base + ")" : "");
+    case "repro_round": return b + (e.failing ? e.failing + " proving test(s) still fail" : "the proving tests pass");
+    case "tests_written": return b + "tests written first (" + (e.files || []).length + " file(s), " + e.by + ")";
+    case "promotion": return b + "moved from tier " + e.source + " to " + e.target;
+    case "rate_limit": return (e.provider || "") + " hit a usage limit";
+    default: return b + (e.text || e.type);
+  }
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/snapshot");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    $("error").hidden = true;
+    render(data);
+  } catch (err) {
+    $("error").hidden = false;
+    $("error").textContent = "forge ui cannot be reached: " + err.message;
+  }
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

@@ -294,6 +294,10 @@ class Schedule:
     # How much more room another provider must have before a job leaves the
     # provider the routing table names (0.25: a quarter more).
     margin: float = 0.25
+    # Keeping a check off the coder's provider is worth some room, not the last
+    # of it: a provider with less room than this (1.0 = on pace to last until
+    # its windows reset) is not used just to be a different one.
+    cross_min_room: float = 0.5
 
 
 @dataclass(frozen=True)

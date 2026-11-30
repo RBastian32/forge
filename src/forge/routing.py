@@ -214,8 +214,9 @@ class Router:
                 continue
             room = self._headroom(provider) if self._headroom else None
             usable.append((1.0 if room is None else room, route, provider))
-        if avoid and any(p != avoid for _, _, p in usable):
-            usable = [row for row in usable if row[2] != avoid]
+        others = [row for row in usable if row[2] != avoid and row[0] >= plan.cross_min_room]
+        if avoid and others:
+            usable = others
         elif not plan.balance:
             return None
         if not usable:

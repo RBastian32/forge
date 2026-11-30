@@ -143,6 +143,11 @@ def _parts(tier: str, kind: str, table: Table, rounds: float) -> tuple[float, fl
     if kind == "code":
         exp, low, high = after_code
         return coder + low, coder + exp, coder + high
+    if kind == "test":
+        # the tests first, then everything a coder job costs
+        base = _cost(table, tier, "tester")
+        exp, low, high = after_code
+        return base + coder + low, base + coder + exp, base + coder + high
     if kind == "review":
         exp, low, high = after_code
         return low, exp, high
@@ -170,6 +175,7 @@ def _pairs(tier: str, kind: str) -> list[tuple[str, str]]:
     pairs: dict[str, list[tuple[str, str]]] = {
         "classify": [(tier, "classifier"), (tier, "coder"), *after],
         "code": [(tier, "coder"), *after],
+        "test": [(tier, "tester"), (tier, "coder"), *after],
         "review": after,
         "judge": [(tier, "judge"), (up, "coder"), (tier, "reviewer")],
         "plan": [(tier, "planner")],
