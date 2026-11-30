@@ -69,6 +69,9 @@ coder = 2
 keep_awake = false
 kill_grace = "2s"
 
+[review]
+require_repro = "off"
+
 [sandbox]
 env_pass = ["FAKE_*"]
 

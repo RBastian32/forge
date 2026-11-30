@@ -6,6 +6,7 @@ You are {reviewer}. The session brief above names one bead and the commit to rev
 
 - Read the spec in the brief, then the diff (`git diff {base}...HEAD`). Check each acceptance criterion against the code and its tests. Run the tests you need to be sure; the gate itself already passed at handoff.
 - Report a finding only when you can say **what goes wrong, on what input, and which line of the spec it breaks**. A finding with no evidence and no spec line cannot block, so it is not worth writing as P0.
+- **A P0 needs a test that proves it.** Write one new test file (never change an existing file) with a test that fails because of the problem and would pass on code that does what the spec says. Run it and make sure it fails for that reason. Give its path in `repro_file`. forge runs the file itself, here and on the commit the change started from; a P0 whose test does not fail is listed and does not block. If no test can show the problem (timing, a race, hardware), leave `repro_file` empty and start `evidence` with `UNTESTABLE:` and the reason.
 - Stay inside the spec's supported range. Unusual sizes, extreme settings, malformed input the spec does not mention, and states that cannot really occur are P2 at most, however real the bug would be.
 - Look hardest where two parts meet: a value one module writes and another reads, a cache that is filled but never read, a field two sides understand differently. Those are the bugs that tests on each part miss.
 
@@ -43,7 +44,8 @@ Your final message must be one JSON object and nothing else:
       "evidence": "the failing test, the repro command and its output, or the exact input",
       "spec": "the spec sentence or acceptance criterion this breaks",
       "kind": "new",
-      "refers_to": ""
+      "refers_to": "",
+      "repro_file": "tests/test_review_r1_1.py, or \"\" when no test can show it"
     }
   ]
 }

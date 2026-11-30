@@ -195,7 +195,8 @@ class Tools:
 
     coder: list[str] = field(default_factory=_edit_tools)
     planner: list[str] = field(default_factory=_edit_tools)
-    reviewer: list[str] = field(default_factory=lambda: ["Bash", "Read", "Glob", "Grep"])
+    # Write: a reviewer proves a finding with a new test file (it edits nothing).
+    reviewer: list[str] = field(default_factory=lambda: ["Bash", "Read", "Write", "Glob", "Grep"])
     judge: list[str] = field(default_factory=list)
     classifier: list[str] = field(default_factory=list)
 
@@ -227,6 +228,17 @@ class Budgets:
 class Review:
     max_rounds: int = 3
     auto_follow_up: bool = True
+    # A finding may block only when a test proves it. "require": a P0 without a
+    # failing test is listed, not blocking. "warn": the test is run and recorded,
+    # nothing is demoted. "off": as before, opinion only.
+    require_repro: Literal["require", "warn", "off"] = "require"
+    # How forge runs the reviewer's test file. Exit 0: the test passes; exit 1:
+    # it fails (the proof); anything else: it could not run.
+    repro_command: str = "uv run pytest -q -p no:cacheprovider {file}"
+    repro_timeout: str = "5m"
+    # From the second round: when every confirmed finding came with a test,
+    # the round passes as soon as those tests pass, without a reviewer session.
+    round2: Literal["repro", "session"] = "repro"
 
 
 @dataclass(frozen=True)
@@ -598,6 +610,7 @@ _DURATION_KEYS = (
     ("dispatch", "wake_check"),
     ("tests", "timeout"),
     ("mutation", "timeout"),
+    ("review", "repro_timeout"),
 )
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 QUIET_HOURS = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$")

@@ -103,6 +103,10 @@ class AlreadyRunning(Exception):
     pass
 
 
+class Settled(Exception):
+    """Preparing a job settled it: no session is needed (the message says how)."""
+
+
 class PrepareError(Exception):
     """A session cannot be started for this bead as things stand."""
 
@@ -1183,6 +1187,12 @@ class Dispatcher:
         never allowed to stop the loop."""
         try:
             return self._start(job)
+        except Settled as done:
+            if self.running.get(job.slot) is job:
+                self.running.pop(job.slot)
+            self.log(str(done))
+            self.store.wake()
+            return False
         except Exception as exc:  # noqa: BLE001 - see docstring
             if self.running.get(job.slot) is job:
                 self.running.pop(job.slot)
@@ -1487,6 +1497,14 @@ class Dispatcher:
             self.tracker.update(bead.id, Update(note=f"Review round {bead.round} started"))
             self.store.set_bead_state(bead.id, **{f"review_started_r{bead.round}": True})
         job.worktree = worktree
+        if job.kind == "review":
+            # From round 2 the tests that proved the findings can settle the
+            # round on their own, with no reviewer session.
+            verdict = review.settle_by_tests(self.project, bead, worktree, session=job.session_id)
+            if verdict:
+                raise Settled(
+                    f"review   {bead.id} round {bead.round}: {verdict} (by the proving tests)"
+                )
         return brief.Context(
             role=job.role,
             tier=job.tier,
@@ -1850,6 +1868,16 @@ class Dispatcher:
             self.review_missing(job, result, bead, limited=limited, what="findings")
             return
         self.store.set_bead_state(bead.id, review_misses=0, crashes=0)
+        if job.worktree is not None:
+            from forge import repro
+
+            # A finding blocks when a test proves it: run the reviewer's tests
+            # before anything is ruled.
+            try:
+                for line in repro.check_review(self.project, bead, job.worktree):
+                    self.log(f"proof    {bead.id} {line}")
+            except Exception as exc:  # noqa: BLE001 - a broken check must not lose the review
+                self.log(f"proof    {bead.id}: the tests could not be checked ({exc})")
         verdict = review.conclude_review(self.project, bead, session=job.session_id)
         self.log(f"review   {bead.id} round {round_no}: {verdict}")
 

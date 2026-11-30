@@ -37,6 +37,9 @@ This document describes the modules, the bead state machine and the data flow. T
 | `gitops.py` | Git helpers: worktrees, branches, diff hunks, the merge preconditions in the primary checkout, trial merges, rebase checks. |
 | `gate.py` | Runs the project's gate command with a timeout and keeps the tail of its output. Caches results per commit. |
 | `engines/` | One adapter per engine behind one interface: build the command line and environment, parse the event stream into common events, read structured output. `claude.py` (cloud and local profile), `codex.py`, `agy.py`, `events.py`, `pricing.py`. |
+| `repro.py` | Runs the test a reviewer attached to a finding, on the reviewed commit and on the base, and rules from the result; keeps the test for the coder and for round 2. |
+| `rulings.py` | The findings the human ruled on (`.forge/rulings.jsonl`) and the lookup of the most similar ones for the judge. |
+| `bench.py`, `benchbuild.py` | `forge bench`: planted defects from a project's merged tickets, and scoring of judges, panels and a test-writing verifier against them. |
 | `sandbox.py` | Builds the per-session settings that confine a session to its worktree plus the bd database, and the scrubbed environment (no `TELEGRAM_*`, no tokens). |
 | `runner.py` | Runs one session: own process group, wall-clock watchdog, INT then KILL, JSONL log with a header line, live event parsing, and a `SessionResult`. |
 | `ratelimit.py` | Recognises a limit reply on every engine, parses the reset time, and keeps the per-provider limit state. |

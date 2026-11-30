@@ -236,7 +236,7 @@ def test_each_role_gets_only_the_tools_it_needs(
         argv = engines.get("claude").launch(spec(cfg, worktree, tmp_path, Route(), role=role, **kw))
         return argv.argv[argv.argv.index("--tools") + 1]
 
-    assert tools("reviewer") == "Bash,Read,Glob,Grep"
+    assert tools("reviewer") == "Bash,Read,Write,Glob,Grep"  # Write: the proving test
     assert tools("planner") == "Bash,Read,Edit,Write,Glob,Grep"
     assert tools("coder", skills=True).endswith(",Skill")  # /simplify needs the Skill tool
     # the judge and the classifier read and answer: no tools, and a short system prompt

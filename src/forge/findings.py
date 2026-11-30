@@ -62,6 +62,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
                     "spec",
                     "kind",
                     "refers_to",
+                    "repro_file",
                 ],
                 "additionalProperties": False,
                 "properties": {
@@ -74,6 +75,9 @@ REVIEW_SCHEMA: dict[str, Any] = {
                     "spec": {"type": "string"},
                     "kind": {"type": "string", "enum": ["new", "unfixed", "regression"]},
                     "refers_to": {"type": "string"},
+                    # A new test file that fails because of the finding ("" when
+                    # a test cannot show it; the evidence then says why).
+                    "repro_file": {"type": "string"},
                 },
             },
         },
@@ -126,6 +130,10 @@ class Finding:
     ruling: str = ""  # the judge's ruling, when there is one
     ruling_reason: str = ""
     follow_up: str = ""  # the bead filed for it, if any
+    repro_file: str = ""  # the test file the reviewer wrote to prove it
+    repro: str = ""  # what forge saw when it ran it: fails, passes, broken or missing
+    repro_base: str = ""  # the same test on the base commit
+    auto: bool = False  # ruled by forge from the test, not by the judge
 
     @property
     def blocks(self) -> bool:
@@ -156,6 +164,10 @@ class Review:
 
     def proposed(self) -> list[Finding]:
         return [f for f in self.findings if f.proposed]
+
+    def for_judge(self) -> list[Finding]:
+        """The proposed findings a test did not already settle."""
+        return [f for f in self.findings if f.proposed and not f.auto]
 
     def blocking(self) -> list[Finding]:
         return [f for f in self.findings if f.blocks]
@@ -210,6 +222,7 @@ def parse(data: Any, *, bead: str, round_no: int) -> Review:
                 spec=str(item.get("spec") or "").strip(),
                 kind=kind,
                 refers_to=str(item.get("refers_to") or "").strip(),
+                repro_file=str(item.get("repro_file") or "").strip(),
                 round=round_no,
             )
         )
@@ -322,7 +335,7 @@ def apply_rulings(review: Review, data: Any) -> Review:
     for item in data["rulings"]:
         if isinstance(item, dict) and item.get("id"):
             by_id[str(item["id"])] = item
-    for finding in review.proposed():
+    for finding in review.for_judge():
         item = by_id.get(finding.id)
         if item is None:
             finding.ruling = "blocks"
@@ -410,6 +423,19 @@ def render(findings: list[Finding], *, detail: bool = True) -> str:
         lines.append(f"  - Problem: {f.problem}")
         if f.evidence:
             lines.append(f"  - Evidence: {f.evidence}")
+        if f.repro:
+            shown = {
+                "fails": "forge ran the reviewer's test: it fails on this change",
+                "passes": "forge ran the reviewer's test: it passes, so it proves nothing",
+                "broken": "the reviewer's test could not be run",
+                "missing": "the reviewer named a test file that does not exist",
+            }.get(f.repro, f.repro)
+            base = {
+                "passes": "; it passes on the base (the change broke it)",
+                "fails": "; it fails on the base too (not caused by this change)",
+                "broken": "; it cannot run on the base (it tests new behaviour)",
+            }.get(f.repro_base, "")
+            lines.append(f"  - Proof: {shown}{base} (`{f.repro_file}`)")
         if f.spec:
             lines.append(f"  - Spec: {f.spec}")
         if f.ruling_reason:

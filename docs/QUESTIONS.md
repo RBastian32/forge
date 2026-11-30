@@ -80,3 +80,9 @@ To cut the fixed prompt of every session by about two thirds (DECISIONS D62), a 
 
 **Assumed:** that is the right trade; the brief and the context pack replace exploration by subagents, and the sandbox already stops most web access. **If not:** add a tool to a role under `[tools]` in `forge.toml` (for example `coder = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebSearch"]`), or set `lean = false` under `[engines.claude]` for everything.
 
+## 13. A blocking finding now needs a failing test
+
+A reviewer's P0 goes back to the coder only when forge has run a test for it and the test fails (DECISIONS D65). A P0 with no test, or with a test that passes, is listed for you at the merge and does not block.
+
+**Assumed:** `[review] require_repro = "require"`, with `uv run pytest -q -p no:cacheprovider {file}` as the command for one test file. **The cost:** a real problem that the reviewer could not, or did not, turn into a test is merged and listed; the reviewer can mark one `UNTESTABLE:` to have the judge rule on it. A project that is not tested with pytest must set `repro_command`. **If not:** `require_repro = "warn"` runs and records the tests and blocks as before; `"off"` ignores them.
+

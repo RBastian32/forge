@@ -107,6 +107,7 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
             "the code."
         )
         lines += ["", findings.render(last.blocking())]
+        lines += _proving_tests(bead_dir, last.blocking())
     elif state == "rebase":
         lines.append(
             f"The branch no longer merges cleanly into `{ctx.base}`. Rebase it onto "
@@ -300,6 +301,28 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
     lines += _reviewer_context(project)
     lines += ["", "## The bead", "", bead.spec()]
     return "\n".join(lines)
+
+
+def _proving_tests(bead_dir: Path, blockers: list[findings.Finding]) -> list[str]:
+    """The tests that proved the findings, for the coder to make pass."""
+    from forge import repro
+
+    shown = [f for f in blockers if f.repro == "fails" and repro.kept(bead_dir, f).is_file()]
+    if not shown:
+        return []
+    lines = [
+        "",
+        "## The tests that prove these findings",
+        "",
+        "Each test below fails on your commit. Add each file at the path given, unchanged, and "
+        "make it pass by fixing the code. forge runs its own copy of these tests when you hand "
+        "off: when they all pass, the round is over. If a test expects something the spec does "
+        "not ask for, do not bend the code to it: dispute the finding.",
+    ]
+    for f in shown:
+        body = repro.kept(bead_dir, f).read_text()
+        lines += ["", f"### `{f.repro_file}` (proves {f.id})", "", "```python", body[:6000], "```"]
+    return lines
 
 
 def _reviewer_context(project: Project) -> list[str]:

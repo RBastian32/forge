@@ -747,7 +747,7 @@ def test_round_two_blocks_on_an_unfixed_finding_and_on_a_regression(h: Harness) 
 def test_a_bead_that_keeps_failing_review_is_parked_at_max_rounds(
     repo: Path, fake_bd: Path, engines
 ) -> None:
-    h = harness_with(repo, engines, "\n[review]\nmax_rounds = 1\n")
+    h = harness_with(repo, engines, "", replace=("[review]\n", "[review]\nmax_rounds = 1\n"))
     bead = h.bead()
     review_plan(
         h,
@@ -1368,7 +1368,7 @@ def test_confirmed_findings_are_still_shown_after_a_park_and_a_plain_reassign(
 ) -> None:
     from forge.beads import Update
 
-    h = harness_with(repo, engines, "\n[review]\nmax_rounds = 1\n")
+    h = harness_with(repo, engines, "", replace=("[review]\n", "[review]\nmax_rounds = 1\n"))
     bead = h.bead()
     review_plan(
         h,
@@ -1498,7 +1498,7 @@ def test_the_round_is_never_reset_and_the_limit_counts_from_the_humans_decision(
 ) -> None:
     from forge import actions
 
-    h = harness_with(repo, engines, "\n[review]\nmax_rounds = 1\n")
+    h = harness_with(repo, engines, "", replace=("[review]\n", "[review]\nmax_rounds = 1\n"))
     bead = h.bead()
     fix = [
         {"run": ["sh", "-c", 'echo again >> hello.txt && git commit -qam "[$FORGE_BEAD] again"']},

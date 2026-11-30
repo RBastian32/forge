@@ -8,6 +8,7 @@ engine cannot return structured output and submits a file instead.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any
 
 from forge import actions, findings, gitops, precedents
@@ -88,6 +89,20 @@ def conclude_review(project: Project, bead: Bead, *, session: str = "") -> str:
         return "missing"
     proposed = review.proposed()
     counts = f"{len(review.findings)} findings, {len(proposed)} proposed as blocking"
+    if proposed and not review.for_judge():
+        # Every proposed finding was settled by its test: there is nothing for
+        # a judge to rule on.
+        review.judged = True
+        findings.save(project.store.bead_dir(bead.id), review)
+        actions.transition(
+            project,
+            bead,
+            "to-judge",
+            "forge",
+            reason=counts + ", settled by tests.",
+            session=session,
+        )
+        return conclude_judge(project, project.tracker.show(bead.id), session=session)
     if proposed:
         actions.transition(project, bead, "to-judge", "forge", reason=counts + ".", session=session)
         return "judge"
@@ -109,6 +124,95 @@ def _pass(project: Project, bead: Bead, review: Review, reason: str, *, session:
     project.store.set_bead_state(
         bead.id, reviewed_head=head, reviewed_patch=patch, merge_wait_since=time.time()
     )
+
+
+def settle_by_tests(
+    project: Project, bead: Bead, worktree: Path, *, session: str = ""
+) -> str | None:
+    """From the second round: when every confirmed finding of the last round
+    came with a test that failed, run forge's copies of those tests on the new
+    commit. All pass: the round passes. Any still fails: back to the coder.
+
+    Returns None when a reviewer has to look (no such tests, a dispute, the
+    setting is off), else what ``conclude_judge`` would return.
+    """
+    from forge import repro
+
+    cfg, store = project.cfg, project.store
+    round_no = current_round(bead)
+    if round_no < 2 or cfg.review.round2 != "repro" or not repro.enabled(cfg):
+        return None
+    bead_dir = store.bead_dir(bead.id)
+    if findings.load(bead_dir, round_no) is not None:
+        return None
+    blockers = repro.provable(findings.latest(bead_dir, before=round_no), bead_dir)
+    disputed = {d.get("finding") for d in disputes(project, bead.id)}
+    if not blockers or disputed & {f.id for f in blockers}:
+        return None
+    head = str(store.bead_state(bead.id).get("head", ""))
+    try:
+        failing = repro.still_failing(cfg, worktree, blockers, bead_dir)
+    finally:
+        gitops.git(worktree, "checkout", "--quiet", "--force", "--detach", head or "HEAD")
+        gitops.git(worktree, "clean", "-fdq")
+    review = Review(
+        bead=bead.id,
+        round=round_no,
+        head=head,
+        base=actions.base_of(project, bead),
+        reviewer="forge (the tests of the last round)",
+        summary=f"{len(blockers) - len(failing)} of {len(blockers)} proving tests now pass.",
+        submitted_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        judged=True,
+    )
+    for number, old in enumerate(failing, 1):
+        again = Finding(
+            id=f"r{round_no}-{number}",
+            file=old.file,
+            line=old.line,
+            severity="P0",
+            reported_severity="P0",
+            title=old.title,
+            problem=f"Not fixed: the test that proved {old.id} still fails. {old.problem}",
+            evidence=old.evidence,
+            spec=old.spec,
+            kind="unfixed",
+            refers_to=old.id,
+            round=round_no,
+            proposed=True,
+            repro_file=old.repro_file,
+            repro="fails",
+            auto=True,
+            ruling="blocks",
+            ruling_reason="The test that proved it still fails.",
+        )
+        copy = repro.kept(bead_dir, again)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(repro.kept(bead_dir, old).read_text())
+        review.findings.append(again)
+    findings.save(bead_dir, review)
+    store.event(
+        "repro_round", bead=bead.id, round=round_no, tests=len(blockers), failing=len(failing)
+    )
+    if not failing:
+        _pass(
+            project,
+            bead,
+            review,
+            f"The {len(blockers)} test(s) that proved the findings of round {round_no - 1} "
+            "now pass (no reviewer session).",
+            session=session,
+        )
+        return "pass"
+    actions.transition(
+        project,
+        bead,
+        "to-judge",
+        "forge",
+        reason=f"{len(failing)} proving test(s) still fail.",
+        session=session,
+    )
+    return conclude_judge(project, project.tracker.show(bead.id), session=session)
 
 
 # ---- the judge -------------------------------------------------------------------
@@ -139,8 +243,9 @@ def dispute(project: Project, bead_id: str, finding_id: str, why: str, *, actor:
 def judge_input(project: Project, bead: Bead, review: Review) -> str:
     """Everything the judge rules from: findings, disputes, hunks, precedents."""
     cfg = project.cfg
-    parts = ["## Findings to rule on", findings.render(review.proposed())]
-    relevant = {f.id for f in review.proposed()} | {f.refers_to for f in review.proposed()}
+    asked = review.for_judge()
+    parts = ["## Findings to rule on", findings.render(asked)]
+    relevant = {f.id for f in asked} | {f.refers_to for f in asked}
     said = [d for d in disputes(project, bead.id) if d.get("finding") in relevant]
     if said:
         parts.append("## The coder's disputes")
@@ -152,7 +257,7 @@ def judge_input(project: Project, bead: Bead, review: Review) -> str:
     hunks: list[str] = []
     seen: set[tuple[str, int]] = set()
     if review.head:
-        for f in review.proposed():
+        for f in asked:
             key = (f.file, f.line // 40)
             if key in seen:
                 continue
@@ -171,7 +276,7 @@ def judge_input(project: Project, bead: Bead, review: Review) -> str:
     parts.append(rules or "(none yet)")
     from forge import rulings
 
-    similar = rulings.render(cfg, [f"{f.problem} {f.file}" for f in review.proposed()])
+    similar = rulings.render(cfg, [f"{f.problem} {f.file}" for f in asked])
     if similar:
         parts.append(similar)
     return "\n\n".join(parts)
@@ -190,7 +295,7 @@ def submit_rulings(project: Project, bead_id: str, data: Any, *, session: str = 
     except FindingsError as exc:
         return Result.fail(f"The rulings are not usable: {exc}", 2)
     findings.save(bead_dir, review)
-    for f in review.proposed():
+    for f in review.for_judge():
         project.store.event(
             "ruling",
             bead=bead_id,
@@ -202,7 +307,7 @@ def submit_rulings(project: Project, bead_id: str, data: Any, *, session: str = 
             title=f.title,
         )
     project.store.wake()
-    counts = {r: sum(1 for f in review.proposed() if f.ruling == r) for r in findings.RULINGS}
+    counts = {r: sum(1 for f in review.for_judge() if f.ruling == r) for r in findings.RULINGS}
     return Result(
         True,
         f"Rulings recorded for {bead_id}: " + ", ".join(f"{n} {r}" for r, n in counts.items() if n),
