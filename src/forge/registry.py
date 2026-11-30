@@ -32,8 +32,10 @@ def _rows() -> list[dict[str, Any]]:
 def add(primary: Path | str, name: str = "") -> None:
     """Remember a project. Adding it again only refreshes its name."""
     where = str(Path(primary).resolve())
-    rows = [r for r in _rows() if r.get("path") != where]
-    rows.append({"path": where, "name": name or Path(where).name, "added": time.time()})
+    known = _rows()
+    since = next((r.get("added") for r in known if r.get("path") == where), None)  # keeps its place
+    rows = [r for r in known if r.get("path") != where]
+    rows.append({"path": where, "name": name or Path(where).name, "added": since or time.time()})
     with contextlib.suppress(OSError):  # a read-only home must not stop init or the app
         path().parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(path(), rows)

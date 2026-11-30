@@ -50,10 +50,10 @@ def test_projects_are_remembered_and_gone_ones_drop_out(tmp_path: Path) -> None:
     one, two = make_repo(tmp_path / "one"), make_repo(tmp_path / "two")
     registry.add(one, "Chore chart")
     registry.add(two, "Chore chart")  # the same name twice still gets its own key
-    registry.add(one, "Chore chart")  # adding again changes nothing
+    registry.add(one, "Chore chart")  # adding again changes nothing, the order included
     assert [(p["key"], Path(p["path"]).name) for p in registry.known()] == [
-        ("chore-chart", "two"),
-        ("chore-chart-2", "one"),
+        ("chore-chart", "one"),
+        ("chore-chart-2", "two"),
     ]
     (two / "forge.toml").unlink()
     assert [Path(p["path"]).name for p in registry.known()] == ["one"]
