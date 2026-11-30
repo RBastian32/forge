@@ -19,6 +19,14 @@ Ideas that came up while building forge and were not part of the brief. None is 
 - **Follow-up beads from discovered work get a spec stub.** `forge discovered` and `follow_up` rulings create bare beads. They could carry the finding's evidence as draft acceptance criteria, ready for `forge-refine`.
 - **`forge migrate --all-tiers`.** Migration maps the old coder and reviewer to the standard tier only. A project that ran entirely on Codex and agy may want every tier mapped away from Claude in one step.
 
+## The team, after the 20-pair test (proposed, not built)
+
+- **A tester role before the coder.** A model of one family turns each acceptance criterion into a failing test; a model of another family makes them pass. "Done" is then a test, not a reading.
+- **A verifier for findings that come without a test.** Today such a P0 is listed. A short session on another family proved 19 of 20 true claims and refuted 20 of 20 false ones at about $0.09 each; it could try before the finding is listed.
+- **Review depth by risk.** A trivial change whose tests were written first and pass could merge with no reviewer session, which is about half the cost of a bead.
+- **A usage scheduler.** Give each job to the provider with the most headroom against its reset time, never the coder's family for the check. The test found no reason to keep the judge on Opus or on Claude.
+- **Blind questions.** When forge asks the human, record the answer before showing any recommendation; the old rulings were anchored by one.
+
 ## For the app
 
 - **A read model.** `events.jsonl` is append-only and complete, but an app would rather ask "what is the state of every bead now, with its cost and its open findings" in one call. `forge status --json`, `forge inbox --json` and `forge show --json` are that today; a single `forge snapshot --json` would save round trips.

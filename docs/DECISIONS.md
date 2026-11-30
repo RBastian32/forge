@@ -154,6 +154,8 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D66. `forge bench` measures against planted defects, not past rulings.** One defect per merged ticket, on a line the ticket added, that the ticket's own tests catch and the rest of the suite does not; those test files are removed from what a model sees. A finding describing the defect is true of that tree and false of the clean one. It scores opinion judges, panels of them, and a verifier that must write a failing test.
 
+**D67. What the 20-pair test decided.** Evidence is the first judge: a verifier that had to write a failing test was right on 39 of 40 items on Sonnet and on Codex, with no unsound proof, where opinion judges blocked 16-18 of 20 real defects and 0-2 of 20 false claims. So the design of D65 stands, and three ideas are dropped: a panel of opinion judges as the main mechanism (three judges agreed on a false claim), a "does the spec say so" gate on proofs (it rejected over half of the sound ones), and an expensive model in the judge's seat (Haiku matched Opus). The judge that remains rules only on what a test cannot settle. Which provider it runs on should follow usage headroom, with one rule: not the coder's family.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.

@@ -364,3 +364,35 @@ Proposed design: a finding blocks only with a failing test that forge runs on th
 
 Proposed test on unseen beads: planted defects in merged sandbox tickets with a held-out test as proof, each paired with the same claim on the clean diff, plus real fixed defects from the history. A first slice of 20 pairs is estimated at $8-10; the full protocol at $50-100.
 
+### The 20-pair test with an objective answer key (2026-11-29/30)
+
+`forge bench` (new) took 20 merged sandbox tickets. In each it planted one defect on a line the ticket added, chosen so that the ticket's own tests catch it and the rest of the suite does not; those test files were then removed. Each ticket gives two items: the tree with the defect and the clean tree. A model (Sonnet, Codex and Gemini in turn) wrote the finding for each defect as a reviewer would. The same finding is true of the first tree and false of the second.
+
+| Setup | Blocked the real defect | Blocked the false claim | Cost (est.) |
+|---|---|---|---|
+| Verifier on Sonnet: must write a failing test, forge runs it | 19 of 20 | 0 of 20 | $3.48 |
+| Verifier on Codex | 19 of 20 | 0 of 20 | plan usage |
+| Opinion judge, Gemini | 18 of 20 | 2 of 20 | plan usage |
+| Opinion judge, Codex | 17 of 20 | 1 of 20 | plan usage |
+| Opinion judge, Opus 5.5 | 16 of 20 | 1 of 20 | $1.84 |
+| Opinion judge, Sonnet 5.5 | 16 of 20 | 0 of 20 | $0.96 |
+| Opinion judge, Haiku 5.5 | 16 of 20 | 1 of 20 | $0.06 |
+| Opus + Codex, either blocks | 19 of 20 | 2 of 20 | |
+| Opus + Codex, both block | 14 of 20 | 0 of 20 | |
+
+What it shows:
+
+- **Running code is the best judge.** Every proof was sound: each failing test failed on the defect and passed on the clean code, and no verifier produced a failing test for a false claim. The one defect neither verifier proved (`sbx-6ja.62`) changes a constant that gives the same pixel on the panel; all five opinion judges also let it pass. It is arguably not a defect.
+- **Opinion judges are good at "is this claim true", not at chance.** 80-90% of real defects blocked, 0-10% of false claims. The chance-level result of the replay was the old rulings, not the judges.
+- **Voting does not fix an opinion.** Three judges from two families blocked the same false claim (`sbx-6ja.60`); the verifiers refuted it by running the code. The three Claude models missed the same two real defects that Codex and Gemini caught, so a second family adds something, at the price of more false blocks.
+- **The model in the judge's seat hardly matters.** Haiku matched Opus at a thirtieth of the cost. No judge did worse on findings written by its own family.
+- **A literal "does the spec say so" check is harmful.** Used as a gate on the proofs, it rejected 13 of 19 sound ones on Codex and 11 of 19 on Sonnet, because specs do not mention such details. It is not in forge.
+
+Limits: 20 pairs give about ±20 points, so the judges cannot be ranked against each other. The defects are one-line mutations and the finding points at the right line. Removing a ticket's whole test file leaves the visible tree with fewer tests than a real review sees. The test measures whether a claim is true, not whether a true one is worth fixing.
+
+Estimated spend of this test: $6.78 on Claude; Codex and Gemini ran on their plans. To repeat it: `forge bench build --repo ~/projects/sandbox --dir <folder>`, then `claims`, `judge`, `verify` and `report` with `--model`.
+
+### Built: a finding blocks when a test proves it
+
+`src/forge/repro.py` (DECISIONS D65). The reviewer attaches a new test file to a P0. forge runs it on the reviewed commit and on the base: passes on the base and fails here, the finding blocks with no judge; fails on both, a follow-up bead; cannot run on the base, the judge rules with the proof attached; no test or a test that does not fail, listed and not blocking (`UNTESTABLE:` still reaches the judge). The coder gets the test with the finding. From round 2 forge runs its own kept copy, so an edited test does not count, and when the kept tests pass the round ends with no reviewer session. 12 end-to-end tests on fake engines; no real bead has gone through it yet.
+
