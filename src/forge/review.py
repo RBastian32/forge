@@ -169,6 +169,11 @@ def judge_input(project: Project, bead: Bead, review: Review) -> str:
     rules = precedents.load(cfg)
     parts.append("## Precedents")
     parts.append(rules or "(none yet)")
+    from forge import rulings
+
+    similar = rulings.render(cfg, [f"{f.problem} {f.file}" for f in review.proposed()])
+    if similar:
+        parts.append(similar)
     return "\n\n".join(parts)
 
 

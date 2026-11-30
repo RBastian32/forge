@@ -251,6 +251,10 @@ def cmd_precedents(args: argparse.Namespace) -> Result:
 
     project = cli._project(args)
     cfg = project.cfg
+    if args.action in ("cases", "nearest", "import"):
+        from forge import rulings
+
+        return rulings.handle(args, cfg)
     if args.action == "add":
         cli._human_only(args, "precedents add")
         if not args.rule:
@@ -329,9 +333,20 @@ def register(add: Any) -> None:
     p.add_argument("text", nargs="?", help="reject: what to change")
     p.add_argument("--bead")
 
-    p = add("precedents", cmd_precedents, "Show or add to the rules the judge follows.")
-    p.add_argument("action", nargs="?", default="show", choices=("show", "add", "seed"))
-    p.add_argument("rule", nargs="?")
+    p = add(
+        "precedents",
+        cmd_precedents,
+        "The rules the judge follows, and the past findings you ruled on (cases).",
+    )
+    p.add_argument(
+        "action",
+        nargs="?",
+        default="show",
+        choices=("show", "add", "seed", "cases", "nearest", "import"),
+    )
+    p.add_argument("rule", nargs="?", help="add: the rule; nearest: the finding to look up")
+    p.add_argument("-k", type=int, default=6, help="cases, nearest: how many to show")
+    p.add_argument("--data", help="import: folder with the labelled findings")
 
     from forge import evaljudge, eventscli, routes, service, skillcli, stats, watch
     from forge.setup import cli as setup_cli

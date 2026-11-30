@@ -327,7 +327,34 @@ def add_specs(cases: list[Case], show: Callable[[str], Any]) -> int:
     return found
 
 
-def build_prompt(case: Case, rules: str, human: str) -> str:
+def as_rulings(cases: list[Case]) -> list[Any]:
+    """The labelled findings as past rulings, for the judge's lookup."""
+    from forge import rulings
+
+    return [
+        rulings.Ruling(
+            bead=case.bead,
+            finding=f.id,
+            text=" ".join(f.problem.split())[: rulings.MAX_TEXT],
+            ruling=rulings.FIX if case.expected[f.id] == "blocks" else rulings.ACCEPT,
+            words=case.decisions.get(f.id, ""),
+            file=f.file,
+        )
+        for case in cases
+        for f in case.findings
+    ]
+
+
+def similar_for(case: Case, pool: list[Any], human: str) -> str:
+    """The nearest past rulings for a case, never from the case's own bead: the
+    judge must not be shown the answer it is being tested on."""
+    from forge import rulings
+
+    queries = [f"{f.problem} {f.file}" for f in case.findings]
+    return rulings.render_rows(pool, queries, human=human, exclude_bead=case.bead)
+
+
+def build_prompt(case: Case, rules: str, human: str, similar: str = "") -> str:
     """The judge's prompt for one case: what there is of the bead, the
     findings, the precedents, then the same role prompt as in the live loop."""
     parts = [
@@ -358,6 +385,7 @@ def build_prompt(case: Case, rules: str, human: str) -> str:
         "",
         rules or "(none)",
         "",
+        *([similar, ""] if similar else []),
         brief.role_prompt("judge").replace("{human}", human),
     ]
     return "\n".join(parts)
@@ -400,6 +428,7 @@ def run(
     progress: Callable[[str], None] | None = None,
     show: Callable[[str], Any] | None = None,
     judge: Route | None = None,
+    past_rulings: bool = False,
 ) -> Result:
     """Replay the labelled findings through the judge.
 
@@ -410,6 +439,7 @@ def run(
         cases = load_cases(data_dir)
     except (OSError, ValueError, LookupError) as exc:
         return Result.fail(f"Cannot load the evaluation data: {exc}", 2)
+    pool = as_rulings(cases) if past_rulings else []  # before --limit: the whole set
     if limit:
         cases = cases[:limit]
     with_spec = add_specs(cases, show) if show is not None else 0
@@ -427,7 +457,8 @@ def run(
             f"{' @' + route.effort if route.effort else ''}; precedents: {precedents_from}"
             f"{spec_note}; "
             f"cap ${max_usd:.2f} (${per_session_usd:.2f} per session). Nothing was run.\n\n"
-            "The prompt for the first bead:\n\n" + build_prompt(cases[0], rules, human)
+            "The prompt for the first bead:\n\n"
+            + build_prompt(cases[0], rules, human, similar_for(cases[0], pool, human))
         )
         return Result(True, text, data={"beads": len(cases), "findings": total, "dry_run": True})
 
@@ -440,7 +471,8 @@ def run(
             report.skipped.append(case.bead)
             continue
         budget = min(per_session_usd, left)
-        result = _judge(cfg, case, build_prompt(case, rules, human), budget, work, engine_name)
+        prompt = build_prompt(case, rules, human, similar_for(case, pool, human))
+        result = _judge(cfg, case, prompt, budget, work, engine_name)
         report.sessions += 1
         engine = engines.get(engine_name)
         cost, _ = engine.cost(result.totals, route, cfg)
@@ -471,6 +503,7 @@ def run(
             )
     summary = report.summary()
     summary["beads_with_spec"] = with_spec
+    summary["past_rulings"] = past_rulings
     data = {**summary, "outcomes": [o.__dict__ | {"agrees": o.agrees} for o in report.outcomes]}
     target = out or (work / f"judge-{time.strftime('%Y%m%d-%H%M%S')}.json")
     write_json_atomic(target, data)
@@ -609,6 +642,7 @@ def register(add: Any) -> None:
             cfg,
             show=show,
             judge=judge,
+            past_rulings=args.rulings,
             data_dir=Path(args.data) if args.data else None,
             max_usd=args.max_usd,
             per_session_usd=args.per_session_usd,
@@ -647,6 +681,12 @@ def register(add: Any) -> None:
         "--specs",
         metavar="DIR",
         help="read each bead's full spec from the tracker of the project in DIR (read only)",
+    )
+    p.add_argument(
+        "--rulings",
+        action="store_true",
+        help="show the judge the most similar labelled findings from the other beads "
+        "(held out: never the bead being judged)",
     )
     p.add_argument("--dry-run", action="store_true", help="show what would run; call no model")
     p.add_argument("--out", help="where to save the results as JSON")

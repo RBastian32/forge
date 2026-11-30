@@ -326,3 +326,27 @@ Not done as planned: skipping the trial-merge gate on an unchanged tree (DECISIO
 
 Estimated spend of this stage's real runs: about $0.45.
 
+### The sandbox is migrated (2026-11-29)
+
+With the user's go-ahead the two idle `run.sh` processes of the old loop were stopped (no bead was in progress) and `forge migrate --apply` ran in `~/projects/sandbox`, then `forge update` (merge worktree, version stamp). The setup is committed there as `2afd171`, not pushed. `forge doctor`: 0 problems. 14 open beads, none assigned to an agent, so `forge run` starts nothing until a bead is assigned. The standard tier kept the old pairing (Codex codes, agy reviews); the other tiers use forge's defaults. `.loop/` is still there.
+
+### Stage 2, first part: past rulings and a held-out test of the judge
+
+Built: `.forge/rulings.jsonl` (`src/forge/rulings.py`), a BM25 lookup of the past findings most like the ones being judged, shown to the judge with the ruling and the human's words; `forge precedents cases | nearest | import`; `forge eval judge --rulings`, which shows the judge the similar labelled findings of the other beads and never the bead under test.
+
+Held-out results (full spec, no written precedents, nearest past rulings from other beads):
+
+| Judge | Agreement | Kappa | Blocks, and how many the labels say fix |
+|---|---|---|---|
+| Haiku 5.5 | 27 of 52 (52%) | 0.05 | 36, 18 |
+| Sonnet 5.5 | 33 of 56 (59%) | 0.16 | 10, 7 |
+| Opus 5.5 | 29 of 55 (53%) | 0.08 | 14, 8 |
+| Sonnet + Opus, where both agree (44 of 56) | 57% | 0.19 | 7, 6 |
+| All three, where all agree (20 of 56) | 65% | 0.33 | 6, 5 |
+
+No judge, alone or in a panel, matches the labels on unseen beads better than chance. The 66% of the earlier run was the precedents fitting the labels they were written from. One pattern is stable across runs: a "blocks" ruling matches the labels far more often than a "not blocking" one.
+
+**The labels themselves are not a sound answer key.** The user said that much of the time they clicked what the interactive assistant recommended. So these numbers measure agreement with past recommendations, not with a considered human ruling, and the panel design is not decided by them. Next: a test on unseen beads with an objective ground truth, and judges from other model families. The panel, the hold state and the rest of stage 2 wait for that.
+
+Estimated spend of these runs: about $2.05.
+
