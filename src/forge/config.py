@@ -257,6 +257,10 @@ class Review:
     # How forge runs the reviewer's test file. Exit 0: the test passes; exit 1:
     # it fails (the proof); anything else: it could not run.
     repro_command: str = "uv run pytest -q -p no:cacheprovider {file}"
+    # What the reviewer names a proving test. {bead} is the bead's id with
+    # underscores, {round} the review round, {n} the reviewer's own count. A
+    # path puts it in a folder: "test/host/review_{bead}_r{round}_{n}.cpp".
+    repro_name: str = "test_review_{bead}_r{round}_{n}.py"
     repro_timeout: str = "5m"
     # From the second round: when every confirmed finding came with a test,
     # the round passes as soon as those tests pass, without a reviewer session.

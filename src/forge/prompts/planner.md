@@ -41,7 +41,7 @@ Your final message must be one JSON object and nothing else:
       "description": "what to build, and the contract files it builds against",
       "acceptance": "1. ...\n2. ...",
       "tier": "standard",
-      "gate": "uv run ruff check && uv run pytest -q tests/contract/test_parser.py",
+      "gate": "the project's own check, narrowed to this piece (for a Python project: uv run ruff check && uv run pytest -q tests/contract/test_parser.py)",
       "depends_on": []
     }
   ],

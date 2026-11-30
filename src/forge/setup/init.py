@@ -48,6 +48,7 @@ def render_toml(
     coder: str,
     reviewer: str,
     slots: int,
+    use_uv: bool = True,
 ) -> str:
     kwargs: dict[str, Any] = {
         "name": _q(name),
@@ -63,6 +64,15 @@ def render_toml(
         '[agents]\ncoder = "Ralph"\nreviewer = "Alice"',
         f'[agents]\ncoder = "{_q(coder)}"\nreviewer = "{_q(reviewer)}"',
     )
+    if not use_uv:
+        # Not a uv project: the default set-up of a work folder (`uv sync`) and
+        # the commands that run tests with pytest do not apply. The project
+        # says its own ([tests] command, [review] repro_command).
+        text = text.replace(
+            'facts = """',
+            '# What to run in a fresh work folder ("": nothing).\nsetup = ""\nfacts = """',
+            1,
+        )
     return text.replace("[slots]\ncoder = 2", f"[slots]\ncoder = {int(slots)}")
 
 
@@ -180,6 +190,7 @@ def init(
         coder=coder,
         reviewer=reviewer,
         slots=slots,
+        use_uv=use_uv,
     )
     problems = _problems(directory, text, mode=mode, force=force, use_bd=use_bd, use_uv=use_uv)
     if problems:

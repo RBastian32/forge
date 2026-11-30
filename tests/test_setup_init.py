@@ -314,3 +314,14 @@ def test_register_adds_three_commands() -> None:
 
     register(add)
     assert names == ["init", "update", "doctor"]
+
+
+def test_a_project_without_uv_gets_no_uv_set_up_command(tools: Path, tmp_path: Path) -> None:
+    # Found on the first C++ project: every work folder's set-up failed with
+    # "No pyproject.toml found", because the default set-up command is `uv sync`.
+    root = tmp_path / "firmware"
+    result = go(root, use_uv=False, github="off")
+    assert result.ok, result.message
+    cfg = config_mod.load(root / "forge.toml")
+    assert cfg.project.setup == ""
+    assert statuses(result)["worktrees"] == "done"

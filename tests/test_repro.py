@@ -229,6 +229,20 @@ def test_the_reviewer_is_told_a_file_name_no_earlier_bead_used(hp: Harness) -> N
     assert f"`test_review_{stem}_r1_<n>.py`" in prompt and "It must be a new file" in prompt
 
 
+def test_the_proving_tests_name_follows_the_projects_template(
+    repo: Path, engines: FakeEngines
+) -> None:
+    # A C++ project keeps its tests elsewhere and under another ending.
+    named = (PROOF[0], PROOF[1] + 'repro_name = "test/host/review_{bead}_r{round}_{n}.cpp"\n')
+    h = harness_with(repo, engines, "", replace=named)
+    h.bead()
+    review_plan(h, {"match": {"role": "reviewer"}, "steps": review_with()})
+    h.run()
+    brief = next(c for c in h.engines.calls() if c["role"] == "reviewer")["argv"][1]
+    assert "Name a proving test `test/host/review_tst_001_r1_<n>.cpp`" in brief
+    assert "at that path" in brief
+
+
 def test_a_test_written_over_an_existing_file_is_not_a_proof(hp: Harness) -> None:
     # seen on a real run: the reviewer reused the name of an earlier bead's proving test
     bead = hp.bead()

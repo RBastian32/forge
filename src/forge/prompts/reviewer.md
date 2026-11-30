@@ -36,7 +36,7 @@ Your final message must be one JSON object and nothing else:
   ],
   "findings": [
     {
-      "file": "path/from/repo/root.py",
+      "file": "path/from/the/repo/root",
       "line": 42,
       "severity": "P0",
       "title": "one line",

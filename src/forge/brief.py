@@ -270,11 +270,18 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
         # A name no earlier bead's test has: the tests that proved earlier
         # findings stay in the repository under their own names.
         stem = "".join(ch if ch.isalnum() else "_" for ch in bead.id)
+        pattern = project.cfg.review.repro_name
+        try:
+            name = pattern.format(bead=stem, round=round_no, n="<n>")
+        except (KeyError, IndexError, ValueError):  # a broken template: the shipped name
+            name = f"test_review_{stem}_r{round_no}_<n>.py"
+        where = (
+            "at that path" if "/" in name else "in the directory where this project's tests live"
+        )
         lines += [
             "",
-            f"Name a proving test `test_review_{stem}_r{round_no}_<n>.py` (n counts your "
-            "findings), in the directory where this project's tests live. It must be a new "
-            "file: forge does not accept a test written into a file that already exists.",
+            f"Name a proving test `{name}` (n counts your findings), {where}. It must be a "
+            "new file: forge does not accept a test written into a file that already exists.",
         ]
     if saved.get("integration"):
         from forge import planner
