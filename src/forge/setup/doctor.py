@@ -22,7 +22,9 @@ from forge.config import Config, ConfigError
 from forge.setup import update
 
 Check = dict[str, Any]
-NO_VERSION = ("herdr-app", "caffeinate")
+# Tools that are not started to ask their version: the first two have no such
+# option, and every start of agy signs in to the account (a notice each time).
+NO_VERSION = ("herdr-app", "caffeinate", "agy")
 ENGINE_TOOL = {
     "claude": "claude",
     "claude-local": "claude",

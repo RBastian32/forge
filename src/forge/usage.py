@@ -14,6 +14,7 @@ started only to run into the limit. A running session is never interrupted.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -34,7 +35,7 @@ CACHE_SECONDS = 120.0
 FIVE_HOURS = 5 * 3600.0
 WEEK = 7 * 86400.0
 HEADROOM_CAP = 4.0  # beyond this, "more room" is no reason to prefer a provider
-AGY_CACHE_SECONDS = 600.0
+AGY_CACHE_SECONDS = 1800.0
 
 
 @dataclass
@@ -211,6 +212,53 @@ def parse_agy_usage(output: str) -> Quota:
     return quota
 
 
+def agy_shared_path() -> Path:
+    """Where the last Gemini usage reading is kept for every forge process."""
+    return Path.home() / ".forge" / "usage-agy.json"
+
+
+def read_agy_shared(binary: str = "agy", *, now: float | None = None) -> Quota:
+    """Gemini's usage, asked for at most once per ``AGY_CACHE_SECONDS`` on this
+    machine, whatever the number of forge processes and projects.
+
+    Every start of ``agy`` signs in to the account, and the person gets a
+    sign-in notice each time. forge once started it about once a minute (each
+    process and each project asked on its own); the reading is now shared
+    through one small file, and a failed probe is remembered just as long.
+    """
+    now = time.time() if now is None else now
+    path = agy_shared_path()
+    saved = read_json(path, {})
+    if isinstance(saved, dict) and now - float(saved.get("at") or 0) < AGY_CACHE_SECONDS:
+        return Quota(
+            "agy",
+            five_hour=_pct(saved.get("five_hour")),
+            five_hour_resets_at=epoch(saved.get("five_hour_resets_at")),
+            weekly=_pct(saved.get("weekly")),
+            weekly_resets_at=epoch(saved.get("weekly_resets_at")),
+            source=str(saved.get("source") or ""),
+        )
+    # Claim the slot before the probe runs, so that another process that looks
+    # in the next seconds does not start a second one.
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(path, {**(saved if isinstance(saved, dict) else {}), "at": now})
+    quota = read_agy(binary)
+    with contextlib.suppress(OSError):
+        write_json_atomic(
+            path,
+            {
+                "at": now,
+                "five_hour": quota.five_hour,
+                "five_hour_resets_at": quota.five_hour_resets_at,
+                "weekly": quota.weekly,
+                "weekly_resets_at": quota.weekly_resets_at,
+                "source": quota.source,
+            },
+        )
+    return quota
+
+
 def read_agy(binary: str = "agy") -> Quota:
     path = shutil.which(binary)
     if not path:
@@ -319,7 +367,7 @@ class Usage:
         if provider == "agy":
             if not cfg.rate_limits.agy_usage_probe:
                 return Quota("agy")
-            return read_agy(cfg.engines.agy.bin or "agy")
+            return read_agy_shared(cfg.engines.agy.bin or "agy", now=now)
         return Quota(provider)
 
     def headroom(self, provider: str) -> float | None:

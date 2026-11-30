@@ -176,7 +176,11 @@ def test_the_page_never_waits_for_the_gemini_probe(cfg, monkeypatch) -> None:
     from forge import ui
 
     rows = ui.windows(cfg, meter, 0.0)  # everything the page shows about usage
-    assert [r["provider"] for r in rows] == ["claude", "codex", "agy"] and len(calls) == 1
+    assert [r["provider"] for r in rows] == ["claude", "codex", "agy"]
+    for _ in range(200):  # the probe starts in the background
+        if calls:
+            break
+        threading.Event().wait(0.01)
     assert meter.quota_soon("agy").five_hour is None and len(calls) == 1  # one probe, not two
     release.set()
     for _ in range(200):
@@ -184,3 +188,34 @@ def test_the_page_never_waits_for_the_gemini_probe(cfg, monkeypatch) -> None:
             break
         threading.Event().wait(0.01)
     assert meter.quota_soon("agy").five_hour == 40.0 and len(calls) == 1
+
+
+def test_gemini_is_asked_once_for_every_process_and_project(cfg, monkeypatch) -> None:
+    # Found on a real day: forge started `agy` about once a minute, because each
+    # process and each project asked on its own, and every start signs in.
+    from forge import usage as usage_mod
+
+    calls = []
+
+    def probe(binary: str = "agy") -> usage_mod.Quota:
+        calls.append(binary)
+        return usage_mod.Quota("agy", five_hour=40.0, weekly=10.0, source="agy -p /usage")
+
+    monkeypatch.setattr(usage_mod, "read_agy", probe)
+    first = usage_mod.Usage(cfg).quota("agy")
+    assert first.five_hour == 40.0 and len(calls) == 1
+    # another process (a new Usage) and another moment within half an hour: no new start
+    again = usage_mod.Usage(cfg, clock=lambda: __import__("time").time() + 1700).quota("agy")
+    assert again.five_hour == 40.0 and again.weekly == 10.0 and len(calls) == 1
+    assert usage_mod.agy_shared_path().is_file()
+    # after half an hour it is asked again, once
+    later = usage_mod.Usage(cfg, clock=lambda: __import__("time").time() + 1900)
+    assert later.quota("agy").five_hour == 40.0 and len(calls) == 2
+    # a probe that fails is remembered as long, so a signed-out agy is not started over and over
+    monkeypatch.setattr(
+        usage_mod, "read_agy", lambda binary="agy": calls.append(binary) or usage_mod.Quota("agy")
+    )
+    far = lambda: __import__("time").time() + 4000  # noqa: E731
+    assert usage_mod.Usage(cfg, clock=far).quota("agy").five_hour is None and len(calls) == 3
+    assert usage_mod.Usage(cfg, clock=lambda: far() + 600).quota("agy").five_hour is None
+    assert len(calls) == 3
