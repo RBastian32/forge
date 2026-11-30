@@ -21,8 +21,12 @@ FALLBACK = {"rate_limits": {"on_limit": "fallback", "fallback": {"coder": [{"eng
 NOW = 1_800_000_000.0
 
 
+# These tests are about the routing table and its detours: balancing is off.
+FIXED = {"schedule": {"balance": False, "cross_check": False}}
+
+
 def make(tmp_path: Path, extra: dict | None = None) -> Project:
-    cfg = config_mod.from_dict({**MIN, **(extra or {})}, tmp_path / "demo")
+    cfg = config_mod.from_dict({**FIXED, **MIN, **(extra or {})}, tmp_path / "demo")
     return Project.for_config(cfg, tracker=MemoryTracker())
 
 

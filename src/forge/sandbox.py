@@ -40,7 +40,9 @@ def write_roots(cfg: Config, cwd: Path) -> list[Path]:
     """Directories outside the worktree a session must be able to write:
     the shared git directory (commits), the bd database and forge's state
     (the ``forge`` commands), and the uv cache (``uv run``)."""
-    roots = [cfg.primary / ".beads", cfg.state_dir]
+    # bd takes a lock file beside its database; without it every bd command in
+    # a session warned that it ran unlocked (seen on the first real trial).
+    roots = [cfg.primary / ".beads", cfg.primary / ".beads.gate.lock", cfg.state_dir]
     if gitops.is_repo(cwd):
         roots.insert(0, gitops.common_dir(cwd))
     uv_cache = os.environ.get("UV_CACHE_DIR") or str(Path.home() / ".cache" / "uv")

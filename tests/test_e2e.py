@@ -72,6 +72,10 @@ kill_grace = "2s"
 [review]
 require_repro = "off"
 
+[schedule]
+balance = false
+cross_check = false
+
 [sandbox]
 env_pass = ["FAKE_*"]
 

@@ -30,6 +30,9 @@ from forge.events import RateInfo
 from forge.records import read_json, write_json_atomic
 
 CACHE_SECONDS = 120.0
+FIVE_HOURS = 5 * 3600.0
+WEEK = 7 * 86400.0
+HEADROOM_CAP = 4.0  # beyond this, "more room" is no reason to prefer a provider
 AGY_CACHE_SECONDS = 600.0
 
 
@@ -69,6 +72,23 @@ class Quota:
 
     def known(self) -> bool:
         return self.five_hour is not None or self.weekly is not None or self.limited
+
+    def headroom(self, now: float) -> float | None:
+        """How much room is left for the time that is left, in the tighter of
+        the two windows. 1.0 means on pace to use the window up exactly as it
+        resets; 2.0 means it could be used twice as fast; near 0 means nearly
+        out. None when nothing is known."""
+        scores = []
+        for used, resets, length in (
+            (self.active_five_hour(now), self.five_hour_resets_at, FIVE_HOURS),
+            (self.active_weekly(now), self.weekly_resets_at, WEEK),
+        ):
+            if used is None:
+                continue
+            left = max(0.0, 1.0 - used / 100.0)
+            time_left = 1.0 if resets is None else min(1.0, max(0.02, (resets - now) / length))
+            scores.append(min(left / time_left, HEADROOM_CAP))
+        return min(scores) if scores else None
 
 
 def epoch(raw: object) -> float | None:
@@ -274,6 +294,10 @@ class Usage:
                 return Quota("agy")
             return read_agy(cfg.engines.agy.bin or "agy")
         return Quota(provider)
+
+    def headroom(self, provider: str) -> float | None:
+        """Room left for the time left on ``provider`` (see ``Quota.headroom``)."""
+        return self.quota(provider).headroom(self.clock())
 
     def hot(self, provider: str) -> str:
         """Why ``provider`` is nearly full, or "" (the router's question)."""

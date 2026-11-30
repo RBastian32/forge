@@ -22,9 +22,7 @@ Milestone 9 asks for a spec check before a bead can be assigned: numbered accept
 
 `swap.py auto` moved a role when both roles ended up on one provider and another healthy provider existed.
 
-**Assumed:** no. Each tier's routes are chosen on purpose in `forge.toml`: the hard tier already reviews on a second model family (Codex), and the trivial and standard tiers review on Sonnet because a quick or single pass on the same family is the cheap choice the brief describes. An automatic rule would override those choices.
-
-**If you want it back:** it would be a setting such as `[rate_limits] separate_providers = true` applied in the router; say so and it is a small change.
+**Answered (2026-11-30): yes.** `[schedule] cross_check = true` (the default) keeps the reviewer and the judge off the provider that wrote the code whenever another provider has room. The first answer here was "no"; the 20-pair test and the research on judges of their own family's code changed it. See question 14.
 
 ## 4. Mutation testing is off until you turn it on
 
@@ -85,4 +83,10 @@ To cut the fixed prompt of every session by about two thirds (DECISIONS D62), a 
 A reviewer's P0 goes back to the coder only when forge has run a test for it and the test fails (DECISIONS D65). A P0 with no test, or with a test that passes, is listed for you at the merge and does not block.
 
 **Assumed:** `[review] require_repro = "require"`, with `uv run pytest -q -p no:cacheprovider {file}` as the command for one test file. **The cost:** a real problem that the reviewer could not, or did not, turn into a test is merged and listed; the reviewer can mark one `UNTESTABLE:` to have the judge rule on it. A project that is not tested with pytest must set `repro_command`. **If not:** `require_repro = "warn"` runs and records the tests and blocks as before; `"off"` ignores them.
+
+## 14. Work moves between your subscriptions on its own
+
+You said the aim is to get the most work done before any limit is hit. With `[schedule] balance = true` (the default), a coder, reviewer or judge job goes to the provider with the most room left for the time its usage windows still run, when that is at least a quarter more than the provider the routing table names. The routing table still says what kind of model a tier needs; Codex and Gemini stand in with their default model at the same effort. The local model, the planner, the classifier and any route you set with `forge route set` are never moved. A provider at its limit no longer makes a job wait while another has room.
+
+**Assumed:** that a Sonnet-tier job may be coded by Codex or Gemini, and the other way round, is acceptable. The run log says each time it happens (`balance`); you are not notified. **If not:** `balance = false` goes back to the routing table and its fallbacks; `cross_check = false` lets a provider review its own code; `providers = ["claude", "codex"]` leaves one out; `forge route set coder sonnet` pins a role.
 

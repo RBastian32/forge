@@ -263,6 +263,28 @@ class RateLimits:
 
 
 @dataclass(frozen=True)
+class Schedule:
+    """Spreading the work over the subscriptions, to get the most done before
+    any of them runs out.
+
+    With ``balance`` on, a coder, reviewer or judge job goes to the provider
+    that has the most room left for the time its usage windows still run. The
+    routing table says what kind of model a tier needs; the other providers
+    stand in with their default model at the same effort. ``cross_check`` keeps
+    the reviewer and the judge off the provider that wrote the code whenever
+    another one has room: a model is a weaker check of its own family's work.
+    A route set by hand (``forge route set``) is never moved.
+    """
+
+    balance: bool = True
+    cross_check: bool = True
+    providers: list[str] = field(default_factory=lambda: ["claude", "codex", "agy"])
+    # How much more room another provider must have before a job leaves the
+    # provider the routing table names (0.25: a quarter more).
+    margin: float = 0.25
+
+
+@dataclass(frozen=True)
 class Local:
     """Claude Code pointed at Ollama on the PC, through the Mac's tunnel."""
 
@@ -426,6 +448,7 @@ class Config:
     engines: Engines = field(default_factory=Engines)
     sandbox: Sandbox = field(default_factory=Sandbox)
     tools: Tools = field(default_factory=Tools)
+    schedule: Schedule = field(default_factory=Schedule)
     telegram: Telegram = field(default_factory=Telegram)
     paths: Paths = field(default_factory=Paths)
     dispatch: Dispatch = field(default_factory=Dispatch)

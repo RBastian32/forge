@@ -136,7 +136,9 @@ class Dispatcher:
         self._log = log or (lambda text: print(text, flush=True))
         self.limits = Limits(self.cfg.state_dir / "limits.json")
         self.usage = Usage(self.cfg, clock=clock)
-        self.router = router or Router(self.cfg, self.limits, hot=self.usage.hot, clock=clock)
+        self.router = router or Router(
+            self.cfg, self.limits, hot=self.usage.hot, headroom=self.usage.headroom, clock=clock
+        )
         self._preflight: dict[tuple[str, str], tuple[float, str]] = {}
         self.stop = threading.Event()
         self.running: dict[str, Job] = {}  # by slot
@@ -965,7 +967,9 @@ class Dispatcher:
                 continue
             if self.spec_blocked(job):
                 continue
-            choice = self.router.choose(job.route_role or job.role, job.tier)
+            choice = self.router.choose(
+                job.route_role or job.role, job.tier, avoid=self.coded_on(job)
+            )
             if choice.route is None:
                 self._waiting(job, choice)
                 continue
@@ -976,9 +980,10 @@ class Dispatcher:
                 ):
                     self.notify(f"forge cannot use {choice.route.label()}: {problem}")
                 continue
-            if choice.note and self.say_once(
+            said = choice.note and self.say_once(
                 f"route:{job.role}:{choice.note}", choice.note, every=6 * 3600
-            ):
+            )
+            if said and choice.source != "balance":  # balancing is routine: logged only
                 self.notify(choice.note)
             if self.over_budget(job, choice):
                 continue
@@ -986,6 +991,12 @@ class Dispatcher:
             if self.start(job):
                 started += 1
         return started
+
+    def coded_on(self, job: Job) -> str:
+        """The provider that wrote the code a review or judge job checks."""
+        if job.kind not in ("review", "judge"):
+            return ""
+        return str(self.store.bead_state(job.bead.id).get("coder_provider") or "")
 
     def over_budget(self, job: Job, choice: Choice) -> bool:
         """The spend caps (per bead, per day, per account; shared by every
@@ -1709,6 +1720,9 @@ class Dispatcher:
             "log": str(result.log_path),
         }
         self.store.session_record(row)
+        if job.kind == "code":
+            # The check of this work should run on another provider.
+            self.store.set_bead_state(job.bead.id, coder_provider=provider_of(job.route.engine))
         with contextlib.suppress(OSError):
             from forge import spend
 

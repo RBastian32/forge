@@ -5,7 +5,10 @@ The route for a job comes from, in this order:
 1. ``forge.toml``'s routing table for the role and the bead's tier;
 2. a manual override the human set with ``forge route set`` (stored in
    ``.forge/state/routes.json``), which replaces the table entry;
-3. a detour, when the chosen provider cannot be used right now: the local
+3. balancing (``[schedule] balance``): the job goes to the provider with the
+   most room left in its usage windows, and a check stays off the provider
+   that wrote the code. A route set by hand is never moved;
+4. a detour, when the chosen provider cannot be used right now: the local
    model's PC is down, or the provider is at a usage limit. forge then uses a
    configured fallback or waits, and always says so.
 """
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -30,6 +34,8 @@ from forge.records import read_json
 TIERED_ROLES = ("coder", "reviewer")
 SINGLE_ROLES = ("judge", "planner", "classifier", "integration")
 LOCAL_RECHECK = 60.0  # seconds a local health result is trusted
+BALANCED_ROLES = ("coder", "reviewer", "judge", "integration")
+CHECK_ROLES = ("reviewer", "judge", "integration")
 
 
 @dataclass(frozen=True)
@@ -123,12 +129,14 @@ class Router:
         *,
         health: Callable[[Config], tuple[bool, str]] = local_health,
         hot: Callable[[str], str] | None = None,
+        headroom: Callable[[str], float | None] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.cfg = cfg
         self.limits = limits
         self._health = health
         self._hot = hot  # provider -> reason it is nearly full, or ""
+        self._headroom = headroom  # provider -> room left for the time left, or None
         self._clock = clock
         self._local: tuple[float, bool, str] | None = None
         self._connect_tried = 0.0
@@ -171,10 +179,70 @@ class Router:
             return f"{provider} is at its usage limit for {format_wait(until - now)}", until
         return "", None
 
-    def choose(self, role: str, tier: str = "standard") -> Choice:
+    # ---- balancing ----------------------------------------------------------------
+    def stand_in(self, provider: str, role: str, tier: str, wanted: Route) -> Route:
+        """The route on ``provider`` that does the job the table gives ``wanted``."""
+        if provider == provider_of(wanted.engine):
+            return wanted
+        if provider == "claude":
+            strong = tier == "hard" and role in ("coder", "integration")
+            model = "claude-opus-5-5" if strong else "claude-sonnet-5-5"
+            return Route("claude", model, wanted.effort or "medium", wanted.mode)
+        return Route(provider, "", wanted.effort or "medium", wanted.mode)  # type: ignore[arg-type]
+
+    def _installed(self, provider: str) -> bool:
+        return shutil.which(self.cfg.engines.get(provider).bin or provider) is not None
+
+    def balanced(self, role: str, tier: str, wanted: Route, avoid: str) -> Choice | None:
+        """Another provider for this job, when balancing says so; else None."""
+        plan = self.cfg.schedule
+        home = provider_of(wanted.engine)
+        if role not in BALANCED_ROLES or home not in plan.providers:
+            return None  # the local model and Fireworks stay where the table puts them
+        avoid = avoid if plan.cross_check and role in CHECK_ROLES else ""
+        if not plan.balance and not avoid:
+            return None
+        usable: list[tuple[float, Route, str]] = []
+        for provider in plan.providers:
+            if provider != home and not self._installed(provider):
+                continue
+            route = self.stand_in(provider, role, tier, wanted)
+            if self._blocked(route)[0] or (self._hot and self._hot(provider)):
+                continue
+            room = self._headroom(provider) if self._headroom else None
+            usable.append((1.0 if room is None else room, route, provider))
+        if avoid and any(p != avoid for _, _, p in usable):
+            usable = [row for row in usable if row[2] != avoid]
+        elif not plan.balance:
+            return None
+        if not usable:
+            return None
+        here = next((row for row in usable if row[2] == home), None)
+        best = max(usable, key=lambda row: (row[0], row[2] == home))
+        if here is not None and (not plan.balance or best[0] < here[0] * (1.0 + plan.margin)):
+            best = here  # not enough of a difference to move
+        room, route, provider = best
+        if provider == home:
+            return None
+        why = (
+            f"{avoid} wrote the code, so the {role} runs elsewhere"
+            if avoid == home
+            else f"{provider} has the most room left"
+        )
+        return Choice(
+            route, "balance", f"{why}: {route.label()} for the {role}", provider=provider,
+            wanted=wanted,
+        )  # fmt: skip
+
+    def choose(self, role: str, tier: str = "standard", *, avoid: str = "") -> Choice:
+        """``avoid``: the provider that wrote the code this job checks."""
         cfg = self.cfg
         wanted, source = base_route(cfg, role, tier)
         provider = provider_of(wanted.engine)
+        if source != "override":
+            moved = self.balanced(role, tier, wanted, avoid)
+            if moved is not None:
+                return moved
         reason, until = self._blocked(wanted)
         if not reason:
             # How full the windows are only matters when there is somewhere to go.

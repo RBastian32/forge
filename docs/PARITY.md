@@ -2,7 +2,7 @@
 
 Every feature of loop-engineering, and where it is in forge. The table was made from `docs/evidence/feature-inventory.md`, the 36 test files in `loop/tests` (plus their shared helper), every `LOOP_*` switch of `run.sh`, every `swap.py` command, `watch.py`'s modes and `queue.sh`. It was checked against loop-engineering at `eaa45d2` (the commit the brief names) and against `5b450a1`, which arrived on the Mac during the build and adds `LOOP_CONFIG_FILE`, a config reload before every session and a `swap.py` that writes `loop.toml`.
 
-How to read it: the first column is what loop-engineering does; the second is what forge does instead; the third is the test file or the command that shows it. "Kept" means the same ability, even where the mechanism changed. Two abilities are **not kept** and four defaults are different; each says why here and is listed in `docs/QUESTIONS.md` for a decision.
+How to read it: the first column is what loop-engineering does; the second is what forge does instead; the third is the test file or the command that shows it. "Kept" means the same ability, even where the mechanism changed. One ability is **not kept** and four defaults are different; each says why here and is listed in `docs/QUESTIONS.md` for a decision.
 
 `tests/test_parity.py` fails if a row has no forge equivalent or no proof, if a proof names a test file or a command that does not exist, or if one of the old switches, commands, flags or test files is missing from this page.
 
@@ -135,7 +135,7 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | Usage sources: Claude rate-limit events and the herdr cache, Codex session `rate_limits`, `agy -p /usage` | The same, plus what forge's own sessions report | `tests/test_usage.py` |
 | Never interrupt a busy loop; "busy" guessed from process names | A change applies from the next job; forge knows its own sessions | `tests/test_routes.py`, `tests/test_dispatcher.py` |
 | The swap is written to `loop.toml` and read before the next session | An override is written to `.forge/state/routes.json` and read for every job | `tests/test_routes.py` |
-| Auto-swap also moves a role when coder and reviewer share one provider | **Not kept.** Each tier's routes are chosen on purpose in `forge.toml` (the hard tier already reviews on a second model family). See QUESTIONS.md, question 3 | `docs/QUESTIONS.md` |
+| Auto-swap also moves a role when coder and reviewer share one provider | `[schedule] cross_check` (on by default): the reviewer and the judge run on another provider than the one that wrote the code whenever one has room | `tests/test_routing.py` |
 | Loops are found and started through Herdr (`hc ls`, `hc run --bg`) | There is one process to start: `forge layout` (Herdr panes), `forge service install` (launchd) or `forge run` | `tests/test_setup_layout.py`, `tests/test_service.py` |
 
 ## Configuration (`config.py`, `project.md`)
