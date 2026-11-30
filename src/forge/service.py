@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -128,8 +129,12 @@ def install(project: Project, *, run: Run = subprocess.run, start: bool = True) 
     target = plist_path(cfg)
     was_loaded, _ = _loaded(run, cfg)
     if was_loaded:
-        # Reinstalling: unload the old definition first.
+        # Reinstalling: unload the old definition first. launchd unloads in the
+        # background, and loading again too early fails, so wait until it is gone.
         _launchctl(run, "bootout", f"{domain()}/{label(cfg)}")
+        deadline = time.monotonic() + 10
+        while _loaded(run, cfg)[0] and time.monotonic() < deadline:
+            time.sleep(0.2)
     target.parent.mkdir(parents=True, exist_ok=True)
     log_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     with target.open("wb") as fh:
@@ -179,8 +184,13 @@ def uninstall(project: Project, *, run: Run = subprocess.run) -> Result:
         return Result(True, "The service was not installed.", data={"removed": False})
     return Result(
         True,
-        f"The service is removed ({label(cfg)}). A forge run it had started was stopped; "
-        "running sessions are interrupted the same way Ctrl-C would.",
+        f"The service is removed ({label(cfg)})."
+        + (
+            " A forge run it had started was stopped; running sessions are interrupted the "
+            "same way Ctrl-C would."
+            if was_loaded
+            else " It was not loaded, so nothing was stopped."
+        ),
         data={"removed": True, "label": label(cfg)},
     )
 

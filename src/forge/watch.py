@@ -985,6 +985,21 @@ def _out(args: argparse.Namespace, *, tui: bool = False) -> Writer:
     return Writer(sys.stdout, as_json=bool(getattr(args, "json", False)))
 
 
+def newest_finished_log(project: Project) -> Path | None:
+    """The newest session log that no running session is still writing."""
+    from forge.records import read_json
+
+    state = read_json(project.cfg.state_dir / "run.json", {}) or {}
+    rows = state.get("sessions", []) if state.get("running") else []
+    live = {str(row.get("log") or "") for row in rows}
+    logs = [
+        p
+        for p in project.cfg.logs_dir.glob("*.jsonl")
+        if p.is_file() and not p.is_symlink() and str(p) not in live
+    ]
+    return max(logs, key=lambda p: p.stat().st_mtime, default=None)
+
+
 def cmd_watch(args: argparse.Namespace) -> Result:
     from forge import cli
     from forge.config import ConfigError
@@ -999,6 +1014,11 @@ def cmd_watch(args: argparse.Namespace) -> Result:
         from forge.api import Project
 
         project = Project.for_config(evaljudge.fallback_config())
+    if args.replay:
+        newest = newest_finished_log(project)
+        if newest is None:
+            return Result.fail(f"No finished session log in {project.cfg.logs_dir}.", 1)
+        args.file = str(newest)
     if args.summary or args.file:
         target = Path(args.summary or args.file).expanduser()
         if not target.is_file():
@@ -1047,6 +1067,7 @@ def register(add: Any) -> None:
     p.add_argument("--bead", metavar="ID", help="only this bead")
     p.add_argument("--slot", metavar="NAME", help="only this slot (coder-1, review, ...)")
     p.add_argument("--file", metavar="LOG", help="replay one session log, then print its totals")
+    p.add_argument("--replay", action="store_true", help="replay the newest finished session log")
     p.add_argument("--summary", metavar="LOG", help="print one JSON object about a session log")
     p.add_argument("--tui", action="store_true", help="a full-screen view (needs a terminal)")
     p.add_argument("--no-follow", action="store_true", help="print what is there and stop")

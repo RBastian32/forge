@@ -2,7 +2,7 @@
 
 Every feature of loop-engineering, and where it is in forge. The table was made from `docs/evidence/feature-inventory.md`, the 36 test files in `loop/tests` (plus their shared helper), every `LOOP_*` switch of `run.sh`, every `swap.py` command, `watch.py`'s modes and `queue.sh`. It was checked against loop-engineering at `eaa45d2` (the commit the brief names) and against `5b450a1`, which arrived on the Mac during the build and adds `LOOP_CONFIG_FILE`, a config reload before every session and a `swap.py` that writes `loop.toml`.
 
-How to read it: the first column is what loop-engineering does; the second is what forge does instead; the third is the test file or the command that shows it. "Kept" means the same ability, even where the mechanism changed. Three abilities are **not kept**; each says why here and is listed in `docs/QUESTIONS.md` for a decision.
+How to read it: the first column is what loop-engineering does; the second is what forge does instead; the third is the test file or the command that shows it. "Kept" means the same ability, even where the mechanism changed. Two abilities are **not kept** and one default is different; each says why here and is listed in `docs/QUESTIONS.md` for a decision.
 
 `tests/test_parity.py` fails if a row has no forge equivalent or no proof, if a proof names a test file or a command that does not exist, or if one of the old switches, commands, flags or test files is missing from this page.
 
@@ -56,7 +56,7 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | The broken-main flow: gate on the base, find or file the `broken-main` bug, add the dependency, set `blocked` | `forge block`; code checks that the base really fails, files one bug and adds the dependency | `tests/test_actions.py` |
 | Discovered work becomes a bug, task or child bead | `forge discovered "<title>" --type bug` | `tests/test_actions.py` |
 | Review findings stay in notes, never in new beads | Findings are stored per round; only a `follow_up` ruling or `forge followup` makes a bead | `tests/test_dispatcher.py` |
-| Kill only by recorded PID | In the coder prompt; forge itself signals only groups it started | `tests/test_prompts.py`, `tests/test_runner.py` |
+| Kill only by recorded PID | In the coder prompt. forge itself signals only the process groups it started, and `forge stop --force` signals a pid only while a `forge run` holds the project's lock | `tests/test_prompts.py`, `tests/test_runner.py`, `tests/test_checks.py` |
 | Never write in the primary checkout | `forge handoff` refuses there; the sandbox does not make it writable | `tests/test_actions.py`, `tests/test_engines.py` |
 | `REVIEWER.md` Phase 0: resume on merge-wait, rebased, parked, escalated | Done by the dispatcher and the merge queue | `tests/test_dispatcher.py` |
 | Phase 1: round number, "Review round N started" note | The round is set at handoff; the same note is written when the review starts | `tests/test_dispatcher.py` |
@@ -78,7 +78,7 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | The state table in the README, checked against the prompts | The transition table in code, checked for dead ends and unknown states; prompts name no states | `tests/test_states.py` |
 | A parked or escalated bead resumes when the human adds a note and reassigns it with `bd` | The same, and `forge decide` | `tests/test_dispatcher.py` |
 | A "Decision from <human>" note gives an escalated bead to the reviewer | `forge decide <bead> "<text>" --review` | `tests/test_dispatcher.py` |
-| The round goes back to 0 when the coder resumes an escalated bead | The round is never reset; the round limit counts from the human's last decision | `tests/test_actions.py` |
+| The round goes back to 0 when the coder resumes an escalated bead | The round is never reset; the round limit counts from the human's last decision | `tests/test_dispatcher.py` |
 | The interactive section between `LOOP INTERACTIVE` markers: orient, refine and assign, do not implement | The same section between `FORGE INTERACTIVE` markers; an old block is replaced | `tests/test_interactive.py` |
 | The `SessionStart` hook runs `bd prime` | Hooks are off in forge's sessions; the brief carries what the session needs | `tests/test_engines.py` |
 
@@ -88,7 +88,7 @@ How to read it: the first column is what loop-engineering does; the second is wh
 |---|---|---|
 | Follow `current.jsonl`, one line per tool call | `forge watch` follows every running session at once | `tests/test_watch.py` |
 | `--tui` | `forge watch --tui` | `tests/test_watch.py` |
-| `--replay` and `--file LOG` | `forge watch --file LOG` (a forge log, an old loop log, or a bare engine stream) | `tests/test_watch.py` |
+| `--replay` (the newest finished log) and `--file LOG` | `forge watch --replay` and `forge watch --file LOG` (a forge log, an old loop log, or a bare engine stream; `--file` also works outside a project) | `tests/test_watch.py` |
 | `--from-start` | `forge watch --from-start` | `tests/test_watch.py` |
 | `--prefix` (the bead prefix) | From `[project] bead_prefix` | `tests/test_watch.py` |
 | `--agent` (the agent's name) | From the log's header; old logs take it from their folder name | `tests/test_watch.py` |
@@ -123,7 +123,15 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | `swap.py menu`: seven numbered pairings | `forge route menu [<n>]`: the same seven | `tests/test_routes.py` |
 | `swap.py set`: shortcuts (`opus`, `sonnet`, `codex`, `agy`, with `-high`/`-med`/`-low`) or `engine:model@effort` | `forge route set <role>[.<tier>] <spec>` with the same shortcuts (and `gemini`, `local`, `haiku`, `fable`); `forge route clear` | `tests/test_routes.py` |
 | `swap.py stop [-f]` | `forge stop` (finish what runs, then exit) and `forge stop --force` | `tests/test_checks.py` |
-| `swap.py auto [--once] [--dry-run]`: swap when a provider is limited, at 85 % of 5 hours or 95 % of the week | Built into `forge run` (`[rate_limits]`); `forge run --dry-run` shows what would run where | `tests/test_routing.py`, `tests/test_checks.py` |
+| `swap.py set <coder> <reviewer>`, `set --coder SPEC`, `set --reviewer SPEC` | One role per command: `forge route set coder <spec>`, `forge route set reviewer <spec>`; both at once with `forge route menu <n>` | `tests/test_routes.py` |
+| `swap.py set --dry-run` and `swap.py menu --dry-run` | `forge route set <role> <spec> --dry-run` and `forge route menu <n> --dry-run` show the change and write nothing | `tests/test_routes.py` |
+| `swap.py --file PATH` (another `loop.toml`) | `--project DIR` on every command | `tests/test_cli.py` |
+| `swap.py auto`: swap when a provider is limited, at 85 % of 5 hours or 95 % of the week | Built into `forge run`: every job is routed when it starts, around a limited or nearly full provider when a fallback is listed | `tests/test_routing.py`, `tests/test_dispatcher.py` |
+| `swap.py auto --once` (evaluate once) | `forge route` prints the route every role and tier would get now, and why when it is not the configured one | `tests/test_routes.py` |
+| `swap.py auto --dry-run` (print the planned swap) | `forge run --dry-run` lists each job with the route it would get and, for a detour, the reason; nothing starts | `tests/test_checks.py` |
+| `swap.py auto --interval SECONDS` | Not a setting: usage is read again for every job, and `[dispatch] poll` is the slowest the loop ever looks | `tests/test_usage.py`, `tests/test_config.py` |
+| `swap.py auto --threshold` and `--weekly-threshold` | `[rate_limits] five_hour_threshold` and `[rate_limits] weekly_threshold` (0.85 and 0.95) | `tests/test_usage.py`, `tests/test_routing.py` |
+| `swap.py auto --engines`, `--coder-order`, `--reviewer-order` | `[rate_limits.fallback] coder` and `[rate_limits.fallback] reviewer`: the routes to try, in order, per role; a provider that is not listed is never swapped to | `tests/test_routing.py` |
 | Usage sources: Claude rate-limit events and the herdr cache, Codex session `rate_limits`, `agy -p /usage` | The same, plus what forge's own sessions report | `tests/test_usage.py` |
 | Never interrupt a busy loop; "busy" guessed from process names | A change applies from the next job; forge knows its own sessions | `tests/test_routes.py`, `tests/test_dispatcher.py` |
 | The swap is written to `loop.toml` and read before the next session | An override is written to `.forge/state/routes.json` and read for every job | `tests/test_routes.py` |

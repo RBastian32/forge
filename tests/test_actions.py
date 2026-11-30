@@ -414,3 +414,24 @@ def test_the_same_diff_check_does_not_ignore_whitespace(repo: Path) -> None:
     git(repo, "rebase", "-q", "main")
     assert gitops.patch_id(repo, "main", "outside") == before
     assert gitops.patch_id(repo, "main", "main") == ""
+
+
+def test_a_secret_scan_that_cannot_run_refuses_instead_of_passing(project, repo) -> None:
+    hits = actions.scan_for_secrets(project, repo, "no-such-branch")
+    assert [h.kind for h in hits] == ["scan-error"]
+    from forge import secretscan
+
+    text = secretscan.describe(hits)
+    assert "could not read" in text and "[secrets] scan = false" in text
+
+
+def test_a_long_branch_also_gets_its_net_diff_scanned(project, repo, monkeypatch) -> None:
+    secret = "ghp_" + "a1B2" * 9
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "long")
+    commit_file(repo, "early.py", f"k = '{secret}'\n", "early")
+    for n in range(3):
+        commit_file(repo, f"f{n}.py", "x = 1\n", f"later {n}")
+    monkeypatch.setattr(actions, "SECRET_SCAN_COMMITS", 2)
+    hits = actions.scan_for_secrets(project, repo, base)
+    assert [(h.file, h.kind) for h in hits] == [("early.py", "github-token")]

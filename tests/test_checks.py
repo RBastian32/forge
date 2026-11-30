@@ -5,6 +5,7 @@ and the gate on a base branch that moved."""
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -584,14 +585,150 @@ def test_stop_drains_or_with_force_signals_the_dispatcher(
     assert control.read(fast_project.store).drain is True
     assert "forge stop --force" in capsys.readouterr().out
     assert cli.main(["stop", "--force", "--project", str(repo)]) == 1  # nothing is running
-    victim = subprocess.Popen(["sleep", "60"])
+    state = fast_project.cfg.state_dir
+    state.mkdir(parents=True, exist_ok=True)
+    # A pid left behind by a run that died names, by now, some other process:
+    # nothing holds the lock, so nothing is signalled.
+    bystander = subprocess.Popen(["sleep", "60"])
     try:
-        fast_project.cfg.state_dir.mkdir(parents=True, exist_ok=True)
-        (fast_project.cfg.state_dir / "run.lock").write_text(str(victim.pid))
-        assert cli.main(["stop", "--force", "--project", str(repo)]) == 0
-        assert victim.wait(timeout=10) == -15  # SIGTERM
+        (state / "run.lock").write_text(str(bystander.pid))
+        assert cli.main(["stop", "--force", "--project", str(repo)]) == 1
+        assert "not running" in capsys.readouterr().err
+        assert bystander.poll() is None
     finally:
-        victim.kill()
+        bystander.kill()
+    # A process that holds the lock, as forge run does, is the one that is told.
+    holder = (
+        "import fcntl, os, sys, time\n"
+        "fh = open(sys.argv[1], 'a+'); fcntl.flock(fh, fcntl.LOCK_EX)\n"
+        "fh.seek(0); fh.truncate(); fh.write(str(os.getpid())); fh.flush()\n"
+        "print('held', flush=True); time.sleep(60)\n"
+    )
+    running = subprocess.Popen(
+        [sys.executable, "-c", holder, str(state / "run.lock")], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert running.stdout is not None and running.stdout.readline().strip() == "held"
+        assert cli.main(["stop", "--force", "--project", str(repo)]) == 0
+        assert running.wait(timeout=10) == -15  # SIGTERM
+    finally:
+        running.kill()
+
+
+def test_a_stopped_forge_run_leaves_no_pid_in_the_lock_file(h: Harness) -> None:  # noqa: F811
+    d = h.dispatcher()
+    d.acquire_lock()
+    lock = h.project.cfg.state_dir / "run.lock"
+    assert lock.read_text().strip().isdigit()
+    d.shutdown()
+    assert lock.read_text() == ""
+
+
+def test_under_launchd_a_stop_on_purpose_is_a_clean_exit(
+    repo: Path, fast_project: Project, monkeypatch
+) -> None:
+    """Exit 130 would make launchd start forge run again half a minute later."""
+    from forge import cli
+    from forge.dispatcher import Dispatcher
+
+    monkeypatch.setattr(Dispatcher, "run", lambda self, **kw: 130)
+    monkeypatch.setattr(Dispatcher, "install_signals", lambda self: None)
+    assert cli.main(["run", "--service", "--project", str(repo)]) == 0
+    assert cli.main(["run", "--project", str(repo)]) == 130
+
+
+def test_a_mutation_run_that_breaks_is_tried_once_and_does_not_hold_the_merges(
+    repo: Path, engines: FakeEngines, monkeypatch
+) -> None:
+    from forge import mutation
+
+    runs = []
+
+    def boom(*args, **kw):
+        runs.append(1)
+        raise OSError("mutmut is not installed")
+
+    monkeypatch.setattr(mutation, "run", boom)
+    h = harness_with(
+        repo,
+        engines,
+        '\n[mutation]\nenabled = true\n[routing.hard.reviewer]\nengine = "claude"\n'
+        'model = "claude-opus-5-5"\n',
+    )
+    hard = h.bead("Add calc", labels=["tier:hard"])
+    engines.plan(
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run(merge=True)
+    got = h.show(hard.id)
+    assert got.loop == "accept", h.log()
+    assert len(runs) == 1
+    assert "Mutation testing could not run" in got.notes
+    assert [e["status"] for e in h.events("check") if e["what"] == "mutation"] == ["error"]
+
+
+def test_a_gate_on_main_that_cannot_run_is_said_once_and_not_repeated(
+    repo: Path, engines: FakeEngines, monkeypatch
+) -> None:
+    from forge import actions as actions_mod
+    from forge.gate import GateResult
+
+    h = main_gate_harness(repo, engines)
+    calls = []
+
+    def broken(project, base, gate):
+        calls.append(base)
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(actions_mod, "verify_base", broken)
+    settle(h)
+    settle(h)
+    assert calls == ["main"]
+    told = [text for text, _ in h.notes if "could not gate it" in text]
+    assert len(told) == 1 and "no space left" in told[0]
+    assert h.project.tracker.list(labels=["broken-main"]) == []
+    # a gate that times out is not a pass either, and is said too
+    commit_file(repo, "later.txt", "x\n", "move main")
+    slow = GateResult(passed=False, exit_code=124, seconds=900.0, tail="", command="x")
+    monkeypatch.setattr(actions_mod, "verify_base", lambda project, base, gate: slow)
+    settle(h)
+    settle(h)
+    assert len([text for text, _ in h.notes if "timed out" in text]) == 1
+    seen = json.loads((h.project.cfg.state_dir / "main.json").read_text())
+    assert seen["passed"] is None and "timed out" in seen["error"]
+
+
+def test_a_bead_that_cannot_be_parked_is_not_announced_as_parked_every_pass(
+    repo: Path, engines: FakeEngines, tmp_path: Path
+) -> None:
+    from forge import spend
+    from forge.beads import Update
+
+    h = budget_harness(repo, engines, tmp_path, "per_bead_usd = 1.0\n")
+    bead = h.bead()
+    h.project.tracker.update(bead.id, Update(add_labels=["loop:blocked"]))
+    spend.Ledger(tmp_path / "shared-ledger.jsonl").append(
+        project=str(h.project.cfg.primary), bead=bead.id, provider="claude", cost_usd=5.0
+    )
+    d = h.dispatcher()
+    for _ in range(6):
+        d.tick()
+    assert engines.calls() == []
+    about = [text for text, _ in h.notes if bead.id in text]
+    assert len(about) <= 1, about
+    assert not any("parked" in text for text in about)
+
+
+def test_the_inbox_answers_a_spec_park_with_forge_assign(repo: Path, engines: FakeEngines) -> None:
+    from forge import inbox
+
+    h = spec_harness(repo, engines, "require")
+    bead = h.bead("Do something", description="", acceptance="")
+    h.run()
+    assert h.show(bead.id).loop == "parked"
+    (item,) = [i for i in inbox.collect(h.project) if i.bead == bead.id]
+    assert f"forge assign {bead.id}" in item.command and "forge decide" not in item.command
 
 
 def test_config_get_roles_and_export(repo: Path, fake_bd: Path, capsys) -> None:
@@ -663,3 +800,32 @@ def test_forge_run_reports_state_changes_and_says_when_it_stops(
     assert any("forge run stopped for demo (exit 0)" in t for t in texts), texts
     # the session that parked the bead never saw the token
     assert all("TELEGRAM_BOT_TOKEN" not in c["env"] for c in engines.calls())
+
+
+def test_a_dry_run_says_when_a_job_would_be_routed_around_a_full_provider(
+    repo: Path, engines: FakeEngines, capsys
+) -> None:
+    """What `swap.py auto --dry-run` showed: the swap that would happen."""
+    import os
+
+    from forge import cli
+
+    h = harness_with(
+        repo,
+        engines,
+        '\n[rate_limits]\non_limit = "fallback"\n'
+        '[[rate_limits.fallback.coder]]\nengine = "codex"\n',
+    )
+    usage = Path(os.environ["HOME"]) / ".cache" / "herdr-usage"
+    usage.mkdir(parents=True)
+    (usage / "claude.json").write_text(
+        json.dumps({"rate_limits": {"five_hour": {"used_percentage": 93}}})
+    )
+    h.bead()
+    assert cli.main(["run", "--dry-run", "--project", str(repo), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    (job,) = data["jobs"]
+    assert job["source"] == "auto-swap" and job["label"].startswith("codex")
+    assert "claude is nearly full" in job["note"]
+    assert "auto-swap: claude is nearly full" in data["message"]
+    assert engines.calls() == []

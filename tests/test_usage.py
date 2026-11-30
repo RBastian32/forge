@@ -142,3 +142,14 @@ def test_agy_is_only_asked_when_the_project_allows_it(tmp_path: Path, fake_bin: 
     assert on.hot("agy") == "5-hour window at 95%"
     on.hot("agy")
     assert marker.read_text() == "x"  # cached, not asked again
+
+
+def test_the_swap_thresholds_come_from_the_configuration(tmp_path: Path) -> None:
+    """swap.py's --threshold and --weekly-threshold: 85 % and 95 % unless set."""
+    limits = {"five_hour": {"used_percentage": 80}, "seven_day": {"used_percentage": 90}}
+    (tmp_path / "herdr.json").write_text(json.dumps({"rate_limits": limits}))
+    assert Usage(make(tmp_path)).hot("claude") == ""
+    stricter = make(tmp_path, {"rate_limits": {"five_hour_threshold": 0.75}})
+    assert Usage(stricter).hot("claude") == "5-hour window at 80%"
+    weekly = make(tmp_path, {"rate_limits": {"weekly_threshold": 0.9}})
+    assert Usage(weekly).hot("claude") == "weekly window at 90%"

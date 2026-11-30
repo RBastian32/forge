@@ -750,3 +750,39 @@ def test_a_single_log_can_be_read_outside_any_project(tmp_path, monkeypatch, cap
     assert '"turns": 4' in capsys.readouterr().out
     assert cli.main(["watch", "--file", str(fixture)]) == 0
     assert cli.main(["watch"]) == 2  # following needs a project
+
+
+def test_replay_prints_the_newest_finished_log(tmp_path, monkeypatch, capsys) -> None:
+    import os
+    import shutil
+    from pathlib import Path
+
+    from forge import cli
+
+    from conftest import make_repo
+
+    repo = make_repo(tmp_path / "demo")
+    logs = repo / ".forge" / "logs"
+    logs.mkdir(parents=True)
+    fixtures = Path(__file__).parent / "fixtures"
+    assert cli.main(["watch", "--replay", "--project", str(repo)]) == 1  # nothing yet
+    capsys.readouterr()
+    shutil.copy(fixtures / "claude-ok.jsonl", logs / "older.jsonl")
+    shutil.copy(fixtures / "codex-ok.jsonl", logs / "newer.jsonl")
+    shutil.copy(fixtures / "claude-ok.jsonl", logs / "running.jsonl")
+    for n, name in enumerate(("older", "newer", "running")):
+        os.utime(logs / f"{name}.jsonl", (1000 + n, 1000 + n))
+    (logs / "current-coder-1.jsonl").symlink_to(logs / "running.jsonl")
+    state = repo / ".forge" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "run.json").write_text(
+        json.dumps({"running": True, "sessions": [{"log": str(logs / "running.jsonl")}]})
+    )
+    from forge import config as config_mod
+    from forge import watch
+    from forge.api import Project
+
+    project = Project.for_config(config_mod.load(repo / "forge.toml"))
+    assert watch.newest_finished_log(project) == logs / "newer.jsonl"
+    assert cli.main(["watch", "--replay", "--project", str(repo)]) == 0
+    assert "codex" in capsys.readouterr().out  # the Codex session, not the running one

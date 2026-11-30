@@ -77,7 +77,9 @@ _PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 
 _ASSIGN = re.compile(
     r"""(?ix)
-    (?:password|passwd|secret|token|api[_-]?key)[\w-]*   # a name that suggests a secret
+    (?:password|passwd|secret|token|api[_-]?key)s?       # a name that ends in such a word
+    (?:[_-]?(?:key|token|secret|value|prod|dev|test|staging|live|\d+))*
+    (?![\w-])               # tokenizer, secret_name, password_hash are other things
     ["']?\s*[:=]\s*
     (?:"(?P<d>[^"\n]*)"|'(?P<s>[^'\n]*)')
     """
@@ -98,6 +100,10 @@ def _looks_secret(value: str) -> bool:
     if len(value) < 12 or " " in value or _PLACEHOLDER.search(value):
         return False
     if len(set(value)) < 6:
+        return False
+    # Plain words joined by dashes or slashes ("correct-horse-battery", a
+    # resource path) are not what a generated secret looks like.
+    if not any(c.isdigit() for c in value) and (value.islower() or value.isupper()):
         return False
     return _entropy(value) >= 3.0
 
@@ -179,10 +185,21 @@ def scan_diff(cwd: Path, base: str, ref: str = "HEAD", *, allow: Sequence[str] =
             hits.extend(scan_lines(path, pending))
         pending = []
 
+    in_header = True  # between "diff --git" and the file's first hunk
     for line in raw.splitlines():
         if line.startswith("diff --git "):
             flush()
-            path, skip, is_new = "", True, False
+            path, skip, is_new, in_header = "", True, False, True
+        elif line.startswith("@@"):
+            in_header = False
+            m = _HUNK.match(line)
+            number = int(m.group(1)) if m else 0
+        elif not in_header:
+            # Inside a hunk every "+" line is content, also one whose own text
+            # starts with "++ " and so looks like a file header.
+            if line.startswith("+") and not skip:
+                pending.append((number, line[1:]))
+                number += 1
         elif line.startswith("new file mode"):
             is_new = True
         elif line.startswith("Binary files") or line.startswith("GIT binary patch"):
@@ -200,12 +217,6 @@ def scan_diff(cwd: Path, base: str, ref: str = "HEAD", *, allow: Sequence[str] =
                     Hit(path, 0, "secret-file", "a file that looks like a secret store was added")
                 )
                 skip = True
-        elif line.startswith("@@"):
-            m = _HUNK.match(line)
-            number = int(m.group(1)) if m else 0
-        elif line.startswith("+") and not skip:
-            pending.append((number, line[1:]))
-            number += 1
     flush()
     return hits
 

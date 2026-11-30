@@ -113,7 +113,8 @@ def test_installing_again_reloads_instead_of_duplicating(project: Project, launc
     again = service.install(project)
     assert again.ok and again.data["reinstalled"] is True
     kinds = [c[0] for c in calls(launchctl)]
-    assert kinds == ["print", "bootstrap", "print", "bootout", "bootstrap"]
+    # the extra print is the wait for launchd to finish unloading the old agent
+    assert kinds == ["print", "bootstrap", "print", "bootout", "print", "bootstrap"]
     assert len(json.loads((launchctl / "loaded.json").read_text())) == 1
 
 

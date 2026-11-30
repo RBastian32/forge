@@ -162,3 +162,44 @@ def test_a_bad_base_is_an_error(repo: Path, tmp_path: Path) -> None:
 )
 def test_describe_is_plain(status: str, words: str) -> None:
     assert words in describe(Proof(status, ["test_a.py"], "boom"))
+
+
+def test_a_test_file_that_was_only_moved_is_not_a_new_test(repo: Path, tmp_path: Path) -> None:
+    commit_file(repo, "tests/test_old.py", "assert True\n" * 12, "an existing test")
+    base = branch(repo)
+    git(repo, "mv", "tests/test_old.py", "tests/test_new.py")
+    git(repo, "commit", "-q", "-m", "move")
+    assert new_test_files(repo, base, "HEAD", PATTERNS) == []
+    assert prove_it(repo, base, tmp_path).status == "no-tests"
+    # moved and changed: the new path holds new content
+    (repo / "tests" / "test_new.py").write_text("assert True\n" * 11 + "assert 1 + 1 == 2\n")
+    git(repo, "commit", "-q", "-am", "extend")
+    assert new_test_files(repo, base, "HEAD", PATTERNS) == ["tests/test_new.py"]
+
+
+def test_a_scratch_folder_that_cannot_be_made_is_an_error_not_a_crash(
+    repo: Path, tmp_path: Path
+) -> None:
+    base = branch(repo)
+    commit_file(repo, "test_app.py", TEST_BODY, "test")
+    blocker = tmp_path / "file-in-the-way"
+    blocker.write_text("")
+    proof = prove(
+        repo, base, patterns=PATTERNS, command=CHECK, timeout=60, scratch=blocker / "scratch"
+    )
+    assert proof.status == "error" and "could not be run" in proof.detail
+    assert worktree_count(repo) == 1
+
+
+def test_the_setup_command_runs_in_the_base_checkout_first(repo: Path, tmp_path: Path) -> None:
+    """Without the environment a test fails for the wrong reason and would
+    count as proof. Here setup provides what the test needs to pass."""
+    base = branch(repo)
+    commit_file(repo, "test_env.py", "import generated\n", "test")
+    plain = prove_it(repo, base, tmp_path)
+    assert plain.status == "proved"  # fails only because nothing was set up
+    ready = prove_it(repo, base, tmp_path, setup="touch generated.py")
+    assert ready.status == "not-proved"
+    broken = prove_it(repo, base, tmp_path, setup="echo no network >&2; exit 3")
+    assert broken.status == "error" and "setup command failed" in broken.detail
+    assert "no network" in broken.detail and worktree_count(repo) == 1

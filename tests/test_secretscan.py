@@ -204,3 +204,45 @@ def test_describe_says_what_to_do() -> None:
 
 def test_module_exports() -> None:
     assert secretscan.ALLOW_MARKER == "forge:allow-secret"
+
+
+def test_an_added_line_that_looks_like_a_file_header_hides_nothing(repo: Path) -> None:
+    """Inside a hunk `+++ x` is content (its text starts with `++ `), not the
+    header of a new file; what follows must still be scanned."""
+    base = branch(repo)
+    commit_file(repo, "notes.md", f"title\n++ a list item\n{GH}\n++ {GH}\n-- not a header\n")
+    hits = scan_diff(repo, base)
+    assert [(h.file, h.line, h.kind) for h in hits] == [
+        ("notes.md", 3, "github-token"),
+        ("notes.md", 4, "github-token"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'tokenizer = "bert-base-uncased-vocab-v2"',
+        'secret_name = "projects/x/secrets/api-key-1/versions/3"',
+        'secret_santa = "alice-bob-carol-dave"',
+        'password_hash = "$2b$12$KIXQJ8z1ZpQ0uH3nUO5Y3e"',
+        'password = "correct-horse-battery"',
+        'token_type = "bearer-with-refresh-1"',
+        'PASSWORD = "PLEASE-SET-THIS-VALUE"',
+    ],
+)
+def test_ordinary_code_is_not_a_secret(text: str) -> None:
+    assert kinds(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'password = "c0rrect-h0rse-Battery"',
+        'api_key_prod: "9f8e7d6c5b4a39281706f5e4"',
+        'client_secret = "aB3dE5gH7jK9mN1pQ3sT"',
+        "db_passwords = 'Xy7-qqP2-LmN4-zz81'",
+        'SECRET_KEY = "k3y-Zm9vYmFyYmF6cXV4"',
+    ],
+)
+def test_generated_looking_values_under_a_secret_name_are_found(text: str) -> None:
+    assert kinds(text) == ["generic-secret"]

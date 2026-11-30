@@ -28,11 +28,28 @@ def _matches(path: str, patterns: Sequence[str]) -> bool:
 
 
 def new_test_files(cwd: Path, base: str, ref: str, patterns: Sequence[str]) -> list[str]:
-    """Test files added or modified in ``base...ref`` (deleted ones excluded)."""
+    """Test files added or modified in ``base...ref``. Deleted files are left
+    out, and so is a file that was only moved or copied: its content is not new."""
     raw = gitops.git(
-        cwd, "diff", "--name-only", "-z", "--diff-filter=AMCR", f"{base}...{ref}"
+        cwd, "diff", "--name-status", "-z", "-M", "-C", "--diff-filter=AMCR", f"{base}...{ref}"
     ).stdout
-    return sorted(p for p in raw.split("\0") if p and _matches(p, patterns))
+    parts = [p for p in raw.split("\0") if p]
+    found: list[str] = []
+    i = 0
+    while i < len(parts):
+        status = parts[i]
+        if status[:1] in ("R", "C"):
+            if i + 2 >= len(parts):
+                break
+            if status[1:] != "100":  # moved and changed: the new path holds new content
+                found.append(parts[i + 2])
+            i += 3
+        else:
+            if i + 1 >= len(parts):
+                break
+            found.append(parts[i + 1])
+            i += 2
+    return sorted(p for p in found if _matches(p, patterns))
 
 
 @dataclass
@@ -52,21 +69,37 @@ def prove(
     timeout: int,
     scratch: Path,
     ref: str = "HEAD",
+    setup: str = "",
+    setup_timeout: int = 900,
     runner: Callable[..., GateResult] = run_gate,
 ) -> Proof:
+    """``setup`` is the project's setup command (``uv sync``, ``npm ci``): it
+    runs in the temporary checkout first, so that the tests fail there for what
+    the base commit lacks and not for a missing environment."""
     try:
         files = new_test_files(cwd, base, ref, patterns)
     except gitops.GitError as exc:
         return Proof("error", [], f"Could not read the diff: {exc.output}"[:DETAIL_CHARS])
     if not files:
         return Proof("no-tests", [], "The change adds or modifies no test files.")
-    scratch.mkdir(parents=True, exist_ok=True)
-    short = gitops.short(cwd, base)
-    tree = scratch / f"tests-first-{short}-{os.getpid()}"
+    tree = scratch / f"tests-first-{os.getpid()}"
     created = False
     try:
+        scratch.mkdir(parents=True, exist_ok=True)
+        tree = scratch / f"tests-first-{gitops.short(cwd, base)}-{os.getpid()}"
         gitops.git(cwd, "worktree", "add", "--detach", str(tree), base)
         created = True
+        if setup.strip():
+            prepared = runner(setup, tree, timeout=setup_timeout)
+            if prepared.exit_code != 0 or prepared.timed_out:
+                return Proof(
+                    "error",
+                    files,
+                    f"The setup command failed in the base checkout.\n{prepared.tail}"[
+                        -DETAIL_CHARS:
+                    ],
+                    prepared.seconds,
+                )
         for rel in files:
             content = gitops.git(cwd, "show", f"{ref}:{rel}").stdout
             target = tree / rel

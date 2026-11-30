@@ -285,6 +285,10 @@ class Dispatcher:
         self.write_run_state(stopped=True)
         if self._lock_fh is not None:
             with contextlib.suppress(OSError):
+                # Leave no pid behind: the number will belong to another process.
+                self._lock_fh.seek(0)
+                self._lock_fh.truncate()
+                self._lock_fh.flush()
                 fcntl.flock(self._lock_fh, fcntl.LOCK_UN)
                 self._lock_fh.close()
             self._lock_fh = None
@@ -655,6 +659,28 @@ class Dispatcher:
     def run_mutation(self, bead: Bead, head: str) -> str:
         """Mutation testing of a reviewed bead; survivors become findings that
         do not block. Runs in the merge worktree, in its own thread."""
+
+        try:
+            return self._run_mutation(bead, head)
+        except Exception as exc:  # noqa: BLE001 - a broken check must not hold the merges
+            # Recorded for this commit, so that it is not tried again on every
+            # pass with every merge waiting behind it.
+            self.store.set_bead_state(
+                bead.id,
+                mutation_head=head,
+                mutation={"status": "error", "survivors": 0, "detail": repr(exc)[:500]},
+            )
+            self.store.event(
+                "check", bead=bead.id, what="mutation", status="error", passed=False, survivors=0
+            )
+            with contextlib.suppress(TrackerError):
+                self.tracker.update(
+                    bead.id,
+                    Update(note=f"Mutation testing could not run ({exc!r}); the merge goes on."),
+                )
+            return f"error: {exc!r}"
+
+    def _run_mutation(self, bead: Bead, head: str) -> str:
         from forge import mutation
 
         cfg, store = self.cfg, self.store
@@ -750,8 +776,24 @@ class Dispatcher:
             return 0
         marker = Bead(id=f"({base})", title=f"gate on {base}")
 
+        def unchecked(why: str) -> str:
+            # Recorded for this commit so that it is not tried on every pass,
+            # and said out loud: nobody should think this commit was gated.
+            write_json_atomic(path, {"sha": sha, "passed": None, "by": "gate", "error": why})
+            self.store.event("gate", where="main", passed=False, sha=sha, error=why[:300])
+            self.notify(
+                f"{base} moved to {sha[:9]} and forge could not gate it ({why[:200]}). "
+                "It is not checked again until it moves; run the gate yourself."
+            )
+            return f"not checked: {why}"
+
         def work() -> str:
-            result = actions.verify_base(self.project, base, cfg.project.gate)
+            try:
+                result = actions.verify_base(self.project, base, cfg.project.gate)
+            except Exception as exc:  # noqa: BLE001 - see unchecked()
+                return unchecked(repr(exc))
+            if result.timed_out:
+                return unchecked(f"the gate timed out after {result.seconds:.0f}s")
             write_json_atomic(path, {"sha": sha, "passed": result.passed, "by": "gate"})
             self.store.event(
                 "gate",
@@ -760,8 +802,8 @@ class Dispatcher:
                 sha=sha,
                 seconds=round(result.seconds, 1),
             )
-            if result.passed or result.timed_out:
-                return "passed" if result.passed else "timed out"
+            if result.passed:
+                return "passed"
             bug = actions.file_broken_main(
                 self.project,
                 base,
@@ -960,12 +1002,26 @@ class Dispatcher:
                 self.notify(f"Budget warning: {warning}", sound=True)
         if not verdict.allowed:
             if verdict.needs_human:
-                self.park(
+                parked = self.park(
                     job.bead,
                     f"budget: {verdict.reason}. Raise [spend] per_bead_usd, or "
                     "decide what to do with the bead",
                 )
-                self.notify(f"{job.bead.id} parked: {verdict.reason}", sound=True, bead=job.bead.id)
+                if parked:
+                    self.notify(
+                        f"{job.bead.id} parked: {verdict.reason}", sound=True, bead=job.bead.id
+                    )
+                elif self.say_once(
+                    f"budget-held:{job.bead.id}",
+                    f"budget   {job.bead.id} ({state_of(job.bead)}): {verdict.reason}; "
+                    "no session for it",
+                    every=86400,
+                ):
+                    self.notify(
+                        f"{job.bead.id} gets no session: {verdict.reason}. Raise "
+                        "[spend] per_bead_usd to let it go on.",
+                        bead=job.bead.id,
+                    )
                 return True
             until = verdict.wait_until
             if until is not None:
@@ -983,17 +1039,34 @@ class Dispatcher:
             hot = self.usage.hot(provider) if choice.route.engine != "claude-local" else ""
             if hot:
                 quota = self.usage.quota(provider)
-                until = quota.five_hour_resets_at or now + 900
+                reset = quota.weekly_resets_at if hot.startswith("weekly") else None
+                until = reset or quota.five_hour_resets_at or now + 900
+                if hot.startswith("weekly") and not reset:
+                    until = now + 3600  # the weekly reset is unknown: look again in an hour
                 if until > now:
                     self._next_wake = (
                         until if self._next_wake is None else min(self._next_wake, until)
                     )
-                clock = time.strftime("%H:%M", time.localtime(until))
-                self.say_once(
-                    f"heavy:{provider}:{clock}",
-                    f"waiting  {job.bead.id}: a hard bead does not start while {provider}'s "
-                    f"{hot}; it starts after the reset (about {clock})",
+                known = bool(reset or (not hot.startswith("weekly") and quota.five_hour_resets_at))
+                clock = time.strftime("%a %H:%M", time.localtime(until))
+                when = (
+                    f"it starts after the reset (about {clock})"
+                    if known
+                    else (
+                        "the reset time is not known, so forge looks again later; set "
+                        "[spend] heavy_waits_when_nearly_full = false to start it anyway"
+                    )
                 )
+                if self.say_once(
+                    f"heavy:{provider}:{job.bead.id}:{hot.split(' at ')[0]}",
+                    f"waiting  {job.bead.id}: a hard bead does not start while {provider}'s "
+                    f"{hot}; {when}",
+                    every=6 * 3600,
+                ) and hot.startswith("weekly"):
+                    self.notify(
+                        f"{job.bead.id} (hard) waits: {provider}'s {hot}; {when}.",
+                        bead=job.bead.id,
+                    )
                 return True
         return False
 
@@ -1669,9 +1742,13 @@ class Dispatcher:
             f"{bead.id} parked: no progress after {stalled} sessions", sound=True, bead=bead.id
         )
 
-    def park(self, bead: Bead, reason: str) -> None:
-        with contextlib.suppress(InvalidTransition):
+    def park(self, bead: Bead, reason: str) -> bool:
+        """Park the bead for the human. False when its state cannot be parked."""
+        try:
             actions.transition(self.project, bead, "park", "forge", reason=reason)
+        except InvalidTransition:
+            return False
+        return True
 
     def after_code(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         store, cfg = self.store, self.cfg

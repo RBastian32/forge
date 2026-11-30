@@ -87,7 +87,14 @@ def collect(project: Project) -> list[Item]:
         add("spec-question", bead, why, f'forge decide {bead.id} "<answer>"')
     for bead in by_state("parked"):
         why = _last_line(bead.notes, "Parked by") or "Parked."
-        add("parked", bead, why, f'forge decide {bead.id} "<what to do>"')
+        if "not specified well enough" in why:
+            # `forge decide` would start it without the spec check.
+            command = f"forge spec {bead.id}  (fix what it lists, then: forge assign {bead.id})"
+        elif "budget:" in why:
+            command = f'raise [spend] per_bead_usd, then: forge decide {bead.id} "go on"'
+        else:
+            command = f'forge decide {bead.id} "<what to do>"'
+        add("parked", bead, why, command)
     for bead in by_state("plan-review"):
         add("plan", bead, "The plan waits for your approval.", f"forge plan show {bead.id}")
     for bead in by_state("merge"):

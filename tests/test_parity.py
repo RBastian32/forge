@@ -28,7 +28,26 @@ LOOP_SWITCHES = (
     "LOOP_SHOW_BEAD",
     "LOOP_STREAM_LOG",
 )
-SWAP_COMMANDS = ("swap.py status", "swap.py menu", "swap.py set", "swap.py stop", "swap.py auto")
+SWAP_COMMANDS = (
+    "swap.py status",
+    "swap.py menu",
+    "swap.py set",
+    "swap.py stop",
+    "swap.py auto",
+    "set --coder",
+    "set --reviewer",
+    "swap.py set --dry-run",
+    "swap.py menu --dry-run",
+    "swap.py --file",
+    "auto --once",
+    "auto --dry-run",
+    "auto --interval",
+    "auto --threshold",
+    "--weekly-threshold",
+    "auto --engines",
+    "--coder-order",
+    "--reviewer-order",
+)
 WATCH_FLAGS = ("--tui", "--replay", "--file", "--from-start", "--prefix", "--agent", "--summary")
 CONFIG_COMMANDS = ("config.py check", "config.py get", "config.py export", "config.py roles")
 OLD_TESTS = (

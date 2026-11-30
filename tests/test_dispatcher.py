@@ -1468,3 +1468,78 @@ def test_a_failing_reporter_does_not_disturb_the_loop(h: Harness) -> None:
     d = h.dispatcher(report=broken)
     assert d.run(once=True, max_sessions=1) == 0
     assert h.show(bead.id).loop == "review"
+
+
+def test_the_loop_outlives_an_error_in_a_pass(h: Harness) -> None:
+    """The old loop had to survive a killed `sleep`; this one survives any
+    exception in a pass, says so once, and goes on."""
+    d = h.dispatcher()
+    calls = []
+    real_tick = d.tick
+
+    def tick(**kw):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise RuntimeError("bd printed half a line")
+        if len(calls) == 4:
+            d.stop.set()
+        return real_tick(**kw)
+
+    d.tick = tick  # type: ignore[method-assign]
+    d.wait = lambda: None  # type: ignore[method-assign]
+    assert d.run() == 130  # ended by the stop, not by the errors
+    assert len(calls) == 4
+    notices = [e["text"] for e in h.events("notice") if "dispatcher error" in e["text"]]
+    assert len(notices) == 1 and "bd printed half a line" in notices[0]
+
+
+def test_the_round_is_never_reset_and_the_limit_counts_from_the_humans_decision(
+    repo: Path, engines
+) -> None:
+    from forge import actions
+
+    h = harness_with(repo, engines, "\n[review]\nmax_rounds = 1\n")
+    bead = h.bead()
+    fix = [
+        {"run": ["sh", "-c", 'echo again >> hello.txt && git commit -qam "[$FORGE_BEAD] again"']},
+        {"run": HANDOFF},
+    ]
+    review_plan(
+        h,
+        {"match": {"role": "coder"}, "steps": fix},
+        {"match": {"role": "reviewer"}, "steps": review_with(finding())},
+        {"match": {"role": "judge", "n": 1}, "steps": rule(("r1-1", "blocks"))},
+        {"match": {"role": "judge", "n": 2}, "steps": rule(("r2-1", "blocks"))},
+    )
+    h.run()
+    first = h.show(bead.id)
+    assert (first.loop, first.round) == ("parked", 1)  # one round allowed, one used
+    assert actions.decide(h.project, bead.id, "Fix it; greet the right planet.").ok
+    assert h.show(bead.id).round == 1  # the old loop went back to 0 here
+    h.run()
+    second = h.show(bead.id)
+    # The decision bought exactly one more round: round 2 ran, and its failure
+    # is the limit again. The number kept counting.
+    assert (second.loop, second.round) == ("parked", 2), h.log()
+    assert "Review round 2 started" in second.notes
+    assert h.project.store.bead_state(bead.id)["rounds_base"] == 1
+
+
+def test_changes_under_dot_forge_and_dot_beads_do_not_make_the_primary_busy(
+    h: Harness, repo: Path
+) -> None:
+    (repo / ".forge").mkdir(exist_ok=True)
+    (repo / ".forge" / "precedents.md").write_text("- old rule\n")
+    (repo / ".beads").mkdir(exist_ok=True)
+    (repo / ".beads" / "issues.jsonl").write_text("{}\n")
+    git(repo, "add", "-f", ".forge/precedents.md", ".beads/issues.jsonl")
+    git(repo, "commit", "-q", "-m", "track the precedents and the bead export")
+    bead = h.bead()
+    full_plan(h)
+    # what forge and bd themselves write while the loop runs
+    (repo / ".forge" / "precedents.md").write_text("- old rule\n- a new ruling\n")
+    (repo / ".beads" / "issues.jsonl").write_text("{}\n{}\n")
+    assert git(repo, "status", "--porcelain", "--untracked-files=no") != ""
+    h.run(merge=True)
+    assert h.show(bead.id).loop == "accept", h.log()
+    assert "merge    waiting" not in h.log()

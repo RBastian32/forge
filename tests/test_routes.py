@@ -182,3 +182,24 @@ def test_the_command_line(tmp_path: Path, repo: Path, fake_bd: Path) -> None:
     assert cli.main(["route", "clear", "--project", str(repo)]) == 0
     assert cli.main(["route", "set", "coder", "--project", str(repo)]) == 2
     assert cli.main(["route", "menu", "x", "--project", str(repo)]) == 2
+
+
+def test_a_dry_run_of_set_and_menu_changes_nothing(tmp_path: Path) -> None:
+    project = make(tmp_path)
+    before = routes.show(project).data
+    one = routes.set_route(project, "reviewer", "codex-high", dry_run=True)
+    assert one.ok and "Would set reviewer: codex" in one.message and one.data["dry_run"] is True
+    preset = routes.apply_menu(project, 3, dry_run=True)
+    assert preset.ok and preset.message.count("Would set") == 2
+    assert routes.load_overrides(project.cfg) == {}
+    assert routes.show(project).data == before
+
+
+def test_each_role_is_set_on_its_own(tmp_path: Path) -> None:
+    """swap.py's `set --coder X` and `set --reviewer Y`."""
+    project = make(tmp_path)
+    assert routes.set_route(project, "coder", "codex").ok
+    assert sorted(routes.load_overrides(project.cfg)) == ["coder"]
+    assert routes.set_route(project, "reviewer", "sonnet-high").ok
+    got = routes.load_overrides(project.cfg)
+    assert got["coder"].engine == "codex" and got["reviewer"].effort == "high"

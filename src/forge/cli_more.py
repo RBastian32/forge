@@ -50,6 +50,9 @@ def cmd_run(args: argparse.Namespace) -> Result:
             lines.append(
                 f"  {job['bead']:<14} {job['kind']:<8} tier {job['tier']:<8} {where:<32} {state}"
             )
+            if job["note"] and not job["wait"]:
+                # Not the configured route: say why (a limit, a full window, an override).
+                lines.append(f"  {'':<14} {job['source']}: {job['note']}")
         result.message = "\n".join(lines) + ("\n\n" + result.message if result.message else "")
         result.data["jobs"] = jobs
         return result
@@ -99,6 +102,10 @@ def cmd_run(args: argparse.Namespace) -> Result:
         if not args.once:
             outbox.send(f"forge run stopped for {cfg.project.name} (exit {code})")
         outbox.close()
+    if code == 130 and args.service:
+        # Stopped on purpose (forge stop --force, a logout): a clean exit, so
+        # that launchd does not start it again half a minute later.
+        return Result(True, "forge run stopped.", data={"sessions": dispatcher.sessions_started})
     if code:
         return Result.fail("forge run stopped.", code, sessions=dispatcher.sessions_started)
     return Result(True, "", data={"sessions": dispatcher.sessions_started})
@@ -119,7 +126,13 @@ def cmd_stop(args: argparse.Namespace) -> Result:
         result = control.drain(project)
         result.message += " Use `forge stop --force` to interrupt the running sessions."
         return result
+    from forge import service
+
     lock = project.cfg.state_dir / "run.lock"
+    # The pid in the file is only believed while a forge run holds the lock: a
+    # number left by a run that died belongs, sooner or later, to another process.
+    if not service._lock_held(project.cfg):
+        return Result.fail("forge run is not running for this project.", 1)
     try:
         pid = int(lock.read_text().strip())
     except (OSError, ValueError):

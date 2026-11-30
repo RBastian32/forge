@@ -126,7 +126,7 @@ def _write(cfg: Config, overrides: dict[str, Route]) -> None:
     write_json_atomic(overrides_path(cfg), data)
 
 
-def set_route(project: Project, target: str, spec: str) -> Result:
+def set_route(project: Project, target: str, spec: str, *, dry_run: bool = False) -> Result:
     try:
         role, tier = parse_target(target)
         route = parse_spec(spec, role)
@@ -134,6 +134,12 @@ def set_route(project: Project, target: str, spec: str) -> Result:
         return Result.fail(str(exc), 2)
     cfg = project.cfg
     key = f"{role}.{tier}" if tier else role
+    if dry_run:
+        return Result(
+            True,
+            f"Would set {key}: {_text(route)} from the next job (nothing was changed).",
+            data={"target": key, "route": _dict(route), "dry_run": True},
+        )
     overrides = load_overrides(cfg)
     overrides[key] = route
     if not tier:
@@ -174,14 +180,25 @@ def clear(project: Project, target: str = "") -> Result:
     return Result(True, text + " forge.toml decides again.", data={"cleared": removed})
 
 
-def apply_menu(project: Project, choice: int) -> Result:
+def apply_menu(project: Project, choice: int, *, dry_run: bool = False) -> Result:
     if not 1 <= choice <= len(MENU):
         return Result.fail(f"Pick a number from 1 to {len(MENU)}.", 2)
     coder, reviewer, what = MENU[choice - 1]
-    first = set_route(project, "coder", coder)
-    second = set_route(project, "reviewer", reviewer)
+    first = set_route(project, "coder", coder, dry_run=dry_run)
+    second = set_route(project, "reviewer", reviewer, dry_run=dry_run)
     if not (first.ok and second.ok):
         return first if not first.ok else second
+    if dry_run:
+        return Result(
+            True,
+            f"Preset {choice}: {what}.\n{first.message}\n{second.message}",
+            data={
+                "preset": choice,
+                "coder": first.data["route"],
+                "reviewer": second.data["route"],
+                "dry_run": True,
+            },
+        )
     return Result(
         True,
         f"Preset {choice}: {what}. The coder and the reviewer use it on every tier from the "
@@ -307,13 +324,13 @@ def register(add: Any) -> None:
         if action == "set":
             if not (args.first and args.second):
                 raise cli.UsageError("forge route set <role>[.<tier>] <spec>")
-            return set_route(project, args.first, args.second)
+            return set_route(project, args.first, args.second, dry_run=args.dry_run)
         if action == "clear":
             return clear(project, args.first or "")
         if args.first:
             if not args.first.isdigit():
                 raise cli.UsageError("forge route menu [<number>]")
-            return apply_menu(project, int(args.first))
+            return apply_menu(project, int(args.first), dry_run=args.dry_run)
         listed = menu(project)
         if args.json or not sys.stdin.isatty():
             return listed
@@ -323,9 +340,12 @@ def register(add: Any) -> None:
             return Result(True, "Nothing changed.")
         if not answer.isdigit():
             return Result.fail("Nothing changed: that is not a number.", 2)
-        return apply_menu(project, int(answer))
+        return apply_menu(project, int(answer), dry_run=args.dry_run)
 
     p = add("route", handler, "Show where jobs run, or switch models without editing forge.toml.")
     p.add_argument("action", nargs="?", choices=("show", "set", "clear", "menu"))
     p.add_argument("first", nargs="?", metavar="role-or-number")
     p.add_argument("second", nargs="?", metavar="spec")
+    p.add_argument(
+        "--dry-run", action="store_true", help="set, menu: show the change without making it"
+    )

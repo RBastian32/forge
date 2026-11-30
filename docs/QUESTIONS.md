@@ -50,6 +50,12 @@ The first design asked a cheap model to compress a decision into a rule. That ma
 
 **Assumed:** the decision text itself (cut at a sentence end) becomes the precedent, or the `--rule "<text>"` you give. The file is plain Markdown (`.forge/precedents.md`); reword or delete lines whenever you like.
 
-## 8. One thing I could not decide from here: the `flash` shortcut
+## 8. Budgets count only what has a known price
+
+A session whose cost is unknown (Codex and agy report no price, and forge has no price for an unlisted model) is written to the ledger as $0 and marked `known: false`. So the caps in `[spend]` protect the accounts that report cost (Claude, Fireworks) and do nothing for the others; for those the usage windows (`[rate_limits]`) are the protection. Two more limits of the budget: the route is chosen first and the cap applied to it, so a capped provider makes the job wait even when a fallback could run it; and with several coder slots a cap can be passed by the sessions already running, because a session is counted when it ends.
+
+**Assumed:** that is acceptable for a first version, and said in `forge spend`. **If not:** add the missing prices to `src/forge/data/prices.json` (Codex and Gemini per-token prices would turn their token counts into estimates).
+
+## 9. One thing I could not decide from here: the `flash` shortcut
 
 The feature inventory lists `flash` among `swap.py`'s shortcuts, but the `swap.py` on the Mac has none, and I do not know the agy model id it should mean. `forge route set` has `gemini` (agy's default model) and accepts `agy:<model>@<effort>` for anything else. Tell me the model id if you want the shortcut.

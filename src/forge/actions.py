@@ -418,20 +418,36 @@ def scan_for_secrets(project: Project, cwd: Path, base: str, ref: str = "HEAD") 
 
     # Commit by commit, not only the net diff: a secret that one commit adds
     # and a later one removes is still in the history that gets merged or pushed.
+    # A scan that cannot run is a refusal, not a pass.
+    def failed(what: str) -> list[Any]:
+        return [
+            secretscan.Hit(
+                "(scan)",
+                0,
+                "scan-error",
+                f"the secret scan could not read {what}; fix that, or turn the scan off "
+                "with [secrets] scan = false",
+            )
+        ]
+
     try:
         commits = gitops.out(cwd, "rev-list", "--reverse", f"{base}..{ref}").split()
     except gitops.GitError:
-        return []
+        return failed(f"the commits between {base} and {ref}")
     hits: list[Any] = []
     seen: set[tuple[str, int, str]] = set()
-    for commit in commits[-SECRET_SCAN_COMMITS:]:
-        parent = f"{commit}^"
+    # (from, to) pairs; a very long branch also gets its net diff, so that
+    # nothing still present can hide in the commits before the window.
+    pairs = [(f"{commit}^", commit) for commit in commits[-SECRET_SCAN_COMMITS:]]
+    if len(commits) > SECRET_SCAN_COMMITS:
+        pairs.append((base, ref))
+    for parent, commit in pairs:
         if not gitops.ok(cwd, "rev-parse", "--verify", "--quiet", parent):
-            continue
+            continue  # a root commit has no parent to compare with
         try:
             found = secretscan.scan_diff(cwd, parent, commit, allow=cfg.secrets.allow)
         except gitops.GitError:
-            continue
+            return failed(f"commit {commit[:9]}")
         for hit in found:
             key = (hit.file, hit.line, hit.kind)
             if key not in seen:
@@ -458,6 +474,7 @@ def tests_first(
         command=cfg.tests.command,
         timeout=parse_duration(cfg.tests.timeout),
         scratch=cfg.state_dir / "tmp",
+        setup=cfg.project.setup,
     )
     store.set_bead_state(
         bead.id, tests_first={"status": proof.status, "tests": proof.tests, "detail": proof.detail}
