@@ -422,6 +422,17 @@ def _tests_first(project: Project, bead: Bead) -> list[str]:
     """For the coder: the tests another session wrote before any code."""
     saved = project.store.bead_state(bead.id)
     files = saved.get("tester_files") or {}
+    unlocked = saved.get("tests_unlocked") or []
+    if not files and unlocked:
+        listed = ", ".join(f"`{path}`" for path in unlocked)
+        return [
+            "",
+            "## The tests written before your work",
+            "",
+            f"{project.cfg.agents.tester} wrote {listed} before any code existed. "
+            f"{project.cfg.project.human} has since decided the open question, and that decision "
+            "comes first: change those tests where the decision requires it, and nowhere else.",
+        ]
     if not files:
         return []
     listed = "\n".join(f"- `{path}`" for path in sorted(files))

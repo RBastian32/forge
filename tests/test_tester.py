@@ -158,3 +158,48 @@ def test_the_coder_stays_off_the_provider_that_wrote_the_tests(ht: Harness) -> N
     assert d.coded_on(Job("review", "reviewer", bead, "standard")) == "claude"
     ht.project.store.set_bead_state(bead.id, tests_by="none")
     assert d.coded_on(Job("code", "coder", bead, "standard")) == ""
+
+
+def test_a_decision_by_the_human_unlocks_the_testers_tests(ht: Harness) -> None:
+    """Seen on a real run: the tests expected one key, the spec named another,
+    and the coder parked the bead. The answer goes to the coder, who must be
+    able to bring the tests in line with it."""
+    from forge import actions
+
+    bead = ht.bead()
+    ht.engines.plan(
+        {"match": {"role": "tester"}, "steps": WRITE_TESTS},
+        {
+            "match": {"role": "coder", "n": 1},
+            "steps": [
+                {"run": ["forge", "park", "The test expects 'name'; the spec says 'course'."]}
+            ],
+        },
+        {
+            "match": {"role": "coder", "n": 2},
+            "steps": [
+                {
+                    "commit": {
+                        "path": TEST_FILE,
+                        "text": "def test_course():\n    ...\n",
+                        "message": "t",
+                    }
+                },
+                {"commit": {"path": "hello.txt", "text": "hello\n", "message": "code"}},
+                {"run": HANDOFF},
+            ],
+        },
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    ht.run()
+    assert ht.show(bead.id).loop == "parked"
+    assert actions.decide(ht.project, bead.id, "Use 'course'.", outcome="fix").ok
+    saved = ht.project.store.bead_state(bead.id)
+    assert saved["tester_files"] == {} and saved["tests_unlocked"] == [TEST_FILE]
+    ht.run()
+    assert ht.show(bead.id).loop == "merge-wait", (
+        ht.log()
+    )  # the changed test did not stop the handoff
+    prompt = [c for c in ht.engines.calls() if c["role"] == "coder"][1]["argv"][1]
+    assert "that decision comes first" in prompt and f"`{TEST_FILE}`" in prompt
+    assert roles(ht).count("tester") == 1  # the tester is not run again

@@ -160,6 +160,10 @@ class Ship:
     mode: Literal["local", "pr"] = "pr"
     github_account: str = ""
     pass_gh_token: bool = False
+    # A new project gets its own GitHub repository of this kind ("off": none),
+    # and in local mode forge pushes the base branch there after every merge.
+    github: Literal["private", "public", "off"] = "private"
+    push: bool = True
 
 
 @dataclass(frozen=True)
@@ -205,6 +209,9 @@ class Tools:
     judge: list[str] = field(default_factory=list)
     classifier: list[str] = field(default_factory=list)
     tester: list[str] = field(default_factory=_edit_tools)
+    # The planning helper in the app: it reads the project and runs bd and
+    # forge commands for the person; it does not edit files.
+    helper: list[str] = field(default_factory=lambda: ["Bash", "Read", "Glob", "Grep"])
 
     def role(self, name: str) -> list[str]:
         """The tools of a role; a role this table does not know gets the coder's."""

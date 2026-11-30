@@ -15,6 +15,7 @@ to the coder as ``rebase``.
 from __future__ import annotations
 
 import contextlib
+import subprocess
 from dataclasses import dataclass
 
 from forge import actions, findings, gitops
@@ -191,6 +192,18 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
     )
     store.set_bead_state(bead.id, merged_sha=trial, gate_failures=0)
     _retire_branch(project, branch, trial)
+    if cfg.ship.push and base == cfg.project.base:
+        # The work goes to the project's repository as it is merged. A push
+        # that fails is said and tried again with the next merge; it never
+        # undoes or holds a merge.
+        from forge import github
+
+        try:
+            pushed, detail = github.push_base(primary, base)
+        except (OSError, subprocess.SubprocessError) as exc:
+            pushed, detail = False, str(exc)
+        if detail:
+            store.event("push", bead=bead.id, base=base, ok=pushed, detail=detail[:300])
     if base != cfg.project.base:
         # A planned child: nobody needs to accept it one by one. The epic is
         # reviewed as a whole.

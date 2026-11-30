@@ -428,3 +428,20 @@ Totals for the trial project: 9 beads merged, 30 sessions, $3.32 estimated on Cl
 
 `forge ui` serves a page on `127.0.0.1` (`src/forge/ui.py`, `src/forge/data/ui.html`, standard library only): what needs you (with an answer box for a question and a button for merged work), what is running, the usage left per provider, spend, the beads and a live feed. It is a view over `status`, `inbox`, `stats`, the usage windows and the event stream; a change needs the token the page was served with. Tried against the running trial: it showed both Gemini sessions and the six merged beads. Not yet looked at in a browser by a person.
 
+### The app screen, rebuilt after the user looked at it (2026-11-30)
+
+The user's reaction to the first screen: useful but bland and spread out. What they want is one screen like the old loop's panes: a panel per agent with what it is working on, the important figures, a way to talk to an agent to plan and start projects, clear "needs you" cards, a clear view of who has what and what is finished, and every project in its own GitHub repository automatically.
+
+Built (`src/forge/ui.py`, `src/forge/data/ui.html`, `src/forge/github.py`):
+
+- **The team**: one panel per agent (Tess, a Ralph per coder slot, Alice, the Judge; the Planner once it has worked). A working panel shows the bead, the model, the time and the agent's last steps live; an idle one shows what it did last and its totals.
+- **Beads**: a board with five lanes (Queued, Building, In review, Needs you, Done); a card says who is on it and what they are doing.
+- **Top bar**: start and stop, usage left per provider and window, beads merged, how many passed their first review, spend and cost per merged bead.
+- **Needs you**: a question card says who asks, about which bead, the question, what the bead asks for (folded), and what happens after the answer. Merged work is one compact list. A follow-up forge filed can be assigned from its card.
+- **Plan with forge**: a chat with a planning helper (a Claude Code session that is resumed for each message, with the tools to read the project and run `bd` and `forge`, and no tools to edit files). It writes beads with the person and assigns them when told to.
+- **GitHub**: `forge init` creates a private repository for a new project with `gh` (unless `--no-github`), `forge github` does it for an existing one, and in local mode forge pushes the base branch after every merge (`[ship] github`, `[ship] push`). A failed push is recorded and never holds a merge.
+
+Checked for real on the trial project, with screenshots from headless Chrome: the live panels with a tester and with a Codex coder, a real question card, an answer sent through the page's action, the run started from the page, and one real chat exchange ($0.07). The real question was a tester test that contradicted the spec; it showed that a decision by the human has to unlock the tester's tests for the coder, which it now does.
+
+Not done for real: creating a GitHub repository (tested against a fake `gh` only; no repository was created on the user's account).
+

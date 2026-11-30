@@ -31,6 +31,27 @@ def main(argv: list[str]) -> int:
             return 0
         print(f"no oauth token found for {account}", file=sys.stderr)
         return 1
+    if argv[:2] == ["auth", "status"]:
+        if os.environ.get("FAKE_GH_ACCOUNTS", "").strip(","):
+            return 0
+        print("You are not logged into any GitHub hosts.", file=sys.stderr)
+        return 1
+    if argv[:2] == ["repo", "create"]:
+        import subprocess
+
+        name = argv[2]
+        if name in state.setdefault("repos", {}):
+            print(f"GraphQL: Name already exists on this account ({name})", file=sys.stderr)
+            return 1
+        source = argv[argv.index("--source") + 1]
+        bare = root / "repos" / f"{name}.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        subprocess.run(["git", "-C", source, "remote", "add", "origin", str(bare)], check=True)
+        if "--push" in argv:
+            subprocess.run(["git", "-C", source, "push", "-q", "-u", "origin", "HEAD"], check=True)
+        state["repos"][name] = {"visibility": "public" if "--public" in argv else "private"}
+        state_path.write_text(json.dumps(state))
+        return 0
     if argv[:2] == ["pr", "create"]:
         number = state["next"]
         state["next"] += 1

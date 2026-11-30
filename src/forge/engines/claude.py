@@ -117,6 +117,8 @@ class ClaudeEngine:
             else:
                 argv += ["--system-prompt", PLAIN_SYSTEM_PROMPT]
         argv += ["--verbose", "--output-format", "stream-json"]
+        if spec.resume:
+            argv += ["--resume", spec.resume]
         if spec.max_turns:
             argv += ["--max-turns", str(spec.max_turns)]
         if spec.max_usd and not self.local:

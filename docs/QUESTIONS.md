@@ -102,3 +102,9 @@ The brief says a failed review round moves a bead up a tier. In the first real r
 
 **Assumed:** `[review] promote_after = 2`. **If not:** `promote_after = 1` is the brief's rule.
 
+## 17. A private GitHub repository is created for every new project
+
+You asked that everything forge works on goes to GitHub on its own. `forge init` now creates a private repository named after the project on the account `gh` is logged in to, and forge pushes the main branch after every merge.
+
+**Assumed:** private, on your own account, named like the project folder. **If not:** `forge init --no-github` or `--public`; `[ship] github = "off"` and `[ship] push = false` in `forge.toml`. Existing projects are not touched: run `forge github` in one to give it a repository.
+

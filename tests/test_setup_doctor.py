@@ -280,8 +280,9 @@ def test_pr_mode_checks_the_account_and_never_prints_the_token(
     install_gh(fake_bin, tmp_path / "gh", monkeypatch)
     root = tmp_path / "prproj"
     assert init(
-        root, name="demo", prefix="dm", human="sam", mode="pr", github_account="octo", gate="true"
-    ).ok
+        root, name="demo", prefix="dm", human="sam", mode="pr", github_account="octo", gate="true",
+        github="off",
+    ).ok  # fmt: skip
     git(root, "remote", "add", "origin", "git@github.com:octo/demo.git")
     monkeypatch.setattr(routing, "local_health", lambda cfg, **kw: (True, "ok"))
     monkeypatch.setenv("FAKE_SSH_ACCOUNT", "octo")

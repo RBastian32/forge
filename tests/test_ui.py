@@ -13,6 +13,8 @@ import pytest
 from forge import actions, ui
 from forge.api import Project
 
+from conftest import FakeEngines
+
 
 @pytest.fixture
 def served(project: Project) -> Iterator[tuple[str, Project]]:
@@ -48,20 +50,91 @@ def test_the_snapshot_holds_what_the_page_shows(project: Project) -> None:
     actions.park(project, parked.id, "Which format?", role="coder", cwd=project.cfg.primary)
     project.tracker.create("Waiting", assignee="Ralph", labels=["tier:hard"])
     row = {"session": "s1", "bead": parked.id, "role": "coder", "tier": "standard", "turns": 4}
+    row["slot"] = "coder-1"
     row |= {"cost_usd": 0.25, "cost_kind": "reported", "outcome": "ok"}
     project.store.session_record({**row, "started": "2026-11-30T10:00:00+0000"})
     data = ui.snapshot(project)
-    assert data["project"] == "demo" and data["running"] is False and data["sessions"] == []
-    assert {b["title"]: b["waiting_on"] for b in data["beads"]} == {
-        "Needs an answer": "human",
-        "Waiting": "coder",
-    }
+    assert data["project"] == "demo" and data["running"] is False
+    # one panel per member of the team; nobody is working, and the coder has one session
+    team = {(a["role"], a["slot"]): a for a in data["agents"]}
+    assert list(team) == [
+        ("tester", ""), ("coder", "coder-1"), ("coder", "coder-2"), ("reviewer", ""), ("judge", ""),
+    ]  # fmt: skip
+    coder = team[("coder", "coder-1")]
+    assert coder["agent"] == "Ralph" and coder["working"] is False and coder["jobs"] == []
+    assert (
+        coder["sessions"] == 1 and coder["cost_usd"] == 0.25 and coder["last"]["bead"] == parked.id
+    )
+    # the board says where every bead is
+    lanes = {lane["key"]: [b["title"] for b in lane["beads"]] for lane in data["board"]}
+    assert lanes["you"] == ["Needs an answer"] and lanes["queued"] == ["Waiting"]
+    assert [lane["title"] for lane in data["board"]] == [
+        "Queued", "Building", "In review", "Needs you", "Done",
+    ]  # fmt: skip
+    # a question comes with what is needed to answer it
     (item,) = data["inbox"]
-    assert (item["kind"], item["bead"]) == ("parked", parked.id) and "Which format?" in item["why"]
-    assert data["cost"]["cost_usd"] == 0.25 and data["cost"]["sessions"] == 1
+    assert (item["kind"], item["bead"]) == ("parked", parked.id)
+    assert item["question"] == "Which format?" and item["asked_by"] == "Ralph"
+    assert "Ralph continues" in item["after"] and item["by_forge"] is False
+    assert data["totals"]["cost_usd"] == 0.25 and data["totals"]["waiting_on_you"] == 1
     assert [u["provider"] for u in data["usage"]] == ["claude", "codex", "agy"]
-    assert any(e["type"] == "state_changed" for e in data["events"])
+    assert any(e["type"] == "state_changed" for e in data["feed"])
+    assert data["chat"] == {"messages": [], "busy": False, "cost_usd": 0.0}
     json.dumps(data)  # plain data: an app can take it as it is
+
+
+def test_a_working_agent_shows_its_bead_and_its_latest_steps(project: Project) -> None:
+    bead = project.tracker.create("Build it", assignee="Ralph")
+    session = "s-live"
+    live = [
+        {"slot": "coder-1", "session": session, "bead": bead.id, "title": "Build it",
+         "role": "tester", "label": "cc/claude-sonnet-5-5", "effort": "medium",
+         "started": "2026-11-30T10:00:00+0000"}
+    ]  # fmt: skip
+    events = [
+        {"type": "tool_call", "session": session, "tool": "Bash", "detail": "uv run pytest -q"},
+        {"type": "message", "session": session, "text": "The tests fail as they should."},
+        {"type": "tool_call", "session": "another", "tool": "Bash", "detail": "ls"},
+    ]
+    team = {a["role"]: a for a in ui.agents(project, live, events, [])}
+    tess = team["tester"]
+    assert tess["agent"] == "Tess" and tess["working"] is True
+    (job,) = tess["jobs"]
+    assert job["doing"] == "writing the tests" and job["bead"] == bead.id
+    assert [line["kind"] for line in job["lines"]] == ["tool", "say"]
+    assert job["lines"][0]["text"] == "Bash  uv run pytest -q"
+    assert team["coder"]["working"] is False  # the slot is Tess's for now
+    wrapped = {"type": "tool_call", "tool": "shell", "detail": "/bin/zsh -lc 'uv run pytest -q'"}
+    assert ui._line(wrapped)["text"] == "run  uv run pytest -q"  # Codex's shell wrapper is dropped
+    lanes = ui.board(project, [{"id": bead.id, "title": "Build it", "state": "coding"}], live, {})
+    building = next(lane for lane in lanes if lane["key"] == "building")
+    assert (building["beads"][0]["who"], building["beads"][0]["doing"]) == (
+        "Tess",
+        "writing the tests",
+    )
+
+
+def test_the_planning_chat_keeps_the_conversation_and_resumes_it(
+    project: Project, engines: FakeEngines
+) -> None:
+    engines.plan({"steps": [{"say": "What should the first screen show?"}]})
+    chat = ui.Chat(project)
+    assert not chat.send("   ").ok
+    assert chat.send("I want a chore chart.", wait=True).ok
+    state = chat.state()
+    assert [m["who"] for m in state["messages"]] == ["you", "forge"]
+    assert state["messages"][1]["text"] == "What should the first screen show?"
+    assert state["busy"] is False
+    first = engines.calls()[0]
+    assert "You are the planning helper" in first["argv"][1] and "--resume" not in first["argv"]
+    assert first["argv"][first["argv"].index("--tools") + 1] == "Bash,Read,Glob,Grep"
+    assert first["env"]["FORGE_ROLE"] == "human"  # it assigns and plans for the person
+    # the second message continues the same session of the engine
+    assert chat.send("Kids' names and days.", wait=True).ok
+    second = engines.calls()[1]["argv"]
+    assert second[1] == "Kids' names and days." and "--resume" in second
+    assert len(chat.state()["messages"]) == 4
+    assert chat.clear().ok and chat.state()["messages"] == []
 
 
 def test_the_page_and_the_snapshot_are_served(served: tuple[str, Project]) -> None:

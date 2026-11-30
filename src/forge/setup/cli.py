@@ -28,6 +28,7 @@ def cmd_init(args: argparse.Namespace) -> Result:
         force=args.force,
         use_bd=not args.no_bd,
         use_uv=not args.no_uv,
+        github="off" if args.no_github else "public" if args.public else "private",
     )
 
 
@@ -73,6 +74,8 @@ def register(add: Any) -> None:
     p.add_argument("--force", action="store_true", help="continue when forge.toml exists")
     p.add_argument("--no-bd", action="store_true", help="do not run bd init")
     p.add_argument("--no-uv", action="store_true", help="do not set up a uv project")
+    p.add_argument("--no-github", action="store_true", help="do not create a GitHub repository")
+    p.add_argument("--public", action="store_true", help="make the GitHub repository public")
 
     p = add(
         "update", cmd_update, "Bring the project's setup up to this forge, or --check for drift."

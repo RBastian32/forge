@@ -727,6 +727,11 @@ def decide(
         return Result.fail(f"{bead_id}: {exc}", 2)
     store = project.store
     state = store.bead_state(bead_id)
+    if outcome == "fix" and state.get("tester_files"):
+        # The tests written first were the definition of done until the human
+        # ruled; the ruling now is. The coder may bring those tests in line
+        # with it (a reviewer still reads every change to a test).
+        store.set_bead_state(bead_id, tester_files={}, tests_unlocked=sorted(state["tester_files"]))
     decisions = [
         *state.get("decisions", []),
         {"text": text.strip(), "outcome": outcome, "round": bead.round},

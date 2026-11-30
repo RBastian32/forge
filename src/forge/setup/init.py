@@ -166,6 +166,7 @@ def init(
     force: bool = False,
     use_bd: bool = True,
     use_uv: bool = True,
+    github: str = "private",
     run: Run = subprocess.run,
 ) -> Result:
     directory = Path(directory).resolve()
@@ -188,7 +189,11 @@ def init(
             problems=problems,
         )
     steps = _Steps()
-    result = _apply(directory, text, steps, mode=mode, use_bd=use_bd, use_uv=use_uv, run=run)
+    result = _apply(
+        directory, text, steps,
+        mode=mode, use_bd=use_bd, use_uv=use_uv, run=run,
+        github=github, name=name or directory.name,
+    )  # fmt: skip
     return result
 
 
@@ -212,6 +217,8 @@ def _apply(
     use_bd: bool,
     use_uv: bool,
     run: Run,
+    github: str = "off",
+    name: str = "",
 ) -> Result:
     directory.mkdir(parents=True, exist_ok=True)
     extra: dict[str, Any] = {"directory": str(directory)}
@@ -342,7 +349,25 @@ def _apply(
             return stop("commit", tail)
         steps.add("commit", "done", f"{len(mine)} file(s): Set up forge")
     has_origin = gitops.ok(directory, "remote", "get-url", "origin")
-    if mode == "pr" and has_origin and first:
+    made = False
+    if not has_origin and github in ("private", "public"):
+        # Every project forge works on gets its own repository, so that the
+        # work is on GitHub as it is built.
+        from forge import github as github_mod
+
+        status, detail = github_mod.ensure_repo(
+            directory, name or directory.name, visibility=github, run=run
+        )
+        steps.add(
+            "github",
+            {"created": "done", "failed": "failed"}.get(status, "skipped"),
+            detail + ("" if status != "skipped" else "; create it later with `forge github`"),
+        )
+        made = status == "created"
+        has_origin = has_origin or made
+    if made:
+        steps.add("push", "done", "with the new repository")
+    elif mode == "pr" and has_origin and first:
         good, tail = _sh(run, ["git", "push", "-u", "origin", "main"], directory)
         steps.add("push", "done" if good else "failed", "" if good else tail)
     else:

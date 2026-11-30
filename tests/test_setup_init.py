@@ -160,15 +160,61 @@ def test_pr_mode_with_an_origin_pushes_the_first_commit(
     assert git(bare, "rev-parse", "main") == git(root, "rev-parse", "main")
 
 
-def test_pr_mode_without_a_remote_creates_none(
+def test_with_github_off_no_repository_is_created(
     tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_gh(tools, tmp_path / "gh", monkeypatch)
     root = tmp_path / "proj"
-    result = go(root, mode="pr", github_account="octo")
+    result = go(root, mode="pr", github_account="octo", github="off")
     assert result.ok, result.message
-    assert statuses(result)["push"] == "skipped"
+    assert statuses(result)["push"] == "skipped" and "github" not in statuses(result)
     assert git(root, "remote") == ""
+
+
+def test_a_new_project_gets_its_own_private_repository(
+    tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_gh(tools, tmp_path / "gh", monkeypatch)
+    root = tmp_path / "proj"
+    result = go(root)  # local mode: it merges on its own and pushes what it merges
+    assert result.ok, result.message
+    steps = statuses(result)
+    assert steps["github"] == "done" and steps["push"] == "done"
+    bare = tmp_path / "gh" / "repos" / "demo.git"
+    assert git(root, "remote", "get-url", "origin") == str(bare)
+    assert git(bare, "rev-parse", "main") == git(root, "rev-parse", "main")
+    calls = (tmp_path / "gh" / "calls.jsonl").read_text()
+    assert '"repo", "create", "demo", "--private"' in calls and "--public" not in calls
+
+
+def test_without_a_gh_login_the_project_is_set_up_and_says_how_to_add_the_repository(
+    tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_gh(tools, tmp_path / "gh", monkeypatch, accounts="")
+    root = tmp_path / "proj"
+    result = go(root)
+    assert result.ok, result.message
+    detail = next(s for s in result.data["steps"] if s["step"] == "github")
+    assert detail["status"] == "skipped" and "forge github" in detail["detail"]
+    assert git(root, "remote") == ""
+
+
+def test_an_existing_remote_is_left_alone(
+    tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_gh(tools, tmp_path / "gh", monkeypatch)
+    root = tmp_path / "proj"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "remote", "add", "origin", "https://example.invalid/mine.git")
+    result = go(root)
+    assert result.ok, result.message
+    assert "github" not in statuses(result)
+    assert (
+        "repo" not in (tmp_path / "gh" / "calls.jsonl").read_text()
+        if (tmp_path / "gh" / "calls.jsonl").exists()
+        else True
+    )
 
 
 def test_an_existing_project_keeps_its_files_and_history(tools: Path, tmp_path: Path) -> None:
