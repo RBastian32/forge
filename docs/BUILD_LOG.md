@@ -171,20 +171,77 @@ What it tells you: whether Claude Code accepts the generated settings file, whet
     forge layout --dry-run       # then without --dry-run
     forge run
 
-## Milestones 8 and 9, and where the build stopped (2026-11-29, usage limit reached)
+## Milestones 8 and 9 (2026-11-29)
 
-Built and passing (989 tests on the last full run, real-`bd` tests included; commit `1c1b503`):
-- **8a** `forge route` (show, set, clear, menu; a manual override outranks a usage-based swap but not a hard limit, D41). **8b** `forge service install|uninstall|status` (launchd; no token in the plist; `forge run --service`), `forge layout` safe to run again. **8c** the skills forge-init, forge-refine, forge-status (`skills/` links to `src/forge/skills/`) and `forge skill install|uninstall|status`.
-- **9** all thirteen features: lessons file (`forge lessons`), tests-first proof (`[tests]`), mutation testing for hard beads (`[mutation]`, off by default), spec check before a bead starts (`forge assign`, `forge spec`, `[spec]`), flaky-test rerun and list (`forge flaky`), gate on a moved base branch (`[project] gate_main`), context packs, budgets with a shared ledger (`forge spend`, `[spend]`), `forge run --dry-run` with a forecast, `forge inbox`, `forge show <bead>`, `forge pause|resume|drain|stop` and quiet hours (`[quiet]`), secret scan at handoff, merge and push.
+- **8a** `forge route` (show, set, clear, menu, `--dry-run`; a manual override outranks a usage-based swap but not a hard limit, D41). **8b** `forge service install|uninstall|status` (launchd; no token in the plist; `forge run --service`), `forge layout` safe to run again. **8c** the skills forge-init, forge-refine, forge-status (`skills/` links to `src/forge/skills/`) and `forge skill install|uninstall|status`.
+- **9** all thirteen features: lessons file (`forge lessons`), tests-first proof (`[tests]`), mutation testing for hard beads (`[mutation]`, off by default), spec check before a bead starts (`forge assign`, `forge spec`, `[spec]`), flaky-test rerun and list (`forge flaky`), gate on a moved base branch (`[project] gate_main`), context packs, budgets with a shared ledger (`forge spend`, `[spend]`), `forge run --dry-run` with a forecast, `forge inbox`, `forge show <bead>`, `forge pause|resume|drain|stop` and quiet hours (`[quiet]`), secret scan at handoff, merge and push. The decisions are D47 to D59.
 - From the milestone 5-7 review: a rejected plan's replacement was discarded; an epic could integrate with a piece missing; an epic branch could be moved under a worktree; the "same diff" check ignored whitespace; non-JSON `gh` output stalled the loop; Telegram sends blocked the loop. All fixed with tests.
-- Parity options added: config reload without a restart, `current-<slot>.jsonl` links, `forge config get|roles|export`, `review_skill` per tier, `forge status --watch`, `[paths] logs`.
+- Nothing was installed on this Mac: the service, the skills and the layout were tested with a temporary HOME and fake `launchctl` and `herdr-app`. `forge layout --dry-run` was run once against the real Herdr listing (it reads, and runs no step).
 
-**Not finished. Continue here:**
-1. `docs/PARITY.md` is written but `tests/test_parity.py` (rows must have a forge equivalent and a proof that exists; every `LOOP_*` switch, `swap.py` command, `watch.py` flag and old test file must appear) is not written, and the table has not been checked row by row against the code.
-2. `docs/QUESTIONS.md` does not exist yet. PARITY.md points to three questions that must go in it: (1) is `[spec] check = "require"` the right default (it parks under-specified new beads)? recommended: yes; (2) the local model: default `local.fallback = "cloud"` and no `~/.ralph-local-enabled` opt-in; recommended: keep, set `"wait"` to protect the Claude limit; (3) auto-swap no longer separates coder and reviewer providers; recommended: keep. Also: mutation testing is off by default (recommended: turn on per project once mutmut is installed), and `[tests] first` defaults to `"warn"`.
-3. `docs/ROADMAP.md` (only ideas found along the way) is not written. Candidates: one message instead of two when forge parks a bead; a `flash` shortcut for agy once the model id is known; `forge watch --file` outside a project; capture real Codex/agy limit replies and real mutmut output as fixtures.
-4. `docs/DECISIONS.md` and `docs/ARCHITECTURE.md` do not yet describe milestones 8b, 8c and 9 (new modules: service, skillcli, secretscan, testsfirst, flaky, speccheck, contextpack, lessons, mutation, spend, forecast, inbox, showbead, control, telegram/outbox).
-5. No fresh-context review of milestones 8 and 9 has been run (milestones 1-7 each had one).
-6. The remaining notes from the 5-7 review were not acted on: `forge migrate` should say in its result text (not only in a comment) that the other tiers use forge's defaults; `forge watch --file` needs a `forge.toml`.
+## Milestone 10: the parity check (2026-11-29)
 
-Nothing here has started a model session. The commands to run on the Mac are under milestone 7 above.
+`docs/PARITY.md` has 185 rows: the feature inventory, the 36 old test files and their helper, every `LOOP_*` switch of `run.sh`, every `swap.py` command and flag, `watch.py`'s modes, `queue.sh`, the Telegram scripts, setup, and the `ralph` scripts. `tests/test_parity.py` fails when a row has no forge equivalent or no proof, when a proof names a test file, command or setting that does not exist, and when one of the old switches, commands, flags or test files is missing from the page.
+
+Result: 182 rows have a forge equivalent with a test behind it (many with a changed mechanism, which the row says). **Two abilities are not kept and one default differs**; all three are in `docs/QUESTIONS.md`:
+1. Auto-swap no longer moves a role only because coder and reviewer share a provider (question 3).
+2. `~/.ralph-local-enabled` is gone; the routing table decides who uses the local model (question 2).
+3. A local bead falls back to the cloud by default when the PC is off; `[local] fallback = "wait"` gives the old behaviour (question 2).
+
+Added for parity along the way: `fw` as an engine, `/simplify` and a review skill per tier, config reload without a restart, `current-<slot>.jsonl` links, `forge config get|roles|export`, `forge status --watch`, `[paths] logs`, `forge stop [--force]`, `forge watch --replay`, `forge route ... --dry-run`.
+
+The table was written against loop-engineering at `eaa45d2` and checked against `5b450a1` (`feat/loop-swap-toml`), which appeared on the Mac during the build.
+
+### Milestones 8-10 review (fresh-context verifier) and fixes
+
+A fresh reviewer probed the new features and audited the parity table row by row. Confirmed bugs, all fixed with a test each:
+- `forge stop --force` signalled whatever pid was left in `run.lock`; the probe killed an unrelated process. Now it signals only while a `forge run` holds the lock, and a stopped run erases its pid.
+- A mutation run that raised was started again on every pass and held every merge behind it; the same for a gate on main that raised. Both are now recorded once for that commit and reported.
+- The tests-first proof crashed the handoff when its scratch folder could not be made, called a moved test file "not proved", and ran without the project's setup, so a test could fail on the base for a missing environment and count as proof.
+- An added line starting with `++ ` hid the rest of a file from the secret scan. The scan also passed when git failed; it now refuses. The generic rule flagged ordinary names (`tokenizer`, `secret_name`, `password_hash`) and plain-word values; it is narrower now.
+- A bead that could not be parked for its budget was announced as parked, with sound, on every pass.
+- Smaller: under launchd `forge stop --force` was undone 30 s later (now a clean exit); a timed-out gate on main was silent; the wait message for a hard bead named the wrong reset when the weekly window was the full one; `forge inbox` answered a spec park with `forge decide`, which skips the spec check; reinstalling the service raced launchd.
+- Parity: `watch.py --replay` and `swap.py`'s flags had no row; three rows cited a test file with no test of that behaviour. Rows and tests added.
+
+Two more defects were found while writing this log, not by the reviewer:
+- **`forge layout` would have built its panes again on every run on the real Herdr.** `herdr-app ls` does not show a pane's name; the name is in Herdr's saved layout. Found by reading the working restore-spaces script and the real listing (reads only). See `docs/notes/herdr-pane-names.md`.
+- **A command typed inside a worktree became a second project** with its own state folder and lock, because every worktree carries a copy of `forge.toml`. See `docs/notes/worktrees-carry-forge-toml.md`.
+
+Not acted on, and why: budgets ignore sessions without a known price, pick the route before applying the cap, and can be passed by sessions already running (QUESTIONS.md, question 8); a flaky pass whose failing test names scroll out of the gate's last 60 lines is rerun but not listed.
+
+### The change `/restore-spaces` needs
+
+That skill is outside this repository, so it is not edited. Today its `restore.py` rebuilds the sandbox space from `SPACES["loop"]`: watchers, queues, and the two loops (`ralph-auto` for Ralph, `run.sh` for Alice). Once `~/projects/sandbox` is migrated (`forge migrate --apply`), make these two edits in `~/.claude/skills/restore-spaces/`:
+
+1. In `restore.py`, add this function and call it for the `loop` key at the top of `restore(key)`:
+
+       def restore_forge(folder):
+           """The forge project's panes: forge layout builds what is missing and leaves the rest."""
+           r = subprocess.run(["forge", "layout", "--project", folder], capture_output=True, text=True)
+           print("   " + (r.stdout + r.stderr).strip().replace("\n", "\n   "))
+
+       def restore(key):
+           if key == "loop":
+               print("== sandbox (forge)")
+               restore_forge(SBX)
+               return
+           ...
+
+   and delete the `"loop"` entry's `panes` (the `ralph-auto`, `run.sh`, `watch.py` and `queue.sh` commands), which must not be started again once forge runs the project. `DRY` should pass `--dry-run` to `forge layout`.
+2. In `SKILL.md`, replace the sandbox line with: "**sandbox** (`~/projects/sandbox`): `forge layout --project ~/projects/sandbox` makes the space `sandbox` with a tab `forge`: `forge run`, `forge watch` and `forge queue --watch`. It is safe to run again; add `--restart` when the `forge run` pane is there but forge is not running."
+
+Close the old `control` and `sandbox loop` tabs by hand the first time; `forge layout` adds its own `forge` tab to the existing `sandbox` space and does not touch other tabs. If you would rather not depend on Herdr at all for the loop, `forge service install` in `~/projects/sandbox` starts `forge run` at login, and the layout then only shows it (`forge watch`, `forge queue --watch`).
+
+## State at the end of the build (2026-11-29)
+
+`scripts/check.sh` on the last commit: ruff format and lint clean, mypy strict clean on 69 source files, **1043 tests passed** (real-`bd` tests included). Every milestone of the brief (1 to 10) is built. Open questions with the answers that were assumed are in `docs/QUESTIONS.md`; ideas that are not decided are in `docs/ROADMAP.md`.
+
+What only a real run can show (nothing here started a model session):
+- Whether Claude Code accepts the generated sandbox settings and `uv run` works inside the sandbox (the smoke test shows it).
+- The wording of a real Codex or agy rate-limit reply, and real `mutmut` output (the parsers are written from documentation).
+- `codex exec review --base ... "<prompt>"` and real `gh` output shapes in pr mode.
+- `forge layout` creating panes on the real Herdr (only `--dry-run` was run there), and how Herdr lists an ended terminal.
+- `forge service install` on the real launchd.
+
+Honest notes: before a guard was added to the tests, two test runs and one manual `forge route` on a scratch project reached the real `agy -p /usage` (a usage query, not a session). One commit (`1fb7000`) was pushed with a lint error and fixed in the next.
+
+The commands to run first are under "Commands for you to run on the Mac" above.
