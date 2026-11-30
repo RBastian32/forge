@@ -33,6 +33,10 @@ class SpecReport:
     problems: list[str]
 
 
+def has_criteria(bead: Bead) -> bool:
+    return bool(_CRITERION.search(bead.acceptance or ""))
+
+
 def check(bead: Bead, *, require_tier: bool = True) -> SpecReport:
     problems: list[str] = []
     if not bead.description.strip():

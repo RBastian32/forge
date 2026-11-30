@@ -26,6 +26,7 @@ META_BRANCH = "forge.branch"  # the bead's work branch, once it exists
 LABEL_FOLLOW_UP = "forge:follow-up"
 LABEL_BROKEN_MAIN = "broken-main"
 LABEL_PLANNED = "forge:planned"
+LABEL_DROPPED = "forge:dropped"
 
 OPEN_STATUSES: tuple[str, ...] = ("open", "in_progress")
 

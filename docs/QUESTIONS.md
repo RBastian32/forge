@@ -108,3 +108,26 @@ You asked that everything forge works on goes to GitHub on its own. `forge init`
 
 **Assumed:** private, on your own account, named like the project folder. **If not:** `forge init --no-github` or `--public`; `[ship] github = "off"` and `[ship] push = false` in `forge.toml`. Existing projects are not touched: run `forge github` in one to give it a repository.
 
+## 18. An agent must offer answers when it asks
+
+`forge park` from a coder or a tester is refused without two to four `--option` answers, unless it passes `--open`. You answer by clicking one, or in your own words. The agent's own pick is shown with its reason, as you chose.
+
+**Assumed:** refusing is right, because an agent follows a command's error message more reliably than a line in its prompt. **The cost:** an agent may offer answers that do not cover what you want; "Something else" is always there. **If not:** there is no setting yet; say so and the refusal becomes a warning.
+
+## 19. Follow-ups wait for your click
+
+As you chose: a follow-up shows "Fix it" with an estimated cost and "Not worth it". Nothing is fixed without you.
+
+**If not:** say so, and a setting can queue them all, or only the ones a failing test proves.
+
+## 20. The planning helper assigns when you say yes in the chat
+
+The helper may run `forge assign`, `forge plan`, `forge tier` and `forge followup` for you. It may not answer a question, accept work or stop forge.
+
+**Assumed:** saying "yes, assign it" in the chat is enough. **If not:** say so, and the helper only drafts while a button on the page assigns.
+
+## 21. A project made from the page merges on its own
+
+"New project" on the page sets the ship mode to `local` (forge merges and pushes the main branch itself) and creates a private repository unless you pick otherwise.
+
+**If not:** change `[ship] mode = "pr"` in that project's `forge.toml` to get a pull request per bead that waits for you.

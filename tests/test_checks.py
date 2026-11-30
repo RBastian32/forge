@@ -785,7 +785,19 @@ def test_forge_run_reports_state_changes_and_says_when_it_stops(
         engines.plan(
             {
                 "match": {"role": "coder"},
-                "steps": [{"run": ["forge", "park", "Which unit: metres or feet?"]}],
+                "steps": [
+                    {
+                        "run": [
+                            "forge",
+                            "park",
+                            "Which unit: metres or feet?",
+                            "--option",
+                            "Metres",
+                            "--option",
+                            "Feet",
+                        ]
+                    }
+                ],
             }
         )
         assert cli.main(["run", "--once", "--max-sessions", "1", "--project", str(repo)]) == 0

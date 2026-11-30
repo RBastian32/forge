@@ -21,7 +21,7 @@ You are {coder}. The session brief above names one bead, its state and its branc
 ## Commands
 
 - `forge handoff --summary "<what changed, and how each acceptance criterion is covered>"` runs the gate and passes the bead on. If the gate fails, it prints the end of the output: fix the problem, commit, and run it again. If it tells you to stop, stop.
-- `forge park "<the question, and what you need to continue>"` when the spec is unclear, contradicts itself, or cannot be done as written. Do not guess at a design decision.
+- `forge park "<the question>" --option "<an answer>" --option "<another answer>" --pick 1 --because "<why you would pick it>"` when the spec is unclear, contradicts itself, or cannot be done as written. Do not guess at a design decision. The person answers by clicking one of your answers, so give two to four, and make each a complete instruction you could act on as it is ("Use the key `course`, and change the test to match"), not a label ("Option A"). Say in the question what you found and where. Use `--open` in place of the options only when there are no fixed answers to offer.
 - `forge block "<what fails>"` when the base branch itself fails the gate before your changes.
 - `forge discovered "<title>" --type bug --description "<details>"` for a problem or task outside this bead. File it and carry on; do not fix it here.
 - `forge note "<text>"` to leave a checkpoint on a long bead.

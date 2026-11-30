@@ -37,9 +37,17 @@ def _ctx(args: argparse.Namespace) -> SessionContext:
     return ctx
 
 
+# What the app's planning helper may do for the person, once they have said yes
+# in the chat: get work going. Answering questions, accepting work, stopping
+# forge and everything else stays the person's own.
+HELPER_MAY = ("assign", "plan", "tier", "followup")
+
+
 def _human_only(args: argparse.Namespace, what: str) -> None:
     """Decisions belong to the human: a forge session may not make them."""
     ctx = _ctx(args)
+    if ctx.role == "helper" and what.split()[0] in HELPER_MAY:
+        return
     if ctx.in_session or ctx.role != "human":
         raise UsageError(
             f"`forge {what}` is the human's command and cannot be run from a forge session. "
@@ -86,8 +94,20 @@ def cmd_handoff(args: argparse.Namespace) -> Result:
 def cmd_park(args: argparse.Namespace) -> Result:
     ctx = _ctx(args)
     role = ctx.role if ctx.role != "human" else "forge"
+    # An agent that asks has to offer answers the person can click, or say
+    # that the question has none (--open).
+    asking = ctx.in_session and role in ("coder", "tester")
     return actions.park(
-        _project(args), _bead(args, ctx), args.why, role=role, cwd=Path.cwd(), session=ctx.session
+        _project(args),
+        _bead(args, ctx),
+        args.why,
+        role=role,
+        cwd=Path.cwd(),
+        session=ctx.session,
+        options=args.option,
+        pick=args.pick,
+        because=args.because,
+        need_answers=asking and not args.open,
     )
 
 
@@ -265,6 +285,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("park", cmd_park, "Stop work on a bead and ask the human, with the reason.")
     p.add_argument("why")
     p.add_argument("--bead")
+    p.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        metavar="ANSWER",
+        help="an answer the person can pick (give two to four)",
+    )
+    p.add_argument("--pick", type=int, default=0, metavar="N", help="the answer you would pick")
+    p.add_argument("--because", default="", help="why you would pick it, in a sentence")
+    p.add_argument("--open", action="store_true", help="the question has no fixed answers")
 
     p = add("block", cmd_block, "Report that the base branch itself fails the gate.")
     p.add_argument("what")

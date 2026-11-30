@@ -154,7 +154,7 @@ def test_merged_closes_the_bead_and_gives_it_to_the_human(local) -> None:
 
 def test_actions_for_lists_what_a_role_may_do() -> None:
     assert actions_for("coding", "coder") == ["handoff", "handoff-gate-only", "park", "block"]
-    assert actions_for("escalated", "human") == ["rereview", "decide-fix", "decide-accept"]
+    assert actions_for("escalated", "human") == ["rereview", "decide-fix", "decide-accept", "drop"]
     assert actions_for("review", "coder") == []
 
 

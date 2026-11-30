@@ -16,7 +16,6 @@ Ideas that came up while building forge and were not part of the brief. None is 
 - **A cheaper judge for clear cases.** The judge runs on Opus for every round that has a proposed blocker. A first pass on Sonnet that may only answer "clearly blocks", "clearly does not" or "unsure" would save most of that; `forge eval judge` can measure whether it is safe.
 - **Per-finding feedback into the reviewer.** `forge stats` knows how often a reviewer's proposed blockers are overruled. A reviewer route with a high overrule rate could be flagged, or its prompt given the precedents as well.
 - **Auto-rebase without a session.** A rebase that applies cleanly could be done by forge itself. It was left out because a conflict-free rebase is exactly the case where the merge would not have failed; it would matter for pull requests that GitHub reports as behind.
-- **Follow-up beads from discovered work get a spec stub.** `forge discovered` and `follow_up` rulings create bare beads. They could carry the finding's evidence as draft acceptance criteria, ready for `forge-refine`.
 - **`forge migrate --all-tiers`.** Migration maps the old coder and reviewer to the standard tier only. A project that ran entirely on Codex and agy may want every tier mapped away from Claude in one step.
 
 ## The team, after the 20-pair test (proposed, not built)
@@ -25,10 +24,16 @@ Ideas that came up while building forge and were not part of the brief. None is 
 - **A verifier for findings that come without a test.** Today such a P0 is listed. A short session on another family proved 19 of 20 true claims and refuted 20 of 20 false ones at about $0.09 each; it could try before the finding is listed.
 - **Review depth by risk.** A trivial change whose tests were written first and pass could merge with no reviewer session, which is about half the cost of a bead.
 - **A usage scheduler.** Give each job to the provider with the most headroom against its reset time, never the coder's family for the check. The test found no reason to keep the judge on Opus or on Claude.
-- **Blind questions.** When forge asks the human, record the answer before showing any recommendation; the old rulings were anchored by one.
+- **Blind questions.** When forge asks the human, record the answer before showing any recommendation; the old rulings were anchored by one. (For questions about what to build, the user chose to see the agent's pick: D77. This stays open for rulings on findings.)
 
 ## For the app
 
 - **A read model.** `events.jsonl` is append-only and complete, but an app would rather ask "what is the state of every bead now, with its cost and its open findings" in one call. `forge status --json`, `forge inbox --json` and `forge show --json` are that today; a single `forge snapshot --json` would save round trips.
 - **Rotate `events.jsonl`.** Tool calls make it grow by a line each. Nothing reads further back than `forge stats --since`, so it can be rotated by month.
 - **An approval log.** Every `forge decide`, `plan approve` and `done` is in the event stream; a view of "what I approved and when" is one filter away.
+- **Reach.** The app listens on this computer only. A phone needs either Tailscale to this machine or a signed-in page. Start at login is `forge service install`, which is the user's to run. There is no packaged app or installer.
+- **Other languages.** The command that runs a proving test and the template of a new project are Python and pytest only.
+- **In the page.** Settings (routing, budgets), the diff of a bead, a history of what the person decided, approving a plan with a button (today: in the chat).
+- **Cheap model first.** A standard bead whose tests were written first could start on Haiku and move up on a failed gate or round. Planned as a measured experiment; not built.
+- **The dispatcher is one 2,000-line class.** Splitting it into a package (preparing a job, what follows each kind of job, budgets, pull requests) is a pure move that has not been done.
+

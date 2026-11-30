@@ -120,9 +120,17 @@ def _usd(value: float) -> str:
 
 
 def check(
-    cfg: Config, ledger: Ledger, *, bead: str, provider: str, now: float | None = None
+    cfg: Config,
+    ledger: Ledger,
+    *,
+    bead: str,
+    provider: str,
+    now: float | None = None,
+    extra: float = 0.0,
 ) -> Verdict:
-    """May one more session start for ``bead`` on ``provider``?"""
+    """May one more session start for ``bead`` on ``provider``?
+
+    ``extra`` is what the human allowed this one bead on top of its budget."""
     now = time.time() if now is None else now
     if provider not in CAPPED_PROVIDERS:
         return Verdict(True)  # a local model costs nothing and has no account
@@ -131,18 +139,17 @@ def check(
     wait = next_midnight(now)
 
     if s.per_bead_usd > 0:
+        limit = s.per_bead_usd + max(0.0, extra)
         used = ledger.spent_on_bead(project_key(cfg), bead)
-        if used >= s.per_bead_usd:
+        if used >= limit:
             return Verdict(
                 False,
-                f"{bead} has used {_usd(used)} est. of its {_usd(s.per_bead_usd)} budget",
+                f"{bead} has used {_usd(used)} est. of its {_usd(limit)} budget",
                 needs_human=True,
             )
-        if used >= s.warn_at * s.per_bead_usd:
-            pct = round(100 * used / s.per_bead_usd)
-            warnings.append(
-                f"{bead}: {_usd(used)} est. of {_usd(s.per_bead_usd)} for this bead ({pct}%)"
-            )
+        if used >= s.warn_at * limit:
+            pct = round(100 * used / limit)
+            warnings.append(f"{bead}: {_usd(used)} est. of {_usd(limit)} for this bead ({pct}%)")
 
     today = ledger.spent_today(now)
     for name, limit, spent in (

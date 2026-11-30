@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 from forge import actions, findings, gitops, review
 from forge.api import Project
@@ -90,6 +91,13 @@ def _header(project: Project, bead: Bead, ctx: Context) -> list[str]:
     return lines
 
 
+def _answer(decision: dict[str, Any]) -> list[str]:
+    """One answer of the human, with the question it answered when that is known."""
+    asked = str(decision.get("asked") or "").strip()
+    text = str(decision.get("text") or "").strip()
+    return [f"> Asked: {asked}", f"> Answer: {text}"] if asked else [f"> {text}"]
+
+
 def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
     cfg = project.cfg
     state = state_of(bead)
@@ -121,7 +129,11 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
             f"{cfg.project.human} decided the open question. Do what the decision says, then "
             "run `forge handoff`."
         )
-        lines += ["", f"> {decisions[-1].get('text', '')}"]
+        lines += ["", *_answer(decisions[-1])]
+        if len(decisions) > 1:
+            lines += ["", "Earlier answers that still apply:", ""]
+            for earlier in decisions[:-1]:
+                lines += _answer(earlier)
         if last is not None and last.blocking():
             lines += ["", "The findings that were confirmed before the decision:", ""]
             lines.append(findings.render(last.blocking()))
@@ -146,11 +158,9 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
             "first, then run `forge handoff`."
         )
     if decisions and not decision_pending:
-        lines += [
-            "",
-            f"An earlier decision by {cfg.project.human} still applies: "
-            f"{decisions[-1].get('text', '')}",
-        ]
+        lines += ["", f"Earlier answers by {cfg.project.human} that still apply:", ""]
+        for earlier in decisions:
+            lines += _answer(earlier)
     if ctx.session_note:
         lines += ["", f"Note from forge: {ctx.session_note}"]
     if ctx.dirty:
@@ -413,6 +423,18 @@ def tester_brief(project: Project, bead: Bead, ctx: Context) -> str:
         "No code for this bead exists yet. Write the tests that say when it is done, commit "
         "them on this branch, and stop. The coder comes after you and may not change them.",
     ]
+    decisions = project.store.bead_state(bead.id).get("decisions") or []
+    if decisions:
+        # Without this the tester asks the question the human has just answered.
+        lines += [
+            "",
+            f"{project.cfg.project.human} has answered what was open about this bead. Where "
+            "the spec and an answer differ, the answer is right: write the tests to it, and "
+            "do not ask the same thing again.",
+            "",
+        ]
+        for decision in decisions:
+            lines += _answer(decision)
     lines += _context(project, bead, ctx)
     lines += ["", "## The bead", "", bead.spec()]
     return "\n".join(lines)
@@ -445,7 +467,8 @@ def _tests_first(project: Project, bead: Bead) -> list[str]:
         "expect (the interface they assume is stated at the top of each file), and make them "
         "pass. You may add tests of your own. You may not change or delete these files: "
         "`forge handoff` refuses a branch on which they differ. If one of them contradicts the "
-        'spec, do not work around it: run `forge park "<which test, and why it is wrong>"`.',
+        'spec, do not work around it: run `forge park "<which test, and why it is wrong>" '
+        '--option "<change the test to ...>" --option "<keep the test: ...>"`.',
         "",
         listed,
     ]

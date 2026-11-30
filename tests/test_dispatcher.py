@@ -390,7 +390,23 @@ def test_parked_by_the_agent_ends_the_work_until_the_human_answers(h: Harness) -
     h.engines.plan(
         {
             "match": {"role": "coder", "n": 1},
-            "steps": [{"run": ["forge", "park", "Which planet should it greet?"]}],
+            "steps": [
+                {
+                    "run": [
+                        "forge",
+                        "park",
+                        "Which planet should it greet?",
+                        "--option",
+                        "Mars",
+                        "--option",
+                        "Venus",
+                        "--pick",
+                        "1",
+                        "--because",
+                        "the spec mentions Mars",
+                    ]
+                }
+            ],
         },
         {"match": {"role": "coder"}, "steps": code()},
     )
@@ -402,7 +418,10 @@ def test_parked_by_the_agent_ends_the_work_until_the_human_answers(h: Harness) -
     h.run(max_sessions=1)
     second = h.engines.calls()[1]
     prompt = second["argv"][second["argv"].index("-p") + 1]
-    assert "sam decided the open question" in prompt and "> Greet the world." in prompt
+    assert "sam decided the open question" in prompt
+    # the answer comes with the question it answered
+    assert "> Asked: Which planet should it greet?" in prompt
+    assert "> Answer: Greet the world." in prompt
     assert h.show(bead.id).loop == "review"
 
 
@@ -412,7 +431,10 @@ def test_the_old_way_of_answering_still_works(h: Harness) -> None:
 
     bead = h.bead()
     h.engines.plan(
-        {"match": {"role": "coder", "n": 1}, "steps": [{"run": ["forge", "park", "unclear"]}]},
+        {
+            "match": {"role": "coder", "n": 1},
+            "steps": [{"run": ["forge", "park", "unclear", "--open"]}],
+        },
         {"match": {"role": "coder"}, "steps": code()},
     )
     h.run()
@@ -536,7 +558,7 @@ def test_uncommitted_work_is_saved_before_a_worktree_is_reused(h: Harness) -> No
             "match": {"role": "coder", "bead": first.id, "n": 1},
             "steps": [
                 {"write": {"path": "half.txt", "text": "half done\n"}},
-                {"run": ["forge", "park", "need input"]},
+                {"run": ["forge", "park", "need input", "--open"]},
             ],
         },
         {"match": {"role": "coder"}, "steps": code("other.txt")},

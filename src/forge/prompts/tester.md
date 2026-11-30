@@ -14,4 +14,4 @@ You are {tester}. The session brief above names one bead. No code for it exists 
 
 Commit the test files on the bead's branch with a message that starts with `[{bead}]`, then stop. Do not run `forge handoff`: the coder does that after writing the code.
 
-If a criterion cannot be tested, or the spec is unclear enough that two readers would write different tests, do not guess: run `forge park "<the question>"` and stop.
+If a criterion cannot be tested, or the spec is unclear enough that two readers would write different tests, do not guess: run `forge park "<the question>" --option "<an answer>" --option "<another answer>" --pick 1 --because "<why you would pick it>"` and stop. The person answers by clicking one of your answers, so give two to four, each a complete reading of the spec that you could write tests from. Use `--open` in place of the options only when there are no fixed answers to offer.

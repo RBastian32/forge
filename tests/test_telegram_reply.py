@@ -93,6 +93,24 @@ def test_accept_text_accepts_the_work(tproject: Project, tmp_path: Path, fake: F
     assert decision["outcome"] == "accept"
 
 
+def test_a_number_picks_one_of_the_listed_answers(
+    tproject: Project, tmp_path: Path, fake: FakeTelegram
+):
+    bead = escalated(tproject)  # its answers: fix it as the reviewer says, or accept the work
+    r = replies(tproject, tmp_path)
+    fake.queue_update(incoming("2", reply_to=ask(r, bead)))
+    assert r.poll_once(timeout=0) == 1
+    decision = next(e for e in tproject.store.events() if e["type"] == "decision")
+    assert (decision["outcome"], decision["via"]) == ("accept", "Telegram")
+    assert decision["text"] == "Accept the work as it is."
+    # a number that is not one of the answers changes nothing, and says so
+    other = escalated(tproject)
+    fake.queue_update(incoming("7", reply_to=ask(r, other)))
+    assert r.poll_once(timeout=0) == 0
+    assert "answer(s) to pick from" in fake.sent()[-1]["text"]
+    assert "loop:escalated" in labels(tproject, other)
+
+
 @pytest.mark.parametrize(
     ("text", "outcome", "kept"),
     [

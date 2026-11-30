@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from forge import config as config_mod
-from forge import precedents
+from forge import precedents, registry
 from forge.api import Result
 from forge.config import Config, ConfigError
 
@@ -434,6 +434,8 @@ def migrate(
     message = _report(
         old, directory, cfg, report, warnings, planned, changed, manual, dry_run, route_note=True
     )
+    if not dry_run:
+        registry.add(cfg.primary, cfg.project.name)  # the app lists it from now on
     return Result(
         True,
         message,

@@ -445,3 +445,42 @@ Checked for real on the trial project, with screenshots from headless Chrome: th
 
 Not done for real: creating a GitHub repository (tested against a fake `gh` only; no repository was created on the user's account).
 
+## A roomier screen, answers to click, one app (2026-11-30)
+
+The user looked at the rebuilt screen and asked for: a GitHub repository for `gradebook-trial`, a hammer-and-anvil logo, a fix for "Assign it", answers to click in place of typing, a less cramped layout, and a review of the whole project. Their choices: the focus layout, follow-ups ask with one click, a question shows the agent's pick. The plan had six stages; this section covers stages 0 to 4.
+
+**The GitHub repository.** `forge github` in `gradebook-trial` created a private repository on the user's account and pushed `main`; local and remote heads match. This was the first real use of that code and it worked as written. A push after a merge has not been seen for real yet (a dry-run push is accepted).
+
+**The screen** (`src/forge/ui.py`, `src/forge/data/ui.html`, `src/forge/describe.py`):
+
+- A question is the first thing on the page, as a wide card with the answers as buttons, the agent's pick marked with its reason, and "Something else" for the person's own words.
+- Working agents get large panels with eight log lines; idle ones are a row of chips.
+- The right side is the planning chat alone, full height. The helper ends a question with answers to click.
+- Beads are in four lanes; a bead that waits on the person stays in its lane, marked. The merged list is gone.
+- A bead opens in a side drawer: what it asks for, who worked on it and at what cost, the findings, the commits (linked to GitHub), and its history in plain words. Activity and Setup open in the same drawer.
+- The figures moved from the top bar to the Beads heading. Type is 15 px, nothing under 12.5 px. The bar stays put and the two columns scroll on their own; a narrow window stacks them.
+- The logo is a hammer on an anvil, in the bar and as the tab icon.
+
+**Answers** (`src/forge/questions.py`): see D77. Telegram lists them by number and takes a number as the reply.
+
+**Follow-ups** (`src/forge/review.py`): see D79. The bare follow-up of the trial (`gb-q71`) was completed and assigned from a copy of the project with one click; the original is left for the user.
+
+**The app** (`src/forge/registry.py`, `Hub` in `ui.py`): see D83.
+
+**Checked for real**, on a scratch copy of the trial project and a fresh project (no repository was created for either):
+
+- A tester given a bead whose description and criteria disagree asked which is right, with two complete answers and a reasoned pick, in ten seconds. Answer one was clicked through the page's action; the tests were written to it, Codex coded it, Claude reviewed it, and it merged in two minutes ($0.24 estimated plus one Codex session).
+- A project was created from the page's action. The helper asked two questions with three answers each, showed the bead, created it and (after the fix below) assigned it; the local model coded it for nothing, Sonnet reviewed it for $0.05, and it merged. No terminal after `forge app`.
+- With forge's code changed under a running app, the page showed the restart banner; "Restart" brought the app back on the same port on the new code and started the run again.
+
+**Four real bugs these runs found**, each fixed with a test:
+
+1. The tester asked the question the human had just answered (D78).
+2. The helper could not assign what the person told it to assign (D82).
+3. A completed follow-up pointed at "the test in the description" without adding the test, when the description already named the file.
+4. The new page served by a forge started before the update showed nothing useful; it now says how to restart.
+
+**Not done, or not seen for real:** a push after a merge on the real repository; the "allow more money" answer with a real budget stop; Telegram's numbered answers against the real service; the user has not looked at this screen. Opening a merged bead marks it looked over, and my screenshot of `gb-88x` in the real trial project did that to one bead.
+
+Real-model spend for this section: about $1.10 estimated on Claude, plus one Codex session without a price. That is a little over the $1 the plan named. $0.66 of it is the helper's six chat turns (about $0.11 a turn on Sonnet), which is more than a chat turn should cost; a cheaper model for the helper is worth trying.
+

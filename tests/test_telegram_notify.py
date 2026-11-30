@@ -145,6 +145,29 @@ def test_decision_targets_ask_for_a_reply_with_sound(
     assert json.loads(n.sent_path.read_text())["bead"] == "tst-1"
 
 
+def test_a_question_with_answers_lists_them_by_number(
+    tcfg: Config, tmp_path: Path, fake: FakeTelegram, project
+):
+    from forge import actions
+    from forge.api import Project
+
+    bead = project.tracker.create("Report", assignee="Ralph")
+    actions.transition(project, bead, "claim", "forge")
+    actions.park(
+        project, bead.id, "Which key?", role="coder", options=["course", "name"], pick=1,
+        because="the bead says so",
+    )  # fmt: skip
+    n = make(tcfg, tmp_path)
+    n.project = Project(cfg=tcfg, tracker=project.tracker, store=project.store)
+    assert n.report(
+        {"type": "state_changed", "bead": bead.id, "target": "parked", "by": "coder",
+         "reason": "Which key?"}
+    )  # fmt: skip
+    text = fake.sent()[0]["text"]
+    assert "1. course  (suggested: the bead says so)\n2. name" in text
+    assert "the number of an answer, or with your own words" in text
+
+
 def test_blocked_is_sent_with_sound(tcfg: Config, tmp_path: Path, fake: FakeTelegram):
     assert make(tcfg, tmp_path).report(event("blocked", reason="gate is broken"))
     sent = fake.sent()[0]

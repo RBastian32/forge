@@ -1031,7 +1031,15 @@ class Dispatcher:
         assert choice.route is not None
         provider = provider_of(choice.route.engine)
         now = self.clock()
-        verdict = spend.check(cfg, self.ledger, bead=job.bead.id, provider=provider, now=now)
+        allowed = self.store.bead_state(job.bead.id).get("budget_extra")
+        verdict = spend.check(
+            cfg,
+            self.ledger,
+            bead=job.bead.id,
+            provider=provider,
+            now=now,
+            extra=float(allowed) if isinstance(allowed, (int, float)) else 0.0,
+        )
         day = time.strftime("%Y-%m-%d", time.localtime(now))
         for warning in verdict.warnings:
             if self.say_once(

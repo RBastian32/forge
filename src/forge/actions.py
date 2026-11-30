@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from forge import gitops
 from forge.api import Project, Result
 from forge.beads import (
     LABEL_BROKEN_MAIN,
+    LABEL_DROPPED,
     META_BASE,
     META_BRANCH,
     META_GATE,
@@ -210,13 +212,14 @@ def handoff(
         return Result.fail(
             "These tests were written before your work and may not be changed or deleted: "
             f"{', '.join(changed[:8])}.{restore if origin else ''} If one of them contradicts "
-            'the spec, run: forge park "<which test, and why it is wrong>"',
+            'the spec, run: forge park "<which test, and why it is wrong>" '
+            '--option "<change the test to ...>" --option "<keep the test: ...>"',
             2,
         )
     if gitops.commits_ahead(cwd, base) == 0:
         return Result.fail(
             f"{branch} has no commits beyond {base}, so there is nothing to hand off. "
-            'If the bead needs no change or cannot be done, run: forge park "<why>"',
+            'If the bead needs no change or cannot be done, run: forge park "<why>" --open',
             2,
         )
     if state == "rebase" and not gitops.is_ancestor(cwd, base, "HEAD"):
@@ -359,9 +362,29 @@ def park(
     role: str,
     cwd: Path | None = None,
     session: str = "",
+    options: Sequence[str] = (),
+    pick: int = 0,
+    because: str = "",
+    need_answers: bool = False,
 ) -> Result:
+    """Stop work on a bead and ask the human.
+
+    ``options`` are the answers the person can pick between (``pick`` is the
+    one the asker would choose, from 1). With ``need_answers`` a question
+    without any is refused: an agent has to offer answers, or say that the
+    question has none (the caller then passes ``need_answers=False``).
+    """
+    from forge import questions
+
     if not why.strip():
         return Result.fail('Say why: forge park "<the reason, and what you need to continue>"', 2)
+    answers = list(options)
+    if answers or pick:
+        problem = questions.check(answers, pick)
+        if problem:
+            return Result.fail(f"{problem}\n{questions.HINT}", 2)
+    elif need_answers:
+        return Result.fail(f"The question has no answers to pick from.\n{questions.HINT}", 2)
     bead = project.tracker.show(bead_id)
     # A bead with no branch and no work goes back to "open", as in loop-engineering.
     has_work = bool(bead.metadata.get(META_BRANCH)) or (
@@ -369,6 +392,14 @@ def park(
         if gitops.is_repo(project.cfg.primary)
         else False
     )
+    # Kept before the state changes: whoever hears of the change (Telegram,
+    # the app) can list the answers straight away.
+    if answers:
+        questions.save(
+            project, bead_id, question=why, by=role, options=answers, pick=pick, because=because
+        )
+    else:
+        questions.clear(project, bead_id)
     try:
         planned = transition(
             project,
@@ -380,11 +411,12 @@ def park(
             session=session,
         )
     except InvalidTransition as exc:
+        questions.clear(project, bead_id)
         return Result.fail(f"{bead_id}: {exc}", 2)
     return Result(
         True,
         f"{bead_id} is parked for {project.cfg.project.human}. End the session.",
-        data={"bead": bead_id, "state": planned.target},
+        data={"bead": bead_id, "state": planned.target, "options": answers},
     )
 
 
@@ -519,7 +551,7 @@ def tests_first(
             "Write a test that fails without your change, commit it, and run forge handoff again."
             if proof.status == "not-proved"
             else "Add a test for what the bead asks, commit it, and run forge handoff again. "
-            'If the bead really cannot be tested, run: forge park "<why>"'
+            'If the bead really cannot be tested, run: forge park "<why>" --open'
         )
         return Result.fail(
             f"{bead.id} was not handed off. {text} {why}", 2, bead=bead.id, tests_first=proof.status
@@ -680,6 +712,15 @@ _ACCEPTS = re.compile(
 )
 
 
+def _asked(bead: Bead) -> str:
+    """What the bead was stopped for: the last question in its notes, or ""."""
+    for line in reversed(bead.notes.splitlines()):
+        for marker in ("Parked by ", "Escalated to "):
+            if marker in line:
+                return line.split(marker, 1)[1].partition(": ")[2].strip()[:600]
+    return ""
+
+
 def decide(
     project: Project,
     bead_id: str,
@@ -734,7 +775,12 @@ def decide(
         store.set_bead_state(bead_id, tester_files={}, tests_unlocked=sorted(state["tester_files"]))
     decisions = [
         *state.get("decisions", []),
-        {"text": text.strip(), "outcome": outcome, "round": bead.round},
+        {
+            "text": text.strip(),
+            "outcome": outcome,
+            "round": bead.round,
+            "asked": str((state.get("question") or {}).get("text") or "") or _asked(bead),
+        },
     ]
     store.set_bead_state(
         bead_id,
@@ -743,6 +789,7 @@ def decide(
         gate_failures=0,
         no_progress=0,
         crashes=0,
+        question=None,  # answered
     )
     if outcome == "accept":
         # The human accepted the handed-off commit as it is: that commit is
@@ -774,6 +821,29 @@ def decide(
             "state": planned.target,
             "precedent": precedent,
         },
+    )
+
+
+def drop(project: Project, bead_id: str, why: str = "", *, via: str = "") -> Result:
+    """The human gives a bead up: it is closed and nothing of it is merged.
+
+    Its branch and commits stay where they are, so the work can be looked at
+    or picked up again by hand.
+    """
+    reason = (f"({via}) " if via else "") + (why.strip() or "no reason given")
+    try:
+        bead = project.tracker.show(bead_id)
+        planned = transition(
+            project, bead, "drop", "human", reason=reason, extra=Update(add_labels=(LABEL_DROPPED,))
+        )
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+    project.store.set_bead_state(bead_id, question=None)
+    project.store.event("dropped", bead=bead_id, text=why.strip() or None, via=via or None)
+    return Result(
+        True,
+        f"{bead_id} is dropped: closed, nothing merged.",
+        data={"bead": bead_id, "state": planned.target},
     )
 
 

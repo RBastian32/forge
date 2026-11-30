@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from forge import config as config_mod
-from forge import gate, gitops, precedents
+from forge import gate, gitops, precedents, registry
 from forge.api import Result
 from forge.config import ConfigError
 from forge.setup import interactive, update
@@ -395,4 +395,5 @@ def _apply(
     )
     extra["gate"] = {"passed": result.passed, "summary": result.summary(), "tail": result.tail}
     steps.add("gate", "info", result.summary())
+    registry.add(cfg.primary, cfg.project.name)  # the app lists it from now on
     return _finish(steps, True, extra)

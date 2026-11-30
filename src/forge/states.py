@@ -231,6 +231,15 @@ RULES: tuple[Rule, ...] = (
         "PASS",
         note="Decision from {human}: {reason}",
     ),
+    Rule(
+        "drop",
+        (NEW, "parked", "escalated", "blocked", "plan-review", "returned"),
+        (HUMAN,),
+        "done",
+        "keep",
+        status="closed",
+        note="Dropped by {human}: {reason}",
+    ),
     # ---- epics ----
     Rule(
         "plan-request",

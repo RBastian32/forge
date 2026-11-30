@@ -1,16 +1,17 @@
 """``forge ui``: the app's screen for one project, served from this machine.
 
-One page on ``http://127.0.0.1:<port>``: a panel per agent with what it is
-doing right now, a board of the beads (who has what, what is finished), what
-needs the human with enough around each question to answer it, the usage left
-on each subscription, and a chat with a planning helper that writes and
-assigns beads with the person.
+One page on ``http://127.0.0.1:<port>``. A question for the human is the first
+thing on it, with answers to click. Below: a large panel per working agent
+with its latest steps, the idle ones as a row, and a board of the beads (who
+has what, what is finished). The right side is a chat with a planning helper
+that writes and assigns beads with the person. A bead opens in a side drawer
+with what it asks for, who did what, the findings and the commits.
 
 It is a view over what the commands already give (``status``, ``inbox``,
-``stats``, the usage windows, the event stream), so nothing here knows more
-than the command line does. It listens on the loopback address only, and every
-change needs the token the page was served with, so another web page open in
-the browser cannot post to it.
+``show``, ``stats``, the usage windows, the event stream), so nothing here
+knows more than the command line does. It listens on the loopback address
+only, and every change needs the token the page was served with, so another
+web page open in the browser cannot post to it.
 """
 
 from __future__ import annotations
@@ -29,10 +30,25 @@ import webbrowser
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from forge import actions, engines, inbox, sandbox, speccheck, stats
+from forge import (
+    actions,
+    describe,
+    engines,
+    findings,
+    forecast,
+    inbox,
+    questions,
+    registry,
+    review,
+    sandbox,
+    showbead,
+    speccheck,
+    stats,
+)
 from forge.api import Project, Result
-from forge.beads import Bead, TrackerError
+from forge.beads import LABEL_DROPPED, Bead, TrackerError
 from forge.config import Route
 from forge.engines.base import SessionSpec
 from forge.records import read_json, write_json_atomic
@@ -41,7 +57,7 @@ from forge.usage import Usage
 
 FEED_TYPES = (
     "state_changed",
-    "merge",
+    "push",
     "finding",
     "ruling",
     "repro",
@@ -49,11 +65,12 @@ FEED_TYPES = (
     "tests_written",
     "promotion",
     "rate_limit",
+    "dropped",
     "notice",
 )
 LIVE_TYPES = ("tool_call", "message")
-RECENT = 40
-LINES = 7  # of live activity per agent panel
+RECENT = 60
+LINES = 8  # of live activity per agent panel
 PROVIDERS = ("claude", "codex", "agy")
 ROLE_WORDS = {
     "tester": "writing the tests",
@@ -63,15 +80,41 @@ ROLE_WORDS = {
     "planner": "planning",
     "classifier": "sizing the bead",
 }
-# Board columns, in order, and the states that fall in each.
+# Board lanes, in order, and the states that fall in each. A bead that waits
+# for the human stays in the lane of the work it was in, marked as waiting:
+# the question itself is at the top of the page.
 COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("queued", "Queued", ("new", "blocked", "planning", "planned")),
-    ("building", "Building", ("coding", "returned", "rebase")),
-    ("review", "In review", ("review", "judge", "rebased", "merge-wait")),
-    ("you", "Needs you", ("escalated", "parked", "plan-review", "merge")),
+    ("queued", "Queued", ("new", "blocked", "planning", "planned", "plan-review")),
+    ("building", "Building", ("coding", "returned", "rebase", "parked")),
+    ("review", "In review", ("review", "judge", "rebased", "merge-wait", "merge", "escalated")),
     ("done", "Done", ("accept", "done")),
 )
-DONE_SHOWN = 6
+WAITS = {
+    "parked": "waits for your answer",
+    "escalated": "waits for your answer",
+    "plan-review": "its plan waits for you",
+    "merge": "its pull request waits for you",
+}
+STATE_WORDS = {
+    "new": "queued",
+    "coding": "being built",
+    "review": "in review",
+    "judge": "in review: the judge rules on a finding",
+    "returned": "sent back to be fixed",
+    "rebase": "being rebased",
+    "rebased": "in review",
+    "merge-wait": "being merged",
+    "merge": "its pull request waits for you",
+    "accept": "merged",
+    "escalated": "waits for your answer",
+    "parked": "waits for your answer",
+    "blocked": "waiting: the main branch fails its checks",
+    "planning": "being planned",
+    "plan-review": "its plan waits for you",
+    "planned": "its pieces are being built",
+    "done": "merged",
+}
+DONE_SHOWN = 8
 
 
 # ---- what the page shows ---------------------------------------------------------------
@@ -88,20 +131,30 @@ def snapshot(project: Project, *, usage: Usage | None = None) -> dict[str, Any]:
     events = list(store.events())
     figures = stats.compute(sessions, events)
     open_beads = actions.status(project).data.get("beads", [])
+    waiting = inbox.collect(project)
+    feed = [e for e in events if e.get("type") in FEED_TYPES][-RECENT:]
     return {
         "project": cfg.project.name,
         "human": cfg.project.human,
         "now": now,
         "running": running,
         "agents": agents(project, live, events, sessions),
-        "board": board(project, open_beads, live, figures["cost"]["by_bead"]),
-        "inbox": needs_you(project),
+        "board": board(project, open_beads, live, figures["cost"]["by_bead"], waiting),
+        "inbox": needs_you(project, waiting, sessions, events),
         "usage": windows(cfg, usage or Usage(cfg), now),
         "totals": totals(figures, open_beads),
-        "feed": list(reversed([e for e in events if e.get("type") in FEED_TYPES][-RECENT:])),
+        "feed": [_feed_row(e, cfg) for e in reversed(feed)],
         "chat": Chat(project).state(),
         "repo": remote_url(cfg.primary),
     }
+
+
+def _feed_row(event: dict[str, Any], cfg: Any) -> dict[str, str]:
+    bead = str(event.get("bead") or "")
+    text = describe.plain(event, cfg)
+    if bead and text.startswith(bead):  # the row already names the bead
+        text = text[len(bead) :].lstrip(" :")
+    return {"ts": str(event.get("ts") or ""), "bead": bead, "text": text}
 
 
 def _alive(pid: Any) -> bool:
@@ -224,9 +277,13 @@ def _card(
 
 
 def board(
-    project: Project, open_beads: list[dict[str, Any]], live: list[dict[str, Any]], costs: Any
+    project: Project,
+    open_beads: list[dict[str, Any]],
+    live: list[dict[str, Any]],
+    costs: Any,
+    waiting: list[inbox.Item] | None = None,
 ) -> list[dict[str, Any]]:
-    """The beads by stage: queued, building, in review, needs you, done."""
+    """The beads by stage: queued, building, in review, done."""
     cfg = project.cfg
     working = {
         str(s.get("bead")): {
@@ -235,29 +292,29 @@ def board(
         }
         for s in live
     }
+    notes = {i.bead: int(i.extra.get("findings") or 0) for i in waiting or [] if i.kind == "merged"}
     columns: dict[str, list[dict[str, Any]]] = {key: [] for key, _, _ in COLUMNS}
     stage = {state: key for key, _, states in COLUMNS for state in states}
     for row in open_beads:
-        key = stage.get(str(row.get("state")), "queued")
+        state = str(row.get("state"))
+        key = stage.get(state, "queued")
         card = _card(row, working, costs)
-        card["state"] = row.get("state")
-        waiting = str(row.get("waiting_on") or "")
-        if key == "queued":
+        card["state"] = state
+        waits_on = str(row.get("waiting_on") or "")
+        if state in WAITS:
+            card["waits"] = WAITS[state]
+        elif key == "queued":
             card["note"] = {
                 "blockers": "waits for another bead",
                 "refine": "not assigned yet",
                 "plan": "an epic: not planned yet",
                 "planner": "being planned",
                 "forge": "its pieces are being built",
-            }.get(waiting, "next in line")
+            }.get(waits_on, "next in line")
         elif key == "building" and not card["who"]:
-            card["note"] = (
-                "waits for a free coder" if row.get("state") == "coding" else "to be fixed"
-            )
+            card["note"] = "waits for a free coder" if state == "coding" else "to be fixed"
         elif key == "review" and not card["who"]:
-            card["note"] = (
-                "being merged" if row.get("state") == "merge-wait" else "waits for review"
-            )
+            card["note"] = "being merged" if state == "merge-wait" else "waits for review"
         columns[key].append(card)
     try:
         closed = project.tracker.list(statuses=("closed",))
@@ -268,55 +325,181 @@ def board(
     for bead in finished[:DONE_SHOWN]:
         card = _card(bead, working, costs)
         card["state"] = bead.loop
-        card["note"] = "merged" + (", to look over" if bead.loop == "accept" else "")
+        card["dropped"] = LABEL_DROPPED in bead.labels
+        card["notes"] = notes.get(bead.id, 0)
         columns["done"].append(card)
     return [
         {
             "key": key,
             "title": title,
             "beads": columns[key],
-            "more": max(0, len(finished) - DONE_SHOWN),
+            "more": max(0, len(finished) - DONE_SHOWN) if key == "done" else 0,
+            "total": len(finished) if key == "done" else len(columns[key]),
         }
-        if key == "done"
-        else {"key": key, "title": title, "beads": columns[key], "more": 0}
         for key, title, _ in COLUMNS
     ]
 
 
-def needs_you(project: Project) -> list[dict[str, Any]]:
-    """What waits for the human, each with what is needed to answer it."""
+def _estimate(project: Project, bead: Bead, sessions: list[Any], events: list[Any]) -> float:
+    """About what it costs to build ``bead`` from here (an estimate)."""
+    tier = actions.tier_of(bead)
+    first = "test" if tier in project.cfg.tests.tester else "code"
+    table = forecast.averages(sessions)
+    cost = forecast.forecast_bead(tier, first, table, forecast.rounds_per_bead(events))
+    return round(float(cost["expected"]), 2)
+
+
+def needs_you(
+    project: Project,
+    waiting: list[inbox.Item] | None = None,
+    sessions: list[Any] | None = None,
+    events: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """What waits for the human, each with what is needed to answer it.
+
+    Merged work is not in this list: nothing waits on it, and the board shows it.
+    """
     cfg = project.cfg
+    items = inbox.collect(project) if waiting is None else waiting
     out = []
-    for item in inbox.collect(project):
+    for item in items:
+        if item.kind == "merged":
+            continue
         row: dict[str, Any] = {
             "kind": item.kind,
             "bead": item.bead,
             "title": item.title,
             "why": item.why,
-            "command": item.command,
             "since": item.since,
-            "extra": item.extra,
         }
+        try:
+            bead = project.tracker.show(item.bead)
+        except TrackerError:
+            bead = None
+        if bead is not None:
+            row["tier"] = bead.tier or ""
+            row["description"] = bead.description.strip()[:2400]
+            row["acceptance"] = bead.acceptance.strip()[:1600]
         if item.kind in ("parked", "spec-question"):
-            try:
-                bead = project.tracker.show(item.bead)
-            except TrackerError:
-                bead = None
             asked_by, _, question = item.why.partition(": ")
             who = asked_by.replace("Parked by ", "").replace("Escalated to ", "").strip()
-            row["question"] = question.strip() or item.why
-            row["asked_by"] = who if question else ""
-            row["by_forge"] = who == "forge"
-            if bead is not None:
-                row["tier"] = bead.tier or ""
-                row["description"] = _short(bead.description, 600)
-                row["acceptance"] = bead.acceptance.strip()[:1200]
-            row["after"] = (
-                f"Your answer is added to the bead and {cfg.agents.coder} continues with it. "
-                "Nothing else waits on this."
+            asked = question.strip() or item.why
+            row["question"] = asked.removeprefix(f"{item.bead}:").strip()  # the card names it
+            row["asked_by"] = who if question and item.kind == "parked" else ""
+            answers = (
+                questions.for_bead(project, bead, item.kind, item.why)
+                if bead is not None
+                else {"options": [], "pick": 0, "because": "", "by_forge": False}
             )
+            row.update(answers)
+            row["after"] = (
+                f"Your answer goes into the bead and {cfg.agents.coder} continues with it. "
+                "Other beads keep moving meanwhile."
+            )
+        elif item.kind == "follow-up" and bead is not None:
+            parent, finding = review.source_of(project, bead)
+            row["from_bead"] = parent
+            row["proven"] = bool(finding is not None and finding.repro == "fails")
+            row["estimate_usd"] = _estimate(project, bead, sessions or [], events or [])
+        elif item.kind == "merge":
+            row["url"] = str(item.extra.get("pr_url") or "")
         out.append(row)
     return out
+
+
+def bead_detail(project: Project, bead_id: str) -> Result:
+    """One bead, for the side drawer: the ask, who did what, findings, commits."""
+    shown = showbead.timeline(project, bead_id)
+    if not shown.ok:
+        return shown
+    cfg, data = project.cfg, shown.data
+    bead = project.tracker.show(bead_id)
+    repo = remote_url(cfg.primary)
+    people: dict[tuple[str, str], dict[str, Any]] = {}
+    for s in data["sessions_data"]:
+        role = str(s.get("role") or "")
+        model = str(s.get("label") or s.get("engine") or "")
+        row = people.setdefault(
+            (role, model),
+            {
+                "agent": cfg.agent_name(role) if role in ROLE_WORDS else role,
+                "role": role,
+                "model": model,
+                "sessions": 0,
+                "cost_usd": 0.0,
+                "unpriced": 0,
+            },
+        )
+        row["sessions"] += 1
+        if isinstance(s.get("cost_usd"), (int, float)):
+            row["cost_usd"] = round(row["cost_usd"] + float(s["cost_usd"]), 4)
+        else:
+            row["unpriced"] += 1
+    found = []
+    for rev in findings.load_all(project.store.bead_dir(bead.id)):
+        for f in rev.findings:
+            verdict = (
+                "blocked the merge"
+                if f.blocks
+                else "a question for you"
+                if f.ruling == "spec_question"
+                else f"filed as {f.follow_up}"
+                if f.follow_up
+                else "noted, not blocking"
+            )
+            found.append(
+                {
+                    "id": f.id,
+                    "round": rev.round,
+                    "severity": f.severity,
+                    "title": f.title,
+                    "problem": f.problem,
+                    "where": f.where(),
+                    "verdict": verdict,
+                    "blocked": f.blocks,
+                    "reason": f.ruling_reason or f.demoted,
+                    "proof": f.repro_file if f.repro == "fails" else "",
+                    "by_test": f.auto,
+                }
+            )
+    history = [
+        {"at": e.get("at", ""), "kind": e.get("kind", ""), "text": e.get("plain") or e.get("text")}
+        for e in data["timeline"]
+        if e.get("kind") != "finding"
+    ]
+    state = str(data["state"])
+    return Result(
+        True,
+        shown.message,
+        data={
+            "id": bead.id,
+            "title": bead.title,
+            "state": state,
+            "state_words": "dropped"
+            if LABEL_DROPPED in bead.labels
+            else STATE_WORDS.get(state, state),
+            "tier": data["tier"],
+            "round": data["round"],
+            "cost_usd": data["cost_usd"],
+            "sessions": data["sessions"],
+            "unpriced": data["unknown_cost_sessions"],
+            "description": bead.description.strip(),
+            "design": bead.design.strip(),
+            "acceptance": bead.acceptance.strip(),
+            "people": list(people.values()),
+            "findings": found,
+            "history": history,
+            "commits": [
+                {
+                    "sha": c["sha"],
+                    "subject": c["subject"],
+                    "url": f"{repo}/commit/{c['sha']}" if repo else "",
+                }
+                for c in data["commits"]
+            ],
+            "branch": data["branch"],
+        },
+    )
 
 
 def windows(cfg: Any, meter: Usage, now: float) -> list[dict[str, Any]]:
@@ -391,11 +574,35 @@ create it, and create or assign only when {human} says yes.
 - Assign a ready bead with `forge assign <id>`; a large piece of work is an epic planned \
 with `forge plan <id>`. `forge status` and `forge inbox` say what is going on.
 - Never invent a requirement: when {human} has not said, ask.
+- When your question has a few likely answers, end the message with them, each on its own \
+line in double square brackets, like `[[A command-line tool]]`. {human} clicks one, or types \
+something else. Give two to four, each a complete answer; put the one you would pick first \
+and say why in the message. Use the brackets for nothing else.
 
 What the project is set up as:
 
 {facts}
 """
+
+
+_ANSWER_LINE = re.compile(r"^\s*(?:[-*]\s*)?\[\[(.+?)\]\]\s*$")
+
+
+def split_answers(text: str) -> tuple[str, list[str]]:
+    """A helper message and the answers it ends with (``[[an answer]]`` lines)."""
+    lines = text.rstrip().splitlines()
+    answers: list[str] = []
+    while lines:
+        last = lines[-1]
+        found = _ANSWER_LINE.match(last)
+        if found:
+            answers.insert(0, found.group(1).strip())
+        elif last.strip():
+            break
+        lines.pop()
+    if not 2 <= len(answers) <= 6:
+        return text.strip(), []
+    return "\n".join(lines).rstrip(), answers
 
 
 class Chat:
@@ -418,8 +625,15 @@ class Chat:
 
     def state(self) -> dict[str, Any]:
         data = self._read()
+        messages = []
+        for m in data["messages"][-60:]:
+            if m.get("who") == "you":
+                messages.append(m)
+                continue
+            text, answers = split_answers(str(m.get("text") or ""))
+            messages.append({**m, "text": text, "options": answers})
         return {
-            "messages": data["messages"][-60:],
+            "messages": messages,
             "busy": self.key in self._busy,
             "cost_usd": round(float(data["cost_usd"]), 4),
         }
@@ -495,9 +709,15 @@ class Chat:
             max_usd=1.0,
             resume=earlier,
         )
-        # The helper acts for the person: it may assign and plan.
+        # The helper works under the person's name, and may assign and plan for
+        # them (cli.HELPER_MAY); the person's other commands stay closed to it.
         env = sandbox.session_env(
-            cfg, role="human", bead="", session_id=session_id, worktree=cfg.primary
+            cfg,
+            role="human",
+            bead="",
+            session_id=session_id,
+            worktree=cfg.primary,
+            extra={"FORGE_ROLE": "helper"},
         )
         result = run_session(
             engine,
@@ -518,11 +738,23 @@ class Chat:
 # ---- changes asked for from the page --------------------------------------------------
 
 
+def wanted(project: Project) -> bool:
+    """True when the person pressed Start and has not pressed Stop since."""
+    return bool((read_json(project.cfg.state_dir / "app.json", {}) or {}).get("run"))
+
+
+def _want(project: Project, run: bool) -> None:
+    project.cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(project.cfg.state_dir / "app.json", {"run": run})
+
+
 def run_control(project: Project, what: str) -> Result:
     """Start or stop ``forge run`` for the project."""
     cfg = project.cfg
     base = [sys.executable, "-m", "forge"]
-    if what == "start":
+    if what in ("start", "stop", "stop-now"):
+        _want(project, what == "start")
+    if what in ("start", "keep"):  # keep: the app starts it again without being asked
         from forge import service
 
         if service._lock_held(cfg):
@@ -552,6 +784,28 @@ def run_control(project: Project, what: str) -> Result:
     return Result.fail(f"unknown run action {what!r}", 2)
 
 
+def _for_page(result: Result) -> Result:
+    """A result as the page shows it: the first paragraph, no terminal commands."""
+    text = result.message.strip().split("\n\n")[0]
+    lines = [line for line in text.splitlines() if "forge " not in line and "bd " not in line]
+    return Result(result.ok, " ".join(lines).strip() or text, result.code, result.data)
+
+
+def _decided(project: Project, result: Result) -> Result:
+    """What an answer did, in the page's words."""
+    if not result.ok:
+        return _for_page(result)
+    coder = project.cfg.agents.coder
+    words = {
+        "coding": f"Sent. {coder} continues with your answer.",
+        "merge-wait": "Accepted. The work is being merged as it is.",
+        "merge": "Accepted. Its pull request waits for you.",
+        "review": "The review runs again.",
+        "done": "Dropped. Nothing of it is merged.",
+    }
+    return Result(True, words.get(str(result.data.get("state")), result.message), 0, result.data)
+
+
 def act(project: Project, action: str, body: dict[str, Any]) -> Result:
     """One change asked for from the page."""
     if action == "chat":
@@ -563,17 +817,32 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Result:
     bead = str(body.get("bead") or "").strip()
     if not bead:
         return Result.fail("No bead was named.", 2)
+    text = str(body.get("text") or "")
     if action == "decide":
+        choice = body.get("choice")
+        if isinstance(choice, int) and not isinstance(choice, bool):
+            return _decided(project, questions.answer(project, bead, choice, via="app"))
         outcome = str(body.get("outcome") or "") or None
         if outcome not in (None, "accept", "fix", "review"):
             return Result.fail("outcome must be accept, fix or review", 2)
-        return actions.decide(
-            project, bead, str(body.get("text") or ""), outcome=outcome, via="app"
+        return _decided(project, actions.decide(project, bead, text, outcome=outcome, via="app"))
+    if action == "follow-up":
+        return _for_page(
+            review.decide_follow_up(project, bead, fix=bool(body.get("fix")), why=text)
         )
+    if action == "drop":
+        return _for_page(actions.drop(project, bead, text, via="app"))
+    if action == "seen":
+        # Opening a merged bead is looking it over.
+        try:
+            waits = project.tracker.show(bead).loop == "accept"
+        except TrackerError:
+            waits = False
+        return actions.done(project, bead) if waits else Result(True, "")
     if action == "done":
         return actions.done(project, bead)
     if action == "assign":
-        return speccheck.assign(project, bead, force=bool(body.get("force")))
+        return _for_page(speccheck.assign(project, bead, force=bool(body.get("force"))))
     return Result.fail(f"unknown action {action!r}", 2)
 
 
@@ -581,10 +850,194 @@ def page() -> str:
     return resources.files("forge.data").joinpath("ui.html").read_text()
 
 
+# ---- the app: several projects, kept running, restarted after an update ----------------
+
+
+def code_stamp() -> float:
+    """When forge's own code last changed on disk."""
+    root = Path(str(resources.files("forge")))
+    newest = 0.0
+    for pattern in ("*.py", "*/*.py", "data/*", "prompts/*"):
+        for file in root.glob(pattern):
+            try:
+                newest = max(newest, file.stat().st_mtime)
+            except OSError:
+                continue
+    return newest
+
+
+def _prefix(name: str) -> str:
+    """A short bead prefix from a project name: "chore chart" -> "cc"."""
+    words = re.findall(r"[a-z0-9]+", name.lower())
+    if not words:
+        return "fx"
+    letters = "".join(w[0] for w in words)[:4] if len(words) > 1 else words[0][:3]
+    return letters if letters[0].isalpha() else f"p{letters}"[:4]
+
+
+def new_project(body: dict[str, Any], *, human: str = "") -> Result:
+    """Create a project from the page: the folder, git, the checks, beads and
+    (unless turned off) its own GitHub repository. The same as ``forge init``."""
+    from forge.setup.init import init
+
+    name = " ".join(str(body.get("name") or "").split())
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,60}", name):
+        return Result.fail("Give the project a name: letters, digits, spaces, - and _ only.", 2)
+    slug = re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-")
+    folder = str(body.get("folder") or "").strip() or f"~/projects/{slug}"
+    directory = Path(folder).expanduser()
+    if not directory.is_absolute():
+        return Result.fail("The folder must be a full path, or start with ~.", 2)
+    if directory.exists() and any(directory.iterdir()) and not (directory / ".git").exists():
+        return Result.fail(f"{directory} already holds files that are not a git project.", 2)
+    if (directory / "forge.toml").exists():
+        registry.add(directory, name)
+        return Result(True, f"{name} was already set up; it is in the list now.", data={})
+    github = str(body.get("github") or "private")
+    if github not in ("private", "public", "off"):
+        return Result.fail("The repository is private, public or off.", 2)
+    who = human or os.environ.get("USER") or "me"
+    directory.mkdir(parents=True, exist_ok=True)
+    made = init(directory, name=slug, prefix=_prefix(name), human=who, mode="local", github=github)
+    if not made.ok:
+        return made
+    key = next((p["key"] for p in registry.known() if Path(p["path"]) == directory.resolve()), "")
+    return Result(True, f"{name} is ready.", data={"key": key, "steps": made.data.get("steps")})
+
+
+class Hub:
+    """The projects the app shows. It opens each when first asked for, keeps
+    ``forge run`` alive where the person pressed Start, and knows when forge's
+    own code has changed since the app started."""
+
+    def __init__(self, first: Project | None, *, supervise: bool = False) -> None:
+        self.first = first
+        self.lock = threading.Lock()
+        self.opened: dict[str, Project] = {}
+        self.meters: dict[str, Usage] = {}
+        self.setup: dict[str, dict[str, Any]] = {}
+        self.stamp = code_stamp()
+        self.port = 0
+        self.stop = threading.Event()
+        if first is not None:
+            registry.add(first.cfg.primary, first.cfg.project.name)
+        if supervise:
+            threading.Thread(target=self._watch, daemon=True).start()
+
+    def projects(self) -> list[dict[str, str]]:
+        return registry.known()
+
+    def default(self) -> str:
+        listed = self.projects()
+        if self.first is not None:
+            home = str(self.first.cfg.primary)
+            return next((p["key"] for p in listed if p["path"] == home), "")
+        return listed[0]["key"] if listed else ""
+
+    def get(self, key: str = "") -> Project | None:
+        """The project for ``key`` ("" is the one the app was started in)."""
+        listed = {p["key"]: p for p in self.projects()}
+        key = key if key in listed else self.default()
+        if key not in listed:
+            return self.first
+        where = listed[key]["path"]
+        if self.first is not None and where == str(self.first.cfg.primary):
+            return self.first
+        with self.lock:
+            if key not in self.opened:
+                self.opened[key] = Project.open(Path(where))
+            return self.opened[key]
+
+    def meter(self, project: Project) -> Usage:
+        key = str(project.cfg.primary)
+        with self.lock:
+            if key not in self.meters:
+                self.meters[key] = Usage(project.cfg)
+            return self.meters[key]
+
+    def about(self, project: Project | None) -> dict[str, Any]:
+        """What the page needs beyond one project: the list, and whether a
+        restart is due."""
+        from forge import service
+
+        rows = []
+        for p in self.projects():
+            running = False
+            try:
+                other = self.get(p["key"])
+                running = other is not None and service._lock_held(other.cfg)
+            except Exception:  # noqa: BLE001 - a broken project still shows in the list
+                pass
+            rows.append({**p, "running": running})
+        run_stale = False
+        if project is not None:
+            run = read_json(project.store.run_path, {}) or {}
+            if run.get("running") and _alive(run.get("pid")):
+                run_stale = showbead._epoch(run.get("started")) < code_stamp()
+        return {
+            "projects": rows,
+            "stale": code_stamp() > self.stamp,
+            "run_stale": run_stale,
+            "setup": self.setup.get(str(project.cfg.primary)) if project is not None else None,
+        }
+
+    def check_setup(self, project: Project) -> dict[str, Any]:
+        """Run the setup checks (``forge doctor``) and keep the result."""
+        from forge.setup.doctor import doctor
+
+        result = doctor(project.cfg)
+        found = {
+            "checks": result.data["checks"],
+            "failed": result.data["failed"],
+            "warnings": result.data["warnings"],
+            "at": time.time(),
+        }
+        self.setup[str(project.cfg.primary)] = found
+        return found
+
+    def _watch(self) -> None:
+        """Keep ``forge run`` alive where it is wanted; refresh the setup checks."""
+        while not self.stop.wait(5):
+            for p in self.projects():
+                try:
+                    project = self.get(p["key"])
+                    if project is None:
+                        continue
+                    if wanted(project):
+                        run_control(project, "keep")
+                    seen = self.setup.get(str(project.cfg.primary))
+                    if seen is None or time.time() - float(seen["at"]) > 300:
+                        self.check_setup(project)
+                except Exception:  # noqa: BLE001 - one broken project must not stop the rest
+                    continue
+
+    def restart(self) -> Result:
+        """Take up forge's new code: running work finishes its sessions and is
+        started again, and this server replaces itself."""
+        for p in self.projects():
+            try:
+                project = self.get(p["key"])
+                if project is not None and wanted(project):
+                    base = [sys.executable, "-m", "forge", "stop", "--project"]
+                    subprocess.run(
+                        [*base, str(project.cfg.primary)],
+                        capture_output=True,
+                        stdin=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    _want(project, True)  # the new server starts it again
+            except Exception:  # noqa: BLE001
+                continue
+        argv = [sys.executable, "-m", "forge", "app", "--no-open", "--port", str(self.port)]
+        if self.first is not None:
+            argv += ["--project", str(self.first.cfg.primary)]
+        threading.Timer(0.4, os.execv, args=(sys.executable, argv)).start()
+        return Result(True, "Restarting. The page reloads in a moment.")
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
-    project: Project
+    hub: Hub
     token: str
-    usage: Usage
 
     def _send(self, code: int, body: bytes, kind: str) -> None:
         self.send_response(code)
@@ -597,17 +1050,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _json(self, code: int, data: Any) -> None:
         self._send(code, json.dumps(data).encode(), "application/json")
 
-    def do_GET(self) -> None:  # noqa: N802 - the base class's name
-        if self.path in ("/", "/index.html"):
-            html = page().replace("__FORGE_TOKEN__", self.token)
-            self._send(200, html.encode(), "text/html; charset=utf-8")
-        elif self.path == "/api/snapshot":
-            try:
-                self._json(200, snapshot(self.project, usage=self.usage))
-            except Exception as exc:  # noqa: BLE001 - the page shows the reason and keeps polling
-                self._json(500, {"error": str(exc) or repr(exc)})
+    def _get(self, path: str, key: str) -> None:
+        hub = self.hub
+        project = hub.get(key)
+        if path == "/api/snapshot":
+            if project is None:
+                self._json(200, {"empty": True, "app": hub.about(None), "now": time.time()})
+                return
+            data = snapshot(project, usage=hub.meter(project))
+            data["key"] = key or hub.default()
+            data["app"] = hub.about(project)
+            self._json(200, data)
+        elif path == "/api/setup" and project is not None:
+            self._json(200, hub.check_setup(project))
+        elif path.startswith("/api/bead/") and project is not None:
+            found = bead_detail(project, unquote(path.rsplit("/", 1)[-1]))
+            self._json(
+                200 if found.ok else 404, found.data if found.ok else {"error": found.message}
+            )
         else:
             self._json(404, {"error": "not found"})
+
+    def do_GET(self) -> None:  # noqa: N802 - the base class's name
+        url = urlsplit(self.path)
+        if url.path in ("/", "/index.html"):
+            html = page().replace("__FORGE_TOKEN__", self.token)
+            self._send(200, html.encode(), "text/html; charset=utf-8")
+            return
+        try:
+            self._get(url.path, (parse_qs(url.query).get("p") or [""])[0])
+        except Exception as exc:  # noqa: BLE001 - the page shows the reason and keeps polling
+            self._json(500, {"error": str(exc) or repr(exc)})
 
     def do_POST(self) -> None:  # noqa: N802 - the base class's name
         if not self.path.startswith("/api/do/"):
@@ -625,45 +1098,64 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             self._json(400, {"error": "the request was not a JSON object"})
             return
+        action = self.path.rsplit("/", 1)[-1]
         try:
-            result = act(self.project, self.path.rsplit("/", 1)[-1], body)
+            project = self.hub.get(str(body.get("project") or ""))
+            if action == "new-project":
+                human = project.cfg.project.human if project is not None else ""
+                result = new_project(body, human=human)
+            elif action == "restart":
+                result = self.hub.restart()
+            elif project is None:
+                result = Result.fail("There is no project yet. Create one first.", 2)
+            else:
+                result = act(project, action, body)
         except Exception as exc:  # noqa: BLE001 - said on the page, never a dead server
             self._json(500, {"ok": False, "message": str(exc) or repr(exc)})
             return
-        self._json(200 if result.ok else 400, {"ok": result.ok, "message": result.message})
+        self._json(
+            200 if result.ok else 400,
+            {"ok": result.ok, "message": result.message, "data": result.data},
+        )
 
     def log_message(self, *args: object) -> None:
         pass
 
 
 def make_server(
-    project: Project, port: int = 0, *, token: str | None = None
+    project: Project | None,
+    port: int = 0,
+    *,
+    token: str | None = None,
+    supervise: bool = False,
 ) -> http.server.ThreadingHTTPServer:
-    """A server for ``project`` on the loopback address (port 0: any free port)."""
+    """A server on the loopback address (port 0: any free port). ``project`` is
+    the one shown first; with ``supervise`` the app keeps runs alive."""
+    hub = Hub(project, supervise=supervise)
     handler = type(
-        "ProjectHandler",
-        (Handler,),
-        {
-            "project": project,
-            "token": token or secrets.token_urlsafe(24),
-            "usage": Usage(project.cfg),
-        },
+        "AppHandler", (Handler,), {"hub": hub, "token": token or secrets.token_urlsafe(24)}
     )
-    return http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    hub.port = server.server_address[1]
+    return server
 
 
 def register(add: Any) -> None:
     def handler(args: argparse.Namespace) -> Result:
         from forge import cli
+        from forge.config import ConfigError
 
-        cli._human_only(args, "ui")
-        project = cli._project(args)
+        cli._human_only(args, "app")
         try:
-            server = make_server(project, args.port)
+            project: Project | None = cli._project(args)
+        except (ConfigError, FileNotFoundError):
+            project = None  # started outside a project: the page lists the known ones
+        try:
+            server = make_server(project, args.port, supervise=True)
         except OSError as exc:
             return Result.fail(f"Cannot listen on port {args.port}: {exc}", 2)
         url = f"http://127.0.0.1:{server.server_address[1]}/"
-        print(f"forge ui for {project.cfg.project.name}: {url}  (Ctrl-C stops it)", flush=True)
+        print(f"forge app: {url}  (Ctrl-C stops it)", flush=True)
         if not args.no_open:
             threading.Timer(0.3, webbrowser.open, args=(url,)).start()
         try:
@@ -672,8 +1164,12 @@ def register(add: Any) -> None:
             pass
         finally:
             server.server_close()
-        return Result(True, "forge ui stopped.", data={"url": url})
+        return Result(True, "forge app stopped.", data={"url": url})
 
-    p = add("ui", handler, "Open the app's screen for this project in the browser.")
-    p.add_argument("--port", type=int, default=8765, help="the port on 127.0.0.1 (0: any free)")
-    p.add_argument("--no-open", action="store_true", help="do not open the browser")
+    for name, text in (
+        ("app", "Open forge's app in the browser: every project, kept running."),
+        ("ui", "The same as `forge app`."),
+    ):
+        p = add(name, handler, text)
+        p.add_argument("--port", type=int, default=8765, help="the port on 127.0.0.1 (0: any)")
+        p.add_argument("--no-open", action="store_true", help="do not open the browser")

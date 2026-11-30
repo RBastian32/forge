@@ -68,6 +68,7 @@ class Notifier:
         self.sleep = sleep
         self.title = title
         self.timeout = timeout
+        self.project: Any = None  # set by tests; otherwise opened from cfg when needed
 
     # ---- configuration ----
     @property
@@ -272,7 +273,7 @@ class Notifier:
             if found:
                 label = f"{bead} {found}"
         if target in DECISION_TARGETS:
-            return self._decision(name, bead, label, target, reason)
+            return self._decision(name, bead, label, target, reason, by=str(event.get("by") or ""))
         if target == "blocked":
             return self.send(_join(f"{name}: {label} is blocked", reason), sound=True, bead=bead)
         if target == "merge":
@@ -294,8 +295,30 @@ class Notifier:
             head += f", with {who}"
         return self.send(head)
 
-    def _decision(self, name: str, bead: str, label: str, target: str, reason: str) -> bool:
-        if target == "plan-review":
+    def _answers(self, bead: str, target: str, reason: str, by: str) -> str:
+        """The answers to pick from, as numbered lines ("" when there are none)."""
+        try:
+            from forge import questions
+            from forge.api import Project
+
+            project = self.project or Project.for_config(self.cfg)
+            kind = "spec-question" if target == "escalated" else "parked"
+            why = f"Parked by {'forge' if by == 'forge' else 'an agent'}: {reason}"
+            found = questions.for_bead(project, project.tracker.show(bead), kind, why)
+            return questions.numbered(found["options"], found["pick"], found["because"])
+        except Exception:  # noqa: BLE001 - a message without the list is still a message
+            return ""
+
+    def _decision(
+        self, name: str, bead: str, label: str, target: str, reason: str, *, by: str = ""
+    ) -> bool:
+        listed = "" if target == "plan-review" else self._answers(bead, target, reason, by)
+        if listed:
+            ask = (
+                f"{listed}\n"
+                "Reply to this message with the number of an answer, or with your own words."
+            )
+        elif target == "plan-review":
             ask = (
                 f"Review the plan with: forge plan show {bead}\n"
                 'Reply to this message with "approve" to approve it; '

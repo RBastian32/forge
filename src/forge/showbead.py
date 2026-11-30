@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
-from forge import gitops
+from forge import describe, gitops
 from forge.api import Project, Result
 from forge.beads import META_BRANCH, TrackerError
 from forge.states import state_of
@@ -160,7 +160,14 @@ def timeline(project: Project, bead_id: str) -> Result:
     for e in events:
         kind = e.get("type")
         if kind in EVENT_KINDS:
-            entries.append({"at": e.get("ts", ""), "kind": kind, "text": _event_text(e)})
+            entries.append(
+                {
+                    "at": e.get("ts", ""),
+                    "kind": kind,
+                    "text": _event_text(e),
+                    "plain": describe.plain(e, project.cfg),
+                }
+            )
         elif kind == "session_ended":
             record = by_id.get(str(e.get("session")), e)
             entries.append(_session_entry(record))

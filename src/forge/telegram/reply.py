@@ -218,6 +218,13 @@ class Replies:
         return 1 if result.ok else 0
 
     def _decide(self, bead: str, text: str) -> Any:
+        if re.fullmatch(r"\s*[1-9]\s*\.?\s*", text):
+            # The number of one of the answers the message listed.
+            from forge import questions
+
+            return questions.answer(
+                self.project, bead, int(text.strip().rstrip(".")), via="Telegram"
+            )
         agents = self.project.cfg.agents
         outcome: str | None = None
         for name, value in ((agents.reviewer, "review"), (agents.coder, "fix")):

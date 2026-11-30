@@ -7,6 +7,7 @@ engine cannot return structured output and submits a file instead.
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -315,13 +316,75 @@ def submit_rulings(project: Project, bead_id: str, data: Any, *, session: str = 
     )
 
 
+MAX_PROOF_LINES = 80
+FOLLOW_UP_SCOPE = (
+    "In scope: only the case described here. Other inputs and behaviour do not need to change."
+)
+_FOLLOW_UP_FROM = re.compile(r"Follow-up from (\S+) \(.*\), review round \d+, finding (\S+) at")
+
+
+def _proof(project: Project, bead_id: str, finding: Finding) -> tuple[str, str]:
+    """(file name, text) of the test forge kept for a finding, or ("", "")."""
+    from forge import repro
+
+    if not finding.repro_file:
+        return "", ""
+    copy = repro.kept(project.store.bead_dir(bead_id), finding)
+    try:
+        text = copy.read_text()
+    except OSError:
+        return "", ""
+    if len(text.splitlines()) > MAX_PROOF_LINES:
+        return "", ""
+    return finding.repro_file, text.rstrip()
+
+
+PROOF_LEAD = "A test that shows it"
+
+
+def _proof_block(proof_file: str, proof: str) -> str:
+    return (
+        f"{PROOF_LEAD} (kept from the review; add it as `{proof_file}`):\n\n```python\n{proof}\n```"
+    )
+
+
+def follow_up_spec(title: str, proof_file: str) -> str:
+    """Acceptance criteria for a follow-up, so that it can be assigned as filed."""
+    covered = (
+        f"2. The test given in the description is in the test suite as `{proof_file}` and passes."
+        if proof_file
+        else "2. A new test covers the case and fails without the fix."
+    )
+    return "\n".join(
+        [
+            f"1. The problem in the title no longer occurs: {title.rstrip('.')}.",
+            covered,
+            "3. The project's gate passes.",
+        ]
+    )
+
+
+def _follow_up_tier(parent: Bead | None) -> str:
+    # A follow-up is one defect: never harder than standard, trivial under a trivial bead.
+    return "trivial" if parent is not None and parent.tier == "trivial" else "standard"
+
+
 def file_follow_up(project: Project, bead: Bead, finding: Finding) -> str:
-    """One finding as a new, unassigned bead. Returns its id."""
+    """One finding as a new, unassigned bead. Returns its id.
+
+    The bead is filed complete: numbered criteria, the scope, a tier and, when
+    a test proved the finding, that test. forge's own spec check passes on it,
+    so the human can hand it to a coder with one click.
+    """
     body = [finding.problem]
     if finding.evidence:
         body.append(f"Evidence: {finding.evidence}")
     if finding.spec:
         body.append(f"Spec: {finding.spec}")
+    proof_file, proof = _proof(project, bead.id, finding)
+    if proof:
+        body.append(_proof_block(proof_file, proof))
+    body.append(FOLLOW_UP_SCOPE)
     body.append(
         f"Follow-up from {bead.id} ({bead.title}), review round {finding.round}, "
         f"finding {finding.id} at {finding.where()}."
@@ -330,10 +393,92 @@ def file_follow_up(project: Project, bead: Bead, finding: Finding) -> str:
         finding.title,
         issue_type="task",
         description="\n\n".join(body),
-        labels=[LABEL_FOLLOW_UP],
+        acceptance=follow_up_spec(finding.title, proof_file),
+        labels=[LABEL_FOLLOW_UP, f"tier:{_follow_up_tier(bead)}"],
         priority=min(bead.priority + 1, 4),
     )
     return new.id
+
+
+def source_of(project: Project, bead: Bead) -> tuple[str, Finding | None]:
+    """(parent bead id, finding) a follow-up bead was filed from, as far as known."""
+    found = _FOLLOW_UP_FROM.search(bead.description)
+    if not found:
+        return "", None
+    parent, finding_id = found.group(1), found.group(2)
+    for review in findings.load_all(project.store.bead_dir(parent)):
+        finding = review.get(finding_id)
+        if finding is not None:
+            return parent, finding
+    return parent, None
+
+
+def complete_follow_up(project: Project, bead: Bead) -> Bead:
+    """Give a follow-up filed without criteria, scope or tier what it lacks.
+
+    Beads filed before forge wrote complete follow-ups, and work an agent
+    reported with ``forge discovered``, could not be assigned as they were.
+    """
+    from forge import speccheck
+
+    if speccheck.check(bead).ok:
+        return bead
+    parent, finding = source_of(project, bead)
+    proof_file, proof = _proof(project, parent, finding) if finding is not None else ("", "")
+    description = bead.description.strip() or bead.title
+    if proof and PROOF_LEAD not in description:
+        description += "\n\n" + _proof_block(proof_file, proof)
+    report = speccheck.check(bead)
+    if any("supported" in p for p in report.problems) and FOLLOW_UP_SCOPE not in description:
+        description += f"\n\n{FOLLOW_UP_SCOPE}"
+    change = Update(
+        description=description if description != bead.description else None,
+        acceptance=(
+            None
+            if speccheck.has_criteria(bead)
+            else follow_up_spec(bead.title, proof_file if proof else "")
+        ),
+        add_labels=() if bead.tier in speccheck.TIERS else ("tier:standard",),
+        note="forge completed this follow-up so that it can be assigned.",
+    )
+    return project.tracker.update(bead.id, change)
+
+
+def decide_follow_up(project: Project, bead_id: str, *, fix: bool, why: str = "") -> Result:
+    """The human's call on a suggested follow-up: have it fixed, or close it.
+
+    Either way the call is kept as a ruling, so the judge sees how the human
+    ruled on findings like this one.
+    """
+    from forge import rulings, speccheck
+
+    cfg = project.cfg
+    bead = project.tracker.show(bead_id)
+    parent, finding = source_of(project, bead)
+    if fix:
+        bead = complete_follow_up(project, bead)
+        outcome = speccheck.assign(project, bead_id)
+        if not outcome.ok:
+            return outcome
+        project.store.wake()
+        message = f"{cfg.agents.coder} will fix {bead_id} when a coder is free."
+    else:
+        outcome = actions.drop(project, bead_id, why or "not worth fixing", via="app")
+        if not outcome.ok:
+            return outcome
+        message = f"{bead_id} is closed. Nothing will be changed."
+    text = f"{finding.title}. {finding.problem}" if finding is not None else bead.title
+    rulings.add(
+        cfg,
+        bead=parent or bead_id,
+        finding=finding.id if finding is not None else bead_id,
+        text=text,
+        ruling=rulings.FIX if fix else rulings.ACCEPT,
+        words=why.strip(),
+        file=finding.file if finding is not None else "",
+        source="follow-up",
+    )
+    return Result(True, message, data={"bead": bead_id, "fix": fix})
 
 
 def follow_up(project: Project, bead_id: str, finding_id: str) -> Result:

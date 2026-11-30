@@ -67,6 +67,48 @@ def test_a_session_role_cannot_use_another_roles_command(bd_project, bead, workt
     assert proc.returncode == 2 and "cannot park a bead in state 'coding'" in proc.stderr
 
 
+def test_an_agent_that_asks_has_to_offer_answers(bd_project, bead, worktree, repo) -> None:
+    env = {
+        "FORGE_PROJECT": str(repo),
+        "FORGE_ROLE": "coder",
+        "FORGE_BEAD": bead.id,
+        "FORGE_SESSION": "s-3",
+    }
+    proc = forge("park", "Which unit?", cwd=worktree, env=env)
+    assert proc.returncode == 2 and "--option" in proc.stderr and "--open" in proc.stderr
+    assert bd_project.tracker.show(bead.id).loop == "coding"  # nothing was parked
+    proc = forge("park", "Which unit?", "--option", "Metres", cwd=worktree, env=env)
+    assert proc.returncode == 2 and "2 to 4 answers" in proc.stderr
+    proc = forge(
+        "park", "Which unit?", "--option", "Metres", "--option", "Feet", "--pick", "1",
+        "--because", "the rest of the file is metric", cwd=worktree, env=env,
+    )  # fmt: skip
+    assert proc.returncode == 0, proc.stderr
+    kept = bd_project.store.bead_state(bead.id)["question"]
+    assert kept["options"] == ["Metres", "Feet"] and kept["pick"] == 1 and kept["by"] == "coder"
+
+
+def test_the_planning_helper_may_get_work_going_but_not_decide(bd_project, repo) -> None:
+    # Found on a real run: the helper wrote a bead, the person said "assign it",
+    # and forge refused the helper's `forge assign`.
+    new = bd_project.tracker.create(
+        "Greet",
+        description="Print a greeting. Supported: ASCII names.",
+        acceptance="1. It prints hello.",
+        labels=["tier:trivial"],
+    )
+    env = {"FORGE_PROJECT": str(repo), "FORGE_ROLE": "helper", "FORGE_SESSION": "chat-1"}
+    proc = forge("assign", new.id, cwd=repo, env=env)
+    assert proc.returncode == 0, proc.stderr
+    assert bd_project.tracker.show(new.id).assignee == "Ralph"
+    for command in (["decide", new.id, "go"], ["done", new.id], ["stop"]):
+        proc = forge(*command, cwd=repo, env=env)
+        assert proc.returncode == 2 and "the human's command" in proc.stderr, command
+    # an agent's session still cannot assign
+    proc = forge("assign", new.id, cwd=repo, env={**env, "FORGE_ROLE": "coder"})
+    assert proc.returncode == 2 and "the human's command" in proc.stderr
+
+
 def test_park_and_status_from_the_terminal(bd_project, bead, repo) -> None:
     proc = forge("park", "needs a decision", "--bead", bead.id, cwd=repo)
     assert proc.returncode == 0, proc.stderr

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from test_dispatcher import HANDOFF, Harness, code, harness_with, review_with
 
+from forge import questions
 from forge.dispatcher import Job
 
 from conftest import FakeEngines
@@ -123,13 +124,38 @@ def test_the_tester_can_park_a_bead_it_cannot_write_tests_for(ht: Harness) -> No
     ht.engines.plan(
         {
             "match": {"role": "tester"},
-            "steps": [{"run": ["forge", "park", "Criterion 1 names no output format."]}],
+            "steps": [{"run": ["forge", "park", "Criterion 1 names no output format.", "--open"]}],
         }
     )
     ht.run()
     got = ht.show(bead.id)
     assert roles(ht) == ["tester"] and got.loop == "parked"
     assert "Parked by Tess: Criterion 1 names no output format." in got.notes
+
+
+def test_the_tester_is_told_what_the_human_answered(ht: Harness) -> None:
+    # Found on a real run: the tester asked, the human answered, and the next
+    # tester session asked the same question again, because nobody told it.
+    from forge import actions
+
+    bead = ht.bead()
+    ask = ["forge", "park", "Colon or no colon?", "--option", "With a colon", "--option", "None"]
+    ht.engines.plan(
+        {"match": {"role": "tester", "n": 1}, "steps": [{"run": ask}]},
+        {"match": {"role": "tester", "n": 2}, "steps": WRITE_TESTS},
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    ht.run()
+    assert ht.show(bead.id).loop == "parked"
+    assert questions.answer(ht.project, bead.id, 1, via="app").ok
+    ht.run()
+    second = [c for c in ht.engines.calls() if c["env"].get("FORGE_ROLE") == "tester"][1]
+    brief = second["argv"][1]
+    assert "> Asked: Colon or no colon?" in brief and "> Answer: With a colon" in brief
+    assert "do not ask the same thing again" in brief
+    assert ht.show(bead.id).loop == "merge-wait"
+    assert actions.tier_of(ht.show(bead.id)) == "standard"
 
 
 def test_trivial_beads_and_work_under_way_get_no_tester(ht: Harness) -> None:
@@ -172,7 +198,17 @@ def test_a_decision_by_the_human_unlocks_the_testers_tests(ht: Harness) -> None:
         {
             "match": {"role": "coder", "n": 1},
             "steps": [
-                {"run": ["forge", "park", "The test expects 'name'; the spec says 'course'."]}
+                {
+                    "run": [
+                        "forge",
+                        "park",
+                        "The test expects 'name'; the spec says 'course'.",
+                        "--option",
+                        "Use 'course' and change the test",
+                        "--option",
+                        "Use 'name' as the test says",
+                    ]
+                }
             ],
         },
         {
