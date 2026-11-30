@@ -255,6 +255,21 @@ def test_allowing_more_money_raises_the_budget_of_that_one_bead(project: Project
     assert project.store.bead_state(bead.id)["budget_extra"] == project.cfg.spend.per_bead_usd
 
 
+def test_more_money_for_a_bead_that_waited_for_its_review_goes_to_the_reviewer(
+    project: Project,
+) -> None:
+    # Found on a real run: the cap was reached between the handoff and the review.
+    bead = project.tracker.create(
+        "Costly", assignee="Alice", labels=["loop:review", "round:1"],
+        metadata={"forge.branch": "feat/x-1"},
+    )  # fmt: skip
+    project.tracker.update(bead.id, Update(status="in_progress"))
+    actions.transition(project, bead.id, "park", "forge", reason="budget: tst-1 has used $4.04")
+    assert questions.answer(project, bead.id, 1).ok
+    assert project.tracker.show(bead.id).loop == "review"
+    assert project.store.bead_state(bead.id)["budget_extra"] == project.cfg.spend.per_bead_usd
+
+
 def follow_up_of(project: Project) -> tuple[str, str]:
     """A merged bead with a proven finding ruled a follow-up; (parent id, new bead id)."""
     parent = project.tracker.create("Scale", assignee="Ralph", labels=["tier:hard"])

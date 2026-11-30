@@ -249,12 +249,31 @@ def answer(project: Project, bead_id: str, number: int, *, via: str = "") -> Res
         tier = actions.promote(project, bead, f"{project.cfg.project.human} asked for it")
         if tier is None:
             return Result.fail(f"{bead_id} is already on the highest tier.", 2)
+    outcome = picked.outcome if picked.outcome in ("accept", "review") else "fix"
     if picked.outcome == "budget":
         state = project.store.bead_state(bead_id)
         extra = float(state.get("budget_extra") or 0.0) + project.cfg.spend.per_bead_usd
         project.store.set_bead_state(bead_id, budget_extra=round(extra, 4))
-    outcome = picked.outcome if picked.outcome in ("accept", "review") else "fix"
+        # Work goes on where it was stopped. A bead that was waiting for its
+        # review goes back to the reviewer: on a real run the money ran out
+        # between the handoff and the review, and "go on" would otherwise have
+        # paid a coder session for a bead with nothing left to code.
+        if _stopped_in(project, bead_id) in ("review", "judge", "rebased"):
+            outcome = "review"
     return actions.decide(project, bead_id, words, outcome=outcome, via=via)
+
+
+def _stopped_in(project: Project, bead_id: str) -> str:
+    """The state a bead was in when it was last parked ("" when unknown)."""
+    was = ""
+    for event in project.store.events():
+        if (
+            event.get("type") == "state_changed"
+            and event.get("bead") == bead_id
+            and event.get("action") == "park"
+        ):
+            was = str(event.get("source") or "")
+    return was
 
 
 def numbered(options: list[dict[str, Any]], pick: int = 0, because: str = "") -> str:
