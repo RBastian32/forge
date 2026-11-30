@@ -635,6 +635,7 @@ def test_forge_run_reports_state_changes_and_says_when_it_stops(
     """The whole path from the command: Telegram on, a bead that parks itself,
     a drain so that `forge run` (not --once) leaves by itself."""
     from faketelegram import TOKEN, FakeTelegram
+
     from forge import cli, control
 
     server = FakeTelegram().start()

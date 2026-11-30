@@ -6,17 +6,28 @@ names (``forge-run:<project>`` and so on) are how a second run finds them.
 
 ``plan`` is pure: configuration and the current layout in, steps out. ``apply``
 runs the steps through an injected runner, so tests never need a window.
-Everything here rests on what ``herdr-app commands`` documents; see the notes
-in ``plan`` for what it does not say.
+What ``herdr-app commands`` does not say was read off the real Herdr on the
+Mac (listing and saved layout only; nothing was created there):
+
+* ``herdr-app ls`` does not show a pane's name. The name given by
+  ``pane.rename`` is the ``title`` of the pane's block in Herdr's saved layout
+  (``~/.local/state/herdr-core/default/docs.json``), keyed by the pane id.
+* ``pane.split`` answers with the new ``pane``. ``space.new`` and ``tab.new``
+  answer with the new ``terminal``; its pane is then looked up in the listing.
+
+Both are how the restore-spaces script, which works against the real Herdr,
+does it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from forge.api import Result
@@ -119,6 +130,55 @@ def parse_ls(data: Any) -> list[Space]:
     return spaces
 
 
+def docs_path() -> Path:
+    """Herdr's saved layout; ``$FORGE_HERDR_DOCS`` names another file."""
+    override = os.environ.get("FORGE_HERDR_DOCS")
+    if override:
+        return Path(override)
+    return Path.home() / ".local" / "state" / "herdr-core" / "default" / "docs.json"
+
+
+def parse_titles(doc: Any) -> dict[str, str]:
+    """Pane id -> name, from every titled block anywhere in the saved layout."""
+    titles: dict[str, str] = {}
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("type") == "block" and node.get("id") and node.get("title"):
+                titles[str(node["id"])] = str(node["title"])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return titles
+
+
+def read_titles() -> dict[str, str]:
+    try:
+        return parse_titles(json.loads(docs_path().read_text()))
+    except (OSError, ValueError):
+        return {}
+
+
+def with_titles(spaces: list[Space], titles: dict[str, str]) -> list[Space]:
+    """The listing with each pane's name filled in from the saved layout."""
+    if not titles:
+        return spaces
+    return [
+        replace(
+            s,
+            tabs=tuple(
+                replace(
+                    t,
+                    panes=tuple(replace(p, name=titles.get(p.pane, p.name)) for p in t.panes),
+                )
+                for t in s.tabs
+            ),
+        )
+        for s in spaces
+    ]
+
+
 def pane_name(kind: str, project: str) -> str:
     return f"forge-{kind}:{project}"
 
@@ -150,15 +210,23 @@ def plan(
 
 
 def plan_with_notes(
-    cfg: Config, existing: list[Space], *, space: str = "", restart: bool = False
+    cfg: Config,
+    existing: list[Space],
+    *,
+    space: str = "",
+    restart: bool = False,
+    run_held: bool | None = None,
 ) -> tuple[list[Step], list[str]]:
     """Like ``plan``, plus plain-language notes (panes left alone and why).
 
-    Not documented by ``herdr-app commands``, so assumed: a pane's name shows
-    as the terminal ``name`` in ``herdr-app ls`` after ``pane.rename``; a split
+    ``existing`` must carry the pane names (``read_layout`` adds them from
+    Herdr's saved layout). Still assumed, because nothing documents it: a split
     starts in the folder of the pane it splits (``pane.split`` has no folder
-    argument; the commands also carry ``--project``); a creating command's
-    reply holds the new ``pane`` id.
+    argument; the commands also carry ``--project``), and how an ended terminal
+    is listed (see ``ENDED``). For the pane that matters, ``forge run``, there
+    is a signal that needs no Herdr: ``run_held`` says whether a ``forge run``
+    holds the project's lock. A run pane without one is restarted by
+    ``--restart`` and reported otherwise.
     """
     project = cfg.project.name
     space_name = space or project
@@ -184,6 +252,18 @@ def plan_with_notes(
         name = pane_name(kind, project)
         argv = pane_argv(cfg, kind)
         have = named.get(name)
+        if have and not have.ended and kind == "run" and run_held is False:
+            if restart:
+                have = replace(have, status="ended")
+            else:
+                if name in in_tab:
+                    refs[kind] = have.pane
+                    anchor = anchor or have.pane
+                notes.append(
+                    f"{name}: the pane exists but no forge run holds this project; "
+                    "run again with --restart to start it"
+                )
+                continue
         if have and not have.ended:
             if name in in_tab:
                 refs[kind] = have.pane
@@ -272,8 +352,14 @@ def _resolve(args: dict[str, Any], saved: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def apply(steps: list[Step], run: Runner) -> Result:
-    """Run the steps in order and stop at the first that fails."""
+def apply(steps: list[Step], run: Runner, pane_of: Callable[[str], str] | None = None) -> Result:
+    """Run the steps in order and stop at the first that fails.
+
+    ``pane.split`` answers with the new pane's id. ``space.new`` and ``tab.new``
+    answer with the new *terminal*; its pane is then looked up in the listing
+    (``pane_of``), which is how the restore-spaces script that works against
+    the real Herdr does it.
+    """
     saved: dict[str, str] = {}
     outcomes: list[Outcome] = []
     for step in steps:
@@ -282,6 +368,9 @@ def apply(steps: list[Step], run: Runner) -> Result:
             reply = run(step.command, args)
             if step.save:
                 pane = reply.get("pane")
+                terminal = reply.get("terminal")
+                if not pane and isinstance(terminal, str) and terminal and pane_of is not None:
+                    pane = pane_of(terminal)
                 if not isinstance(pane, str) or not pane:
                     raise HerdrError(f"{step.command} did not return a pane id: {reply}")
                 saved[step.save] = pane
@@ -332,7 +421,17 @@ def _call(argv: list[str]) -> Any:
 
 
 def read_layout() -> list[Space]:
-    return parse_ls(_call([herdr_bin(), "ls"]))
+    return with_titles(parse_ls(_call([herdr_bin(), "ls"])), read_titles())
+
+
+def pane_of_terminal(terminal: str, ls: Callable[[], list[Space]] | None = None) -> str:
+    """The pane that shows ``terminal`` now, from a fresh listing ("" if none)."""
+    for space in (ls or read_layout)():
+        for tab in space.tabs:
+            for pane in tab.panes:
+                if pane.terminal == terminal:
+                    return pane.pane
+    return ""
 
 
 def runner() -> Runner:
@@ -359,7 +458,16 @@ def layout(
         current = (ls or read_layout)()
     except HerdrError as exc:
         return Result.fail(str(exc), 1)
-    steps, notes = plan_with_notes(cfg, current, space=space, restart=restart)
+    from forge import service
+
+    steps, notes = plan_with_notes(
+        cfg, current, space=space, restart=restart, run_held=service._lock_held(cfg)
+    )
+    if ls is None and current and not read_titles():
+        notes.append(
+            f"pane names could not be read from {docs_path()}, so existing forge panes "
+            "cannot be recognised; check the steps before running them"
+        )
     data: dict[str, Any] = {
         "space": space or cfg.project.name,
         "dry_run": dry_run,
@@ -379,7 +487,8 @@ def layout(
             data=data | {"steps": []},
         )
     try:
-        result = apply(steps, run or runner())
+        listing = ls or read_layout
+        result = apply(steps, run or runner(), lambda term: pane_of_terminal(term, listing))
     except HerdrError as exc:
         return Result.fail(str(exc), 1, **data)
     result.data = data | result.data

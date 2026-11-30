@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import fakeherdr
@@ -19,6 +20,7 @@ def herdr(fake_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     root = tmp_path / "herdr"
     root.mkdir()
     monkeypatch.setenv("FAKE_HERDR_DIR", str(root))
+    monkeypatch.setenv("FORGE_HERDR_DOCS", str(root / "docs.json"))
     write_script(
         fake_bin / "herdr-app", "import fakeherdr\nsys.exit(fakeherdr.main(sys.argv[1:]))\n"
     )
@@ -86,7 +88,12 @@ def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) 
     plain = layout.layout(cfg)
     assert plain.ok and "--restart" in plain.message
     assert do_calls(herdr) == []
-    restarted = layout.layout(cfg, restart=True)
+    import fcntl
+
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    with (cfg.state_dir / "run.lock").open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)  # forge run is running: only the ended pane changes
+        restarted = layout.layout(cfg, restart=True)
     assert restarted.ok
     assert [c["command"] for c in do_calls(herdr)] == ["pane.split", "pane.close", "pane.rename"]
     assert names(herdr).count("forge-queue:demo") == 1
@@ -187,3 +194,82 @@ def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
     renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
     assert renamed == ["forge-run:demo", "forge-watch:demo", "forge-queue:demo"]
     assert os.environ.get("FAKE_HERDR_DIR") is None
+
+
+def test_pane_names_come_from_the_saved_layout_not_the_listing(cfg: Config, herdr: Path) -> None:
+    """The real `herdr-app ls` shows `"name": null` for a renamed pane; without
+    the saved layout a second run would build every pane again."""
+    layout.layout(cfg)
+    listed = json.loads(
+        subprocess.run(["herdr-app", "ls"], capture_output=True, text=True, check=True).stdout
+    )
+    terminals = [t for s in listed["spaces"] for tab in s["tabs"] for t in tab["terminals"]]
+    assert len(terminals) == 3 and all(t["name"] is None for t in terminals)
+    found = [p.name for s in layout.read_layout() for tab in s.tabs for p in tab.panes]
+    assert sorted(found) == ["forge-queue:demo", "forge-run:demo", "forge-watch:demo"]
+    # with the saved layout gone the names are unknown: say so instead of guessing
+    (herdr / "docs.json").unlink()
+    blind = layout.layout(cfg, dry_run=True)
+    assert "pane names" in blind.message and "Would run" in blind.message
+
+
+def test_titles_are_read_from_the_shape_the_real_file_has() -> None:
+    blocks = [
+        {
+            "type": "block",
+            "id": "p532a",
+            "size": 0.5,
+            "title": "Ralph watcher",
+            "content": {"terminal": "t3c"},
+        },
+        {"type": "block", "id": "p6b15", "content": {"terminal": "t9"}},
+        {"type": "block", "id": "pa494", "title": "Guide", "content": {"mod": "course"}},
+    ]
+    tab = {"name": "control", "root": {"type": "split", "children": blocks}}
+    doc = {"herdr-app": {"spaces": [{"name": "sandbox", "tabs": [tab]}]}}
+    assert layout.parse_titles(doc) == {"p532a": "Ralph watcher", "pa494": "Guide"}
+    assert layout.parse_titles("not a layout") == {}
+
+
+def test_the_first_pane_of_a_new_space_is_found_through_its_terminal(
+    cfg: Config, herdr: Path
+) -> None:
+    """`space.new` and `tab.new` answer with a terminal, not a pane."""
+    result = layout.layout(cfg)
+    first = result.data["steps"][0]
+    assert first["command"] == "space.new" and "pane" not in first["reply"]
+    assert first["reply"]["terminal"]
+    renames = [c for c in do_calls(herdr) if c["command"] == "pane.rename"]
+    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 3
+
+
+def test_a_run_pane_without_a_running_forge_is_reported_and_restarted(
+    cfg: Config, herdr: Path
+) -> None:
+    layout.layout(cfg)
+    # Nothing holds the project's lock: the pane is there, forge run is not.
+    again = layout.layout(cfg)
+    assert again.ok and not again.data["steps"]
+    assert "no forge run holds this project" in again.message
+    before = len(do_calls(herdr))
+    restarted = layout.layout(cfg, restart=True)
+    assert restarted.ok
+    new = [c["command"] for c in do_calls(herdr)[before:]]
+    assert new == ["pane.split", "pane.close", "pane.rename"]
+    assert names(herdr) == ["forge-queue:demo", "forge-run:demo", "forge-watch:demo"]
+
+
+def test_a_run_pane_is_left_alone_while_forge_run_holds_the_project(
+    cfg: Config, herdr: Path
+) -> None:
+    import fcntl
+
+    layout.layout(cfg)
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    with (cfg.state_dir / "run.lock").open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        before = len(do_calls(herdr))
+        result = layout.layout(cfg, restart=True)
+        assert result.ok and "Nothing to do" in result.message
+        assert "no forge run holds" not in result.message
+        assert len(do_calls(herdr)) == before

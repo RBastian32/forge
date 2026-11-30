@@ -23,7 +23,8 @@ Handler = Callable[[argparse.Namespace], Result]
 def _project(args: argparse.Namespace) -> Project:
     start = Path(args.project) if getattr(args, "project", None) else None
     if start is not None:
-        return Project.for_config(config_mod.load(start / config_mod.CONFIG_NAME))
+        # A worktree's path means its project: one state folder, one lock.
+        return Project.for_config(config_mod.load(config_mod.find(start, use_env=False)))
     return Project.open()
 
 

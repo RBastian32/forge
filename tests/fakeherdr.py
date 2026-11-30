@@ -7,9 +7,11 @@ names and missing required ones, as the real one does, and appends every
 ``do`` call to ``calls.jsonl`` next to the state file. ``$FAKE_HERDR_DIR``
 names that directory.
 
-The reply of a creating command is ``{"pane": ..., "terminal": ...}`` (the
-shape ``herdr-app --skill`` gives); the real reply's other fields are not
-documented.
+It behaves as the real one was seen to on the Mac: ``pane.split`` replies
+with the new ``pane``; ``space.new`` and ``tab.new`` reply with the new
+``terminal`` (not its pane); ``ls`` never shows a pane's name, which is kept
+as the block ``title`` in the saved layout (``$FORGE_HERDR_DOCS``, by default
+``docs.json`` next to the state file).
 """
 
 from __future__ import annotations
@@ -43,6 +45,41 @@ def load() -> dict[str, Any]:
 
 def save(state: dict[str, Any]) -> None:
     (_dir() / "state.json").write_text(json.dumps(state))
+    # the saved layout, in the nested shape the real file has
+    doc = {
+        "herdr-app": {
+            "spaces": [
+                {
+                    "id": s["id"],
+                    "name": s["name"],
+                    "tabs": [
+                        {
+                            "id": t["id"],
+                            "name": t["name"],
+                            "root": {
+                                "type": "split",
+                                "children": [
+                                    {
+                                        "type": "block",
+                                        "id": term["pane"],
+                                        **({"title": term["name"]} if term["name"] else {}),
+                                        "content": {"terminal": term["terminal"]},
+                                    }
+                                    for term in t["terminals"]
+                                ],
+                            },
+                        }
+                        for t in s["tabs"]
+                    ],
+                }
+                for s in state["spaces"]
+            ]
+        }
+    }
+    # never under a home directory: only where the test points forge
+    path = Path(os.environ.get("FORGE_HERDR_DOCS") or _dir() / "docs.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc))
 
 
 def calls(directory: Path) -> list[dict[str, Any]]:
@@ -104,12 +141,7 @@ def do(state: dict[str, Any], command: str, args: dict[str, Any]) -> dict[str, A
             "tabs": [tab],
         }
         state["spaces"].append(space)
-        return {
-            "space": space["id"],
-            "tab": tab["id"],
-            "pane": term["pane"],
-            "terminal": term["terminal"],
-        }
+        return {"space": space["id"], "terminal": term["terminal"]}
     if command == "tab.new":
         spaces = [s for s in state["spaces"] if s["id"] == args.get("space")]
         if not spaces:
@@ -117,7 +149,7 @@ def do(state: dict[str, Any], command: str, args: dict[str, Any]) -> dict[str, A
         term = _terminal(state, args.get("argv"), args.get("folder", ""))
         tab = {"id": _new_id(state, "tb"), "name": args.get("name") or "1", "terminals": [term]}
         spaces[0]["tabs"].append(tab)
-        return {"tab": tab["id"], "pane": term["pane"], "terminal": term["terminal"]}
+        return {"tab": tab["id"], "terminal": term["terminal"]}
     if command == "pane.split":
         _, tab, old = _find_pane(state, args["pane"])
         if args["direction"] not in ("right", "down"):
@@ -160,8 +192,11 @@ def main(argv: list[str]) -> int:
                     "settled": False,
                     "terminals": [
                         {
-                            k: term[k]
-                            for k in ("terminal", "pane", "status", "app", "name", "sub_agents")
+                            **{
+                                k: term[k]
+                                for k in ("terminal", "pane", "status", "app", "sub_agents")
+                            },
+                            "name": None,  # the real listing never shows the pane's name
                         }
                         for term in t["terminals"]
                     ],

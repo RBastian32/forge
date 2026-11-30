@@ -240,3 +240,24 @@ def test_session_logs_can_be_put_elsewhere(tmp_path: Path) -> None:
     assert moved.logs_dir == Path("/var/tmp/forge-logs")
     relative = load({**MIN, "paths": {"logs": "../logs"}}, tmp_path)
     assert relative.logs_dir == (tmp_path / "logs").resolve()
+
+
+def test_inside_a_worktree_the_project_is_still_the_primary_checkout(
+    repo: Path, worktree: Path, monkeypatch
+) -> None:
+    """forge.toml is committed, so the worktree has its own copy. A command
+    typed there must not become a second project with its own state and lock."""
+    from forge import config as config_mod
+
+    monkeypatch.delenv("FORGE_PROJECT", raising=False)
+    assert (worktree / "forge.toml").is_file()
+    assert config_mod.find(worktree) == repo.resolve() / "forge.toml"
+    (worktree / "src").mkdir(exist_ok=True)
+    assert config_mod.find(worktree / "src") == repo.resolve() / "forge.toml"
+    cfg = config_mod.load(config_mod.find(worktree))
+    assert cfg.primary == repo.resolve() and cfg.state_dir == repo.resolve() / ".forge" / "state"
+    # outside any repository the search upward still applies
+    plain = repo.parent / "plain" / "deep"
+    plain.mkdir(parents=True)
+    (repo.parent / "plain" / "forge.toml").write_text((repo / "forge.toml").read_text())
+    assert config_mod.find(plain) == (repo.parent / "plain" / "forge.toml").resolve()

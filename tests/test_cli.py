@@ -174,3 +174,12 @@ def test_precedents_can_be_seeded_shown_and_added(bd_project, repo) -> None:
 def test_the_prompt_command_shows_what_a_session_would_get(bd_project, bead, repo) -> None:
     out = json.loads(forge("prompt", bead.id, "--role", "coder", "--json", cwd=repo).stdout)
     assert out["prompt"].startswith("# Session brief") and out["bytes"] < 8192
+
+
+def test_project_pointing_at_a_worktree_means_the_one_project(bd_project, bead, worktree, repo):
+    proc = forge("status", "--json", "--project", str(worktree), cwd=repo.parent)
+    assert proc.returncode == 0, proc.stderr
+    assert not (worktree / ".forge" / "state").exists()  # no second state folder
+    inside = forge("status", "--json", cwd=worktree)
+    assert json.loads(inside.stdout) == json.loads(proc.stdout)
+    assert [row["id"] for row in json.loads(proc.stdout)["beads"]] == [bead.id]

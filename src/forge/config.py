@@ -718,23 +718,27 @@ def load(path: Path) -> Config:
         raise ConfigError(exc.errors, path) from None
 
 
-def find(start: Path | None = None) -> Path:
+def find(start: Path | None = None, *, use_env: bool = True) -> Path:
     """The forge.toml that applies to ``start``.
 
-    ``FORGE_PROJECT`` (set for every session forge starts) wins. Otherwise the
-    file is searched upward from ``start``, and then in the main checkout of
-    the git repository, so that the command works inside a worktree.
+    ``FORGE_PROJECT`` (set for every session forge starts) wins, unless the
+    caller named the folder itself (``--project``, ``use_env=False``). Then the main
+    checkout of the git repository ``start`` is in: forge.toml is committed, so
+    every worktree holds a copy, and a command typed inside a worktree must
+    still mean the one project (one state folder, one lock), not a second one
+    rooted at the worktree. Otherwise the file is searched upward from
+    ``start``.
     """
-    env = os.environ.get("FORGE_PROJECT")
+    env = os.environ.get("FORGE_PROJECT") if use_env else None
     if env:
         return Path(env) / CONFIG_NAME
     here = (start or Path.cwd()).resolve()
-    for folder in (here, *here.parents):
-        if (folder / CONFIG_NAME).is_file():
-            return folder / CONFIG_NAME
     main = _main_checkout(here)
     if main and (main / CONFIG_NAME).is_file():
         return main / CONFIG_NAME
+    for folder in (here, *here.parents):
+        if (folder / CONFIG_NAME).is_file():
+            return folder / CONFIG_NAME
     raise ConfigError([f"no {CONFIG_NAME} found in {here} or above it. Run `forge init` first."])
 
 
