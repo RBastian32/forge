@@ -350,3 +350,17 @@ No judge, alone or in a panel, matches the labels on unseen beads better than ch
 
 Estimated spend of these runs: about $2.05.
 
+### Research after the held-out test: what replaces the opinion judge (2026-11-29, proposed, not built)
+
+A fourth research pass, prompted by the user's remark that the old rulings were often a click on the assistant's recommendation.
+
+- **The old labels are anchored.** In one study annotators shown a model's suggestion agreed with it 81-87% of the time against 40% without, and scoring the same model against those labels raised its F1 from 0.47 to 0.79 (arxiv 2507.15821). So the 56 rulings are not an answer key and nothing should be tuned to them.
+- **No published benchmark scores a judge of review findings.** The sound ground truth others use is a test: one that fails before a fix and passes after (c-CRAB, arxiv 2603.23448).
+- **This works on the sandbox history.** In a scratch clone, the tests added by commit `e237eee` were run against the commit before the fix (`945acdd`): 15 failed, among them the test for the oversized `--scale` finding that every judge had ruled not blocking.
+- **Other model families help less than hoped as opinion judges.** When two models are both wrong they pick the same wrong answer 60% of the time (arxiv 2506.07962); a mixed panel of three found no more known bugs than three runs of one model (66.8 against 68.0 recall, arxiv 2610.13668). A judge is clearly worse on code from its own family (Gemini 72.9% on its own code, 90.5% on Claude's, arxiv 2507.10535). So: never let the coder's family check its own work; do not expect a mixed panel to fix an opinion judge.
+- **Running code beats voting.** Ten reviewers unanimously endorsed a bug that one executed test refuted (arxiv 2604.19049). The caveat: a test written from a description often fails for the wrong reason (46-63% fail on the buggy code, 17-22% also pass after the real fix, arxiv 2406.12952), so a repro must also be run on the base commit and must pass after the fix.
+
+Proposed design: a finding blocks only with a failing test that forge runs on the branch and on the base (regression: back to the coder; fails on both: follow-up bead; new behaviour: a model of another family checks only that the test asserts something the spec says). The test goes to the coder and into the gate, and round 2 passes when it passes. What a test cannot reach (races, timing, hardware) goes to an opinion panel of different families where any "blocks" with a cited code path blocks. A question to the human shows the test and records the answer before any recommendation.
+
+Proposed test on unseen beads: planted defects in merged sandbox tickets with a held-out test as proof, each paired with the same claim on the clean diff, plus real fixed defects from the history. A first slice of 20 pairs is estimated at $8-10; the full protocol at $50-100.
+
