@@ -32,10 +32,13 @@ from forge.ratelimit import Limits, format_wait, provider_of
 from forge.records import read_json
 
 TIERED_ROLES = ("coder", "reviewer")
-SINGLE_ROLES = ("judge", "planner", "classifier", "integration")
+SINGLE_ROLES = ("judge", "planner", "classifier", "integration", "tester")
 LOCAL_RECHECK = 60.0  # seconds a local health result is trusted
-BALANCED_ROLES = ("coder", "reviewer", "judge", "integration")
-CHECK_ROLES = ("reviewer", "judge", "integration")
+BALANCED_ROLES = ("coder", "reviewer", "judge", "integration", "tester")
+# A job that is given a provider to avoid stays off it while another has room:
+# the check of a bead (not the coder's provider), and the coder of a bead whose
+# tests another provider wrote.
+CROSSED_ROLES = ("reviewer", "judge", "integration", "coder")
 
 
 @dataclass(frozen=True)
@@ -199,7 +202,7 @@ class Router:
         home = provider_of(wanted.engine)
         if role not in BALANCED_ROLES or home not in plan.providers:
             return None  # the local model and Fireworks stay where the table puts them
-        avoid = avoid if plan.cross_check and role in CHECK_ROLES else ""
+        avoid = avoid if plan.cross_check and role in CROSSED_ROLES else ""
         if not plan.balance and not avoid:
             return None
         usable: list[tuple[float, Route, str]] = []
@@ -224,8 +227,9 @@ class Router:
         room, route, provider = best
         if provider == home:
             return None
+        wrote = "the tests" if role == "coder" else "the code"
         why = (
-            f"{avoid} wrote the code, so the {role} runs elsewhere"
+            f"{avoid} wrote {wrote}, so the {role} runs elsewhere"
             if avoid == home
             else f"{provider} has the most room left"
         )

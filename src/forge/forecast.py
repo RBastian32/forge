@@ -39,6 +39,10 @@ DEFAULTS: dict[tuple[str, str], tuple[float, float, float]] = {
     ("trivial", "classifier"): (0.02, 3, 30),
     ("standard", "classifier"): (0.03, 3, 30),
     ("hard", "classifier"): (0.05, 4, 40),
+    # The tester writes a bead's tests before the coder starts.
+    ("trivial", "tester"): (0.10, 8, 120),
+    ("standard", "tester"): (0.25, 12, 240),
+    ("hard", "tester"): (0.50, 16, 400),
 }
 
 DEFAULT_ROUNDS = 1.3

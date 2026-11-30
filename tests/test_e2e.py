@@ -88,6 +88,7 @@ wake_check = "1s"
 
 [tests]
 first = "off"
+tester = []
 
 [spec]
 check = "off"

@@ -45,7 +45,8 @@ def test_every_rule_uses_known_states_and_roles() -> None:
     for rule in RULES:
         assert set(rule.sources) <= known, rule
         assert rule.target in known or rule.target == "PASS", rule
-        assert set(rule.roles) <= {"coder", "reviewer", "judge", "planner", "human", "forge"}, rule
+        roles = {"coder", "reviewer", "judge", "planner", "tester", "human", "forge"}
+        assert set(rule.roles) <= roles, rule
     assert set(WAITING_ON) == known
 
 

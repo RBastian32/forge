@@ -49,6 +49,7 @@ coder = 2
 # only what they are about.
 [tests]
 first = "off"
+tester = []
 
 [spec]
 check = "off"

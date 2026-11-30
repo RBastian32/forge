@@ -24,6 +24,7 @@ ROLE_FILES = {
     "judge": "judge.md",
     "classifier": "classifier.md",
     "planner": "planner.md",
+    "tester": "tester.md",
 }
 NOTES_TAIL = 8
 MAX_PROMPT_BYTES = 6 * 1024  # each role prompt stays under this; a test checks it
@@ -51,6 +52,7 @@ def role_prompt(role: str) -> str:
 def _fill(text: str, project: Project, bead: Bead, base: str) -> str:
     cfg = project.cfg
     for key, value in {
+        "{tester}": cfg.agents.tester,
         "{coder}": cfg.agents.coder,
         "{reviewer}": cfg.agents.reviewer,
         "{human}": cfg.project.human,
@@ -173,6 +175,7 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
             str(tail)[-1500:],
             "```",
         ]
+    lines += _tests_first(project, bead)
     lines += ["", "## The bead", "", bead.spec()]
     notes = _recent_notes(bead)
     if notes:
@@ -391,6 +394,42 @@ def planner_brief(project: Project, bead: Bead, ctx: Context) -> str:
     return "\n".join(lines)
 
 
+def tester_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    lines = _header(project, bead, ctx)
+    lines += [
+        "",
+        "## What to do now",
+        "",
+        "No code for this bead exists yet. Write the tests that say when it is done, commit "
+        "them on this branch, and stop. The coder comes after you and may not change them.",
+    ]
+    lines += _context(project, bead, ctx)
+    lines += ["", "## The bead", "", bead.spec()]
+    return "\n".join(lines)
+
+
+def _tests_first(project: Project, bead: Bead) -> list[str]:
+    """For the coder: the tests another session wrote before any code."""
+    saved = project.store.bead_state(bead.id)
+    files = saved.get("tester_files") or {}
+    if not files:
+        return []
+    listed = "\n".join(f"- `{path}`" for path in sorted(files))
+    return [
+        "",
+        "## Tests written before your work",
+        "",
+        f"{project.cfg.agents.tester} wrote these tests from the acceptance criteria before "
+        "any code existed. They are the definition of done: read them first, build what they "
+        "expect (the interface they assume is stated at the top of each file), and make them "
+        "pass. You may add tests of your own. You may not change or delete these files: "
+        "`forge handoff` refuses a branch on which they differ. If one of them contradicts the "
+        'spec, do not work around it: run `forge park "<which test, and why it is wrong>"`.',
+        "",
+        listed,
+    ]
+
+
 def classifier_brief(project: Project, bead: Bead, ctx: Context) -> str:
     return "\n".join(["# Bead to classify", "", f"`{bead.id}`", "", bead.spec()])
 
@@ -405,6 +444,7 @@ def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str
         "judge": judge_brief,
         "classifier": classifier_brief,
         "planner": planner_brief,
+        "tester": tester_brief,
     }[ctx.role]
     parts = [maker(project, bead, ctx)]
     if extra:

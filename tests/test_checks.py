@@ -114,14 +114,14 @@ def test_a_flaky_failure_on_the_base_never_files_broken_main(
 # ---- tests first -------------------------------------------------------------------------
 
 TESTS_FIRST = (
-    '\n[tests]\nfirst = "{mode}"\npatterns = ["*.check.sh"]\n'
+    '\n[tests]\nfirst = "{mode}"\ntester = []\npatterns = ["*.check.sh"]\n'
     "command = \"sh -c 'for f in {{files}}; do sh $f || exit 1; done'\"\n"
 )
 
 
 def first_tests_harness(repo: Path, engines: FakeEngines, mode: str) -> Harness:
     return harness_with(
-        repo, engines, TESTS_FIRST.format(mode=mode), ('[tests]\nfirst = "off"\n', "")
+        repo, engines, TESTS_FIRST.format(mode=mode), ('[tests]\nfirst = "off"\ntester = []\n', "")
     )
 
 

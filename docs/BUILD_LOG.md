@@ -396,3 +396,21 @@ Estimated spend of this test: $6.78 on Claude; Codex and Gemini ran on their pla
 
 `src/forge/repro.py` (DECISIONS D65). The reviewer attaches a new test file to a P0. forge runs it on the reviewed commit and on the base: passes on the base and fails here, the finding blocks with no judge; fails on both, a follow-up bead; cannot run on the base, the judge rules with the proof attached; no test or a test that does not fail, listed and not blocking (`UNTESTABLE:` still reaches the judge). The coder gets the test with the finding. From round 2 forge runs its own kept copy, so an edited test does not count, and when the kept tests pass the round ends with no reviewer session. 12 end-to-end tests on fake engines; no real bead has gone through it yet.
 
+## Real work, the scheduler and the tester (2026-11-30)
+
+The user's direction: the app is for them and family first, it merges on its own and stops only for questions, the aim is the most work done before any limit is hit, and the interface can start soon.
+
+### A real six-bead run
+
+`~/projects/gradebook-trial`: a grade calculator (course file, weighted grade, drop-lowest, a what-if solver on the hard tier, a version constant on the local model, a command line), six beads with dependencies, two coder slots. Details in DECISIONS D72. In short: all six merged, 121 tests pass, about $2.55 estimated on Claude for 21 sessions. forge stopped for one question, and it was a good one (my spec named an example file it did not contain). Three bugs in forge were found and fixed.
+
+Of the two findings the reviewer proved on standard beads, one was a real defect (NaN weights slipping past validation) and one was an absurd input (scores of 1e308) that the reviewer called unrealistic and the judge still blocked. A test proves a finding is real; it does not say the finding is worth fixing. That call is still a judgement, and it depends on what the spec says is supported.
+
+### Built
+
+- **Usage scheduler** (`[schedule]`, DECISIONS D68): each coder, reviewer, judge or tester job goes to the provider with the most room left for the time its windows still run; a check never runs on the provider that wrote the code, and the coder not on the one that wrote the tests, while another has room.
+- **Tester role** (`[tests] tester`, DECISIONS D70): tests are written first by another session; the coder may not change them.
+- **Promotion from the second failed round**, Codex reviews as a plain exec, neutral shipped precedents (D71).
+
+Not yet shown by a real run when this was written: the tester role (fake-engine tests only).
+

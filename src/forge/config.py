@@ -24,7 +24,7 @@ EngineName = Literal["claude", "claude-local", "fw", "codex", "agy"]
 ENGINES: tuple[str, ...] = ("claude", "claude-local", "fw", "codex", "agy")
 Effort = Literal["", "low", "medium", "high", "xhigh", "max"]
 ReviewMode = Literal["gate", "quick", "standard", "full"]
-ROLES: tuple[str, ...] = ("coder", "reviewer", "judge", "planner", "classifier")
+ROLES: tuple[str, ...] = ("coder", "reviewer", "judge", "planner", "classifier", "tester")
 
 
 class ConfigError(Exception):
@@ -115,6 +115,10 @@ class Routing:
     classifier: Route = field(
         default_factory=lambda: Route(engine="claude", model="claude-haiku-5-5", effort="low")
     )
+    # Writes a bead's tests before the coder starts ([tests] tester).
+    tester: Route = field(
+        default_factory=lambda: Route(engine="claude", model="claude-sonnet-5-5", effort="medium")
+    )
     integration: Route = field(
         default_factory=lambda: Route(
             engine="claude", model="claude-opus-5-5", effort="high", mode="full"
@@ -148,6 +152,7 @@ class Agents:
     reviewer: str = "Alice"
     judge: str = "Judge"
     planner: str = "Planner"
+    tester: str = "Tess"
 
 
 @dataclass(frozen=True)
@@ -199,6 +204,7 @@ class Tools:
     reviewer: list[str] = field(default_factory=lambda: ["Bash", "Read", "Write", "Glob", "Grep"])
     judge: list[str] = field(default_factory=list)
     classifier: list[str] = field(default_factory=list)
+    tester: list[str] = field(default_factory=_edit_tools)
 
     def role(self, name: str) -> list[str]:
         """The tools of a role; a role this table does not know gets the coder's."""
@@ -219,6 +225,7 @@ class Budgets:
     judge: Budget = field(default_factory=lambda: Budget(max_turns=15, max_usd=1.5))
     planner: Budget = field(default_factory=lambda: Budget(max_turns=60, max_usd=8.0))
     classifier: Budget = field(default_factory=lambda: Budget(max_turns=3, max_usd=0.05))
+    tester: Budget = field(default_factory=lambda: Budget(max_turns=40, max_usd=3.0))
 
     def role(self, role: str) -> Budget:
         return typing.cast(Budget, getattr(self, role))
@@ -364,6 +371,10 @@ class FirstTests:
     base commit (and pass on the branch, which the gate shows)."""
 
     first: Literal["off", "warn", "require"] = "warn"
+    # The tiers whose beads get their tests written first, by a tester session
+    # on another provider than the coder's when one has room. The coder then
+    # makes those tests pass and may not change them. [] turns it off.
+    tester: list[str] = field(default_factory=lambda: ["standard", "hard"])
     patterns: list[str] = field(
         default_factory=lambda: ["test_*.py", "*_test.py", "tests/*", "test/*"]
     )

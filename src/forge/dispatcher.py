@@ -36,6 +36,7 @@ from forge import (
     ratelimit,
     review,
     sandbox,
+    testsfirst,
 )
 from forge import remote as remote_mod
 from forge.api import Project
@@ -926,9 +927,11 @@ class Dispatcher:
                 if bead.tier is None and not self.store.bead_state(bead.id).get("classified"):
                     # No tier yet: a cheap session suggests one before any coding.
                     return Job("classify", "classifier", bead, tier)
-                return Job("code", "coder", bead, tier)
+                return self.first_job(bead, tier)
             return None
-        if state in ("coding", "returned", "rebase") and role == "coder":
+        if state == "coding" and role == "coder":
+            return self.first_job(bead, tier)
+        if state in ("returned", "rebase") and role == "coder":
             return Job("code", "coder", bead, tier)
         if state == "review" and role == "reviewer":
             return Job("review", "reviewer", bead, tier)
@@ -936,8 +939,23 @@ class Dispatcher:
             return Job("judge", "judge", bead, tier)
         return None
 
+    def first_job(self, bead: Bead, tier: str) -> Job:
+        """A bead that is about to be coded: on the tiers that ask for it, a
+        tester writes its tests first, once, before any coder session."""
+        saved = self.store.bead_state(bead.id)
+        wanted = (
+            tier in self.cfg.tests.tester
+            and not saved.get("tests_by")
+            and not saved.get("coder_provider")  # work that was under way stays as it is
+            and not bead.is_epic
+            and LABEL_PLANNED not in bead.labels  # a planned piece has contract tests
+        )
+        if wanted:
+            return Job("test", "tester", bead, tier)
+        return Job("code", "coder", bead, tier)
+
     def free_slot(self, job: Job) -> str | None:
-        if job.kind in ("code", "plan"):
+        if job.kind in ("code", "plan", "test"):
             names = [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
             free = [n for n in names if n not in self.running]
             previous = self.store.bead_state(job.bead.id).get("slot")
@@ -993,10 +1011,15 @@ class Dispatcher:
         return started
 
     def coded_on(self, job: Job) -> str:
-        """The provider that wrote the code a review or judge job checks."""
-        if job.kind not in ("review", "judge"):
-            return ""
-        return str(self.store.bead_state(job.bead.id).get("coder_provider") or "")
+        """The provider a job should stay off: for a review or a ruling, the
+        one that wrote the code; for the coder, the one that wrote the tests."""
+        saved = self.store.bead_state(job.bead.id)
+        if job.kind in ("review", "judge"):
+            return str(saved.get("coder_provider") or "")
+        if job.kind == "code":
+            by = str(saved.get("tests_by") or "")
+            return "" if by == "none" else by
+        return ""
 
     def over_budget(self, job: Job, choice: Choice) -> bool:
         """The spend caps (per bead, per day, per account; shared by every
@@ -1099,7 +1122,7 @@ class Dispatcher:
             choice = self.router.choose(job.route_role or job.role, job.tier)
             names = (
                 [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
-                if job.kind in ("code", "plan")
+                if job.kind in ("code", "plan", "test")
                 else ["review" if job.kind in ("review", "judge") else "aux"]
             )
             free = [n for n in names if n not in taken]
@@ -1370,6 +1393,11 @@ class Dispatcher:
     def prepare(self, job: Job) -> brief.Context:
         if job.kind == "code":
             return self.prepare_code(job)
+        if job.kind == "test":
+            # The tester works where the coder will: on the bead's own branch.
+            ctx = self.prepare_code(job)
+            ctx.role = "tester"
+            return ctx
         if job.kind == "plan":
             return self.prepare_plan(job)
         if job.kind == "classify":
@@ -1612,6 +1640,57 @@ class Dispatcher:
             self.after_classify(job, result, bead, limited=limit is not None)
         elif job.kind == "plan":
             self.after_plan(job, result, bead, limited=limit is not None)
+        elif job.kind == "test":
+            self.after_test(job, result, bead, limited=limit is not None)
+
+    def after_test(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        """Record the tests the tester committed; the coder may not change them."""
+        if state_of(bead) != "coding":
+            self.log(f"moved    {bead.id}: coding -> {state_of(bead)}")  # the tester parked it
+            return
+        store, cfg = self.store, self.cfg
+        saved = store.bead_state(bead.id)
+        provider = provider_of(job.route.engine)
+        files: dict[str, str] = {}
+        head = ""
+        if job.worktree is not None:
+            base = actions.base_of(self.project, bead)
+            try:
+                head = gitops.head(job.worktree)
+                names = gitops.out(
+                    job.worktree, "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD"
+                ).splitlines()
+            except gitops.GitError:
+                names = []
+            for name in names:
+                if testsfirst.is_test(name, cfg.tests.patterns):
+                    blob = actions.blob_of(job.worktree, name)
+                    if blob:
+                        files[name] = blob
+        if files:
+            store.set_bead_state(
+                bead.id, tests_by=provider, tester_files=files, tests_commit=head, tester_tries=0
+            )
+            store.event("tests_written", bead=bead.id, by=provider, files=sorted(files))
+            with contextlib.suppress(TrackerError):
+                self.tracker.update(
+                    bead.id,
+                    Update(
+                        note=f"{cfg.agents.tester} wrote {len(files)} test file(s) before any "
+                        "code: " + ", ".join(sorted(files)[:6])
+                    ),
+                )
+            self.log(f"tests    {bead.id}: {len(files)} test file(s) written first ({provider})")
+            return
+        if limited:
+            return  # a usage limit, not a tester without tests: try again later
+        tries = int(saved.get("tester_tries", 0)) + 1
+        if tries >= 2:
+            # Twice without a test file: the coder starts without them.
+            store.set_bead_state(bead.id, tests_by="none", tester_tries=0)
+            self.log(f"tests    {bead.id}: the tester wrote no tests; the coder starts without")
+        else:
+            store.set_bead_state(bead.id, tester_tries=tries)
 
     def after_plan(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         if state_of(bead) != "planning":

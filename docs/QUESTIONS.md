@@ -90,3 +90,15 @@ You said the aim is to get the most work done before any limit is hit. With `[sc
 
 **Assumed:** that a Sonnet-tier job may be coded by Codex or Gemini, and the other way round, is acceptable. The run log says each time it happens (`balance`); you are not notified. **If not:** `balance = false` goes back to the routing table and its fallbacks; `cross_check = false` lets a provider review its own code; `providers = ["claude", "codex"]` leaves one out; `forge route set coder sonnet` pins a role.
 
+## 15. Standard and hard beads get their tests written first
+
+A tester session writes the tests for each acceptance criterion before any code, on another provider than the coder's when one has room; the coder may not change them (DECISIONS D70).
+
+**Assumed:** `[tests] tester = ["standard", "hard"]`. **The cost:** one more session per bead (about $0.10 on Sonnet), and a bead whose spec is too vague to test is parked with a question before any code is written. **If not:** `tester = []` turns it off; `tester = ["hard"]` keeps it for hard beads only.
+
+## 16. A tier is promoted from the second failed round
+
+The brief says a failed review round moves a bead up a tier. In the first real run that sent two one-finding fixes, each with the failing test in hand, to Opus at high effort. Now a standard or hard bead moves up after its second failed round; a trivial bead (the local model) still moves up after the first.
+
+**Assumed:** `[review] promote_after = 2`. **If not:** `promote_after = 1` is the brief's rule.
+

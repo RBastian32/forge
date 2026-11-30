@@ -100,6 +100,21 @@ def transition(
     return planned
 
 
+# ---- tests written first -------------------------------------------------------
+
+
+def blob_of(cwd: Path, path: str, ref: str = "HEAD") -> str:
+    """The git blob id of ``path`` at ``ref`` ("" when it is not there)."""
+    proc = gitops.git(cwd, "rev-parse", "--verify", "--quiet", f"{ref}:{path}", check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def changed_tester_files(project: Project, bead_id: str, cwd: Path) -> list[str]:
+    """The tests the tester wrote that the branch no longer holds unchanged."""
+    files = project.store.bead_state(bead_id).get("tester_files") or {}
+    return sorted(path for path, blob in files.items() if blob_of(cwd, path) != blob)
+
+
 # ---- promotion ---------------------------------------------------------------
 
 
@@ -188,6 +203,16 @@ def handoff(
     if dirty:
         listed = ", ".join(dirty[:8])
         return Result.fail(f"Commit your work first. Uncommitted changes: {listed}", 2)
+    changed = changed_tester_files(project, bead_id, cwd)
+    if changed:
+        origin = str(store.bead_state(bead_id).get("tests_commit") or "")
+        restore = f" Restore them with: git checkout {origin[:12]} -- {' '.join(changed[:6])}."
+        return Result.fail(
+            "These tests were written before your work and may not be changed or deleted: "
+            f"{', '.join(changed[:8])}.{restore if origin else ''} If one of them contradicts "
+            'the spec, run: forge park "<which test, and why it is wrong>"',
+            2,
+        )
     if gitops.commits_ahead(cwd, base) == 0:
         return Result.fail(
             f"{branch} has no commits beyond {base}, so there is nothing to hand off. "

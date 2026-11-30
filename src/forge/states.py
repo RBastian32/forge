@@ -59,7 +59,7 @@ WAITING_ON: dict[str, str] = {
     "done": "nobody",
 }
 
-AGENT_ROLES = frozenset({"coder", "reviewer", "judge", "planner"})
+AGENT_ROLES = frozenset({"coder", "reviewer", "judge", "planner", "tester"})
 FORGE = "forge"  # the dispatcher and other code acting on its own
 HUMAN = "human"
 
@@ -130,6 +130,7 @@ RULES: tuple[Rule, ...] = (
         )
         for role, sources in (
             ("coder", ("coding", "returned", "rebase", NEW)),
+            ("tester", ("coding",)),  # a spec too unclear to write tests from
             ("reviewer", ("review", "rebased", "merge-wait", "merge")),
             ("judge", ("judge",)),
             ("planner", ("planning", "planned", "plan-review")),

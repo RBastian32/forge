@@ -15,6 +15,11 @@ from forge.gate import GateResult, run_gate
 DETAIL_CHARS = 1500
 
 
+def is_test(path: str, patterns: Sequence[str]) -> bool:
+    """True when ``path`` is a test file by the project's patterns."""
+    return _matches(path, patterns)
+
+
 def _matches(path: str, patterns: Sequence[str]) -> bool:
     name = path.rsplit("/", 1)[-1]
     for pat in patterns:

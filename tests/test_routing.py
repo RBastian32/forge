@@ -223,8 +223,12 @@ def test_the_check_stays_off_the_provider_that_wrote_the_code(tmp_path: Path) ->
     assert review.route is not None and review.route.engine == "codex"
     assert "claude wrote the code" in review.note
     assert r.choose("judge", "standard", avoid="claude").route.engine == "codex"  # type: ignore[union-attr]
-    # the coder itself is not a check, and with no other provider usable the check still runs
-    assert r.choose("coder", "standard", avoid="claude").source == "config"
+    # the coder of a bead whose tests Claude wrote stays off Claude in the same way
+    coder = r.choose("coder", "standard", avoid="claude")
+    assert coder.route is not None and coder.route.engine == "codex"
+    assert "claude wrote the tests" in coder.note
+    assert r.choose("coder", "standard").source == "config"  # nothing to stay off
+    # with no other provider usable the check still runs
     alone = balancing(tmp_path, room, hot={"codex", "agy"})
     assert alone.choose("reviewer", "standard", avoid="claude").route.engine == "claude"  # type: ignore[union-attr]
     # the rule alone, with balancing off
