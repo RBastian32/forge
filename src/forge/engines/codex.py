@@ -66,7 +66,7 @@ class CodexEngine:
         if spec.route.effort:
             argv += ["-c", f"model_reasoning_effort={spec.route.effort}"]
         if settings.sandbox == "on":
-            roots = [str(p) for p in sandbox.write_roots(cfg, spec.cwd)]
+            roots = [str(p) for p in sandbox.codex_write_roots(cfg, spec.cwd)]
             argv += [
                 "--sandbox",
                 "workspace-write",

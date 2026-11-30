@@ -55,6 +55,30 @@ def write_roots(cfg: Config, cwd: Path) -> list[Path]:
     return seen
 
 
+def codex_write_roots(cfg: Config, cwd: Path) -> list[Path]:
+    """The writable directories for a Codex session.
+
+    Codex's sandbox refuses a writable root that is itself a ``.git`` folder
+    (seen on a real run: a Codex coder wrote the code and could not commit it,
+    "Unable to create .../index.lock: Operation not permitted"). It accepts the
+    folders inside it, so the shared git directory is given as the parts a
+    commit writes: the worktree's own git folder, the objects, the refs and
+    the logs.
+    """
+    roots = write_roots(cfg, cwd)
+    if not gitops.is_repo(cwd):
+        return roots
+    common = gitops.common_dir(cwd)
+    own = Path(gitops.out(cwd, "rev-parse", "--absolute-git-dir"))
+    parts = [own, common / "objects", common / "refs", common / "logs"]
+    out: list[Path] = []
+    for root in roots:
+        for item in parts if root == common else [root]:
+            if item not in out:
+                out.append(item)
+    return out
+
+
 def claude_settings(cfg: Config, cwd: Path, *, sandbox: bool = True) -> dict[str, Any]:
     """The settings passed to a Claude Code session with ``--settings``."""
     primary_toml = cfg.primary / "forge.toml"

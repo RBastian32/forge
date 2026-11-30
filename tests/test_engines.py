@@ -339,6 +339,13 @@ def test_codex_command_line(cfg: Config, worktree: Path, tmp_path: Path) -> None
     assert argv[argv.index("--sandbox") + 1] == "workspace-write"
     roots = next(a for a in argv if a.startswith("sandbox_workspace_write.writable_roots="))
     assert str(cfg.primary / ".beads") in roots
+    # Codex refuses a root that is a .git folder itself: it gets the parts a commit writes
+    git_dir = (cfg.primary / ".git").resolve()
+    listed = json.loads(roots.split("=", 1)[1])
+    assert str(git_dir) not in listed
+    for part in ("objects", "refs", "logs"):
+        assert str(git_dir / part) in listed
+    assert any(item.startswith(str(git_dir / "worktrees")) for item in listed)  # its own index
     assert "--dangerously-bypass-approvals-and-sandbox" not in argv
     assert Path(argv[argv.index("--output-schema") + 1]).read_text() == '{"type": "object"}'
     assert argv[-1] == "DO THE WORK"

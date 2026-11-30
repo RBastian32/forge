@@ -172,6 +172,8 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D75. A decision by the human unlocks the tests written first.** When the coder parks a bead because a tester's test contradicts the spec, the human's answer goes to the coder, who must then be able to change that test. On a "fix" decision the guard on that bead's tester files is lifted and the brief says the decision comes first.
 
+**D76. A Codex session gets the parts of the git folder a commit writes.** The first Codex coder on a real bead wrote the code, passed the tests and could not commit: Codex's sandbox refuses a writable root that is itself a `.git` folder ("Unable to create .../index.lock: Operation not permitted"). The old loop ran Codex with no sandbox at all. forge keeps the sandbox and lists the worktree's own git folder and the shared `objects`, `refs` and `logs` instead. Checked with `codex sandbox` (no model) and then with a real bead that Codex coded, committed and handed off.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.
