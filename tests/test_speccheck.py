@@ -71,6 +71,15 @@ def test_missing_scope_alone_explains_and_gives_an_example() -> None:
     assert "For example" in text
 
 
+def test_a_trivial_bead_needs_no_scope_statement() -> None:
+    # "Add a VERSION constant" has no range of inputs to name.
+    trivial = bead(description="Add a constant.", design="", labels=["tier:trivial"])
+    assert check(trivial).ok
+    assert not check(bead(description="Add a constant.", design="", labels=["tier:hard"])).ok
+    # the other rules still apply to it
+    assert not check(bead(description="Add a constant.", acceptance="", labels=["tier:trivial"])).ok
+
+
 def test_all_problems_together() -> None:
     report = check(bead(description="", acceptance="", labels=[]))
     assert not report.ok

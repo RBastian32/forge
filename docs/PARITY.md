@@ -2,7 +2,7 @@
 
 Every feature of loop-engineering, and where it is in forge. The table was made from `docs/evidence/feature-inventory.md`, the 36 test files in `loop/tests` (plus their shared helper), every `LOOP_*` switch of `run.sh`, every `swap.py` command, `watch.py`'s modes and `queue.sh`. It was checked against loop-engineering at `eaa45d2` (the commit the brief names) and against `5b450a1`, which arrived on the Mac during the build and adds `LOOP_CONFIG_FILE`, a config reload before every session and a `swap.py` that writes `loop.toml`.
 
-How to read it: the first column is what loop-engineering does; the second is what forge does instead; the third is the test file or the command that shows it. "Kept" means the same ability, even where the mechanism changed. Two abilities are **not kept** and one default is different; each says why here and is listed in `docs/QUESTIONS.md` for a decision.
+How to read it: the first column is what loop-engineering does; the second is what forge does instead; the third is the test file or the command that shows it. "Kept" means the same ability, even where the mechanism changed. Two abilities are **not kept** and two defaults are different; each says why here and is listed in `docs/QUESTIONS.md` for a decision.
 
 `tests/test_parity.py` fails if a row has no forge equivalent or no proof, if a proof names a test file or a command that does not exist, or if one of the old switches, commands, flags or test files is missing from this page.
 
@@ -182,6 +182,7 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | `ralph-auto`: a local bead moves to Sonnet at review round 2 | A failed round promotes the tier, so the next session runs on the next model up | `tests/test_dispatcher.py` |
 | `ralph-auto` restarts the loop to change the model, waiting for a session to end | Each job is routed on its own; nothing is restarted | `tests/test_dispatcher.py` |
 | If the PC is off, local beads wait; it never falls back to Claude | `[local] fallback = "wait"` does that. **The default is different** (`"cloud"`): see QUESTIONS.md, question 2 | `tests/test_routing.py` |
+| A Claude session sees every MCP server and claude.ai connector of your account (Google Drive and the like) | `[sandbox] mcp = true` does that. **The default is different** (off): see QUESTIONS.md, question 10 | `tests/test_engines.py` |
 | `~/.ralph-local-enabled` must exist before the local model is used | **Not kept.** The routing table says which tier uses the local model; change `[routing.trivial.coder]` to opt out. See QUESTIONS.md, question 2 | `docs/QUESTIONS.md` |
 | `qwen3-coder:30b` as the fast local model (`ralph local fast`) | `[local] model`, or `forge route set coder.trivial claude-local:qwen3-coder:30b` | `tests/test_routes.py` |
 

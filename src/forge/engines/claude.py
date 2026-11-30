@@ -18,8 +18,17 @@ from forge.engines.base import Launch, SessionSpec, extract_json
 from forge.events import Event, RateInfo, Totals, short
 from forge.ratelimit import rate_from_text
 
-# A scheduled wakeup keeps `claude -p` alive after its final result.
-DISALLOWED_TOOLS = ("ScheduleWakeup", "CronCreate")
+# A scheduled wakeup keeps `claude -p` alive after its final result. The rest
+# reach outside the worktree in ways the sandbox does not cover: other
+# sessions, cloud agents, the user's phone and their design files.
+DISALLOWED_TOOLS = (
+    "ScheduleWakeup",
+    "CronCreate",
+    "RemoteTrigger",
+    "SendMessage",
+    "PushNotification",
+    "DesignSync",
+)
 DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
@@ -79,6 +88,10 @@ class ClaudeEngine:
         # confinement comes from the sandbox and deny rules in the settings.
         argv += ["--permission-mode", "bypassPermissions"]
         argv += ["--disallowedTools", *DISALLOWED_TOOLS]
+        if not cfg.sandbox.mcp:
+            # No MCP servers and no claude.ai connectors: with permissions
+            # bypassed, a session could otherwise act on the user's Drive.
+            argv += ["--strict-mcp-config"]
         argv += ["--verbose", "--output-format", "stream-json"]
         if spec.max_turns:
             argv += ["--max-turns", str(spec.max_turns)]

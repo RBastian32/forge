@@ -23,6 +23,9 @@ from forge.setup import interactive, update
 Run = Callable[..., Any]
 EXTRA_IGNORE = (".venv/", "__pycache__/")
 RUFF_CONFIG = '\n[tool.ruff.lint]\nselect = ["E", "F", "I"]\n'
+# A bare uv project installs no package, so tests could not import a module at
+# the project root; the first real coder session had to add this itself.
+PYTEST_CONFIG = '\n[tool.pytest.ini_options]\npythonpath = ["."]\n'
 SMOKE_TEST = (
     '"""A first test, so that the gate has something to run."""\n\n\n'
     "def test_smoke() -> None:\n    assert True\n"
@@ -233,6 +236,7 @@ def _apply(
     # uv, ruff, pytest
     if use_uv:
         py = directory / "pyproject.toml"
+        new_project = not py.exists()
         if py.exists():
             steps.add("uv", "skipped", "pyproject.toml exists")
         else:
@@ -254,6 +258,10 @@ def _apply(
             steps.add("ruff config", "done", "lint rules E, F, I")
         else:
             steps.add("ruff config", "skipped")
+        body = py.read_text() if py.exists() else ""
+        if new_project and py.exists() and "[tool.pytest" not in body:
+            py.write_text(body.rstrip("\n") + "\n" + PYTEST_CONFIG)
+            steps.add("pytest config", "done", "tests can import modules at the project root")
         tests = directory / "tests"
         if any(tests.glob("test_*.py")) or any(tests.glob("*_test.py")):
             steps.add("smoke test", "skipped", "the project has tests")

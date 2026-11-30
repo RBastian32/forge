@@ -6,7 +6,7 @@ Design questions that came up while you were away. Each has the answer I assumed
 
 Milestone 9 asks for a spec check before a bead can be assigned: numbered acceptance criteria, a tier and the supported ranges. `bd update --assignee` cannot be stopped by forge, so the check sits in two places: `forge assign <bead>` refuses, and the dispatcher does not start a new bead that fails the check; it parks it with what is missing and tells you.
 
-**Assumed:** `[spec] check = "require"`. A missing tier does not fail the check on its own, because the classifier suggests one.
+**Assumed:** `[spec] check = "require"`. A missing tier does not fail the check on its own, because the classifier suggests one. A `tier:trivial` bead does not need a supported range (the first real run parked "Add a VERSION constant" for lacking one, which helps nobody); it still needs a description and numbered criteria.
 
 **The cost:** beads that were assigned the old way with a loose spec will be parked once, with the list of what to add. Beads already in progress are not checked. If that is too strict for a project, set `[spec] check = "warn"` (the bead runs and carries a note) or `"off"`.
 
@@ -59,3 +59,9 @@ A session whose cost is unknown (Codex and agy report no price, and forge has no
 ## 9. One thing I could not decide from here: the `flash` shortcut
 
 The feature inventory lists `flash` among `swap.py`'s shortcuts, but the `swap.py` on the Mac has none, and I do not know the agy model id it should mean. `forge route set` has `gemini` (agy's default model) and accepts `agy:<model>@<effort>` for anything else. Tell me the model id if you want the shortcut.
+
+## 10. Sessions do not get your MCP connectors
+
+Found in the first real run (2026-11-29): a Claude Code session started by forge listed the claude.ai connectors of your account among its tools (Google Drive, Docs, Sheets, Slides), and the tools that message other sessions, start cloud agents and send phone notifications. Permissions are bypassed in a session and the sandbox confines only the shell, so a session (or text it read in a file) could have acted on your Drive. The old loop had the same opening.
+
+**Assumed:** off. forge starts Claude Code with `--strict-mcp-config`, so a session has no MCP server and no connector, and it refuses `RemoteTrigger`, `SendMessage`, `PushNotification` and `DesignSync`. Web search stays. **If not:** set `mcp = true` under `[sandbox]` in `forge.toml`; then sessions see every MCP server your account has.

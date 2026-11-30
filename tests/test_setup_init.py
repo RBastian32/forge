@@ -44,6 +44,8 @@ def test_a_fresh_directory_ends_fully_set_up(tools: Path, tmp_path: Path) -> Non
     assert (root / ".git").exists() and (root / ".beads").is_dir()
     assert (root / "tests" / "test_smoke.py").exists()
     assert "[tool.ruff.lint]" in (root / "pyproject.toml").read_text()
+    # tests can import a module at the project root (a bare uv project has no package)
+    assert 'pythonpath = ["."]' in (root / "pyproject.toml").read_text()
     for name in ("CLAUDE.md", "AGENTS.md"):
         assert ix.is_current(root / name, cfg)
     gitignore = (root / ".gitignore").read_text()
@@ -186,6 +188,8 @@ def test_an_existing_project_keeps_its_files_and_history(tools: Path, tmp_path: 
     assert steps["uv"] == "skipped" and steps["dev tools"] == "skipped"
     assert steps["smoke test"] == "skipped" and steps["commit"] == "done"
     assert not (root / "tests" / "test_smoke.py").exists()
+    assert "pytest config" not in steps  # an existing project keeps its own layout
+    assert "pythonpath" not in (root / "pyproject.toml").read_text()
     # one commit with what init wrote; the person's own uncommitted file is not in it
     assert commits(root) == 2
     assert git(root, "log", "-1", "--format=%s") == "Set up forge"

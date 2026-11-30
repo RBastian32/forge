@@ -174,6 +174,8 @@ def test_claude_command_line(cfg: Config, worktree: Path, tmp_path: Path) -> Non
     assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
     i = argv.index("--disallowedTools")
     assert argv[i + 1 : i + 3] == ["ScheduleWakeup", "CronCreate"]
+    assert {"RemoteTrigger", "SendMessage", "PushNotification"} <= set(argv[i + 1 : i + 7])
+    assert "--strict-mcp-config" in argv  # no connectors unless the project asks
     assert argv[argv.index("--output-format") + 1] == "stream-json" and "--verbose" in argv
     assert argv[argv.index("--max-turns") + 1] == "80"
     assert argv[argv.index("--max-budget-usd") + 1] == "6"
@@ -213,6 +215,20 @@ def test_sandbox_can_be_turned_off_per_engine(repo: Path, worktree: Path, tmp_pa
     settings = json.loads(Path(launch.argv[launch.argv.index("--settings") + 1]).read_text())
     assert "sandbox" not in settings
     assert settings["permissions"]["deny"]  # the deny rules stay
+
+
+def test_mcp_servers_reach_a_session_only_when_asked(
+    repo: Path, worktree: Path, tmp_path: Path
+) -> None:
+    from forge import config as config_mod
+
+    text = (repo / "forge.toml").read_text()
+    assert "[sandbox]\n" in text
+    (repo / "forge.toml").write_text(text.replace("[sandbox]\n", "[sandbox]\nmcp = true\n"))
+    cfg = config_mod.load(repo / "forge.toml")
+    assert cfg.sandbox.mcp is True
+    launch = engines.get("claude").launch(spec(cfg, worktree, tmp_path, Route()))
+    assert "--strict-mcp-config" not in launch.argv
 
 
 def test_local_engine_uses_the_ai_study_recipe(cfg: Config, worktree: Path, tmp_path: Path) -> None:

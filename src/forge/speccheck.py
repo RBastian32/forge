@@ -53,7 +53,9 @@ def check(bead: Bead, *, require_tier: bool = True) -> SpecReport:
                 "tier:hard with `bd update <id> --add-label tier:standard`."
             )
         text = " ".join((bead.description, bead.design, bead.acceptance)).lower()
-        if not any(word in text for word in _SCOPE_WORDS):
+        # A trivial bead (a constant, a rename, a typo) has no range of inputs
+        # to name; the first real run parked one for exactly that.
+        if bead.tier != "trivial" and not any(word in text for word in _SCOPE_WORDS):
             problems.append(
                 "The bead does not say which inputs or cases are supported. Say what is in "
                 "and out of scope, so that edge cases outside the range are not blocking in "

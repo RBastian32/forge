@@ -261,6 +261,10 @@ class Sandbox:
     allowed_domains: list[str] = field(default_factory=list)
     extra_write: list[str] = field(default_factory=list)
     env_pass: list[str] = field(default_factory=list)
+    # Claude Code sessions get none of your MCP servers or claude.ai connectors
+    # (Google Drive and the like) unless this is true: the sandbox confines the
+    # shell, not a connector.
+    mcp: bool = False
 
 
 @dataclass(frozen=True)
