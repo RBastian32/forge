@@ -152,10 +152,21 @@ def settle_by_tests(
         return None
     head = str(store.bead_state(bead.id).get("head", ""))
     try:
-        failing = repro.still_failing(cfg, worktree, blockers, bead_dir)
+        states = repro.rerun(cfg, worktree, blockers, bead_dir)
     finally:
         gitops.git(worktree, "checkout", "--quiet", "--force", "--detach", head or "HEAD")
         gitops.git(worktree, "clean", "-fdq")
+    unusable = sorted(i for i, state in states.items() if state in ("broken", "missing"))
+    if unusable:
+        # A test that fails says the finding is not fixed. A test that cannot be
+        # RUN on the new commit says nothing: on a real run a reviewer's test
+        # built only while the defect was there, so no fix could ever make it
+        # pass and the bead went round in circles. A reviewer has to look.
+        store.set_bead_state(bead.id, proofs_unusable=unusable)
+        store.event("repro_round", bead=bead.id, round=round_no, unusable=len(unusable))
+        return None
+    store.set_bead_state(bead.id, proofs_unusable=None)
+    failing = [f for f in blockers if states.get(f.id) != "passes"]
     review = Review(
         bead=bead.id,
         round=round_no,

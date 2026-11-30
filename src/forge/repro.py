@@ -191,19 +191,25 @@ def provable(previous: Review | None, bead_dir: Path) -> list[Finding]:
     return []
 
 
-def still_failing(
-    cfg: Config, worktree: Path, blockers: list[Finding], bead_dir: Path
-) -> list[Finding]:
-    """Run forge's own copies of the tests on the new commit. A copy the coder
-    changed does not count: the test that proved the finding must pass."""
-    failing = []
+def rerun(cfg: Config, worktree: Path, blockers: list[Finding], bead_dir: Path) -> dict[str, str]:
+    """Run forge's own copies of the tests on the new commit: finding id to
+    ``passes``, ``fails``, ``broken`` or ``missing``. A copy the coder changed
+    does not count: the test that proved the finding is the one that is run."""
+    states: dict[str, str] = {}
     for f in blockers:
         target = safe_path(worktree, f.repro_file)
         if target is None:
-            failing.append(f)
+            states[f.id] = "missing"
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(kept(bead_dir, f).read_text())
-        if run_test(cfg, worktree, f.repro_file) != "passes":
-            failing.append(f)
-    return failing
+        states[f.id] = run_test(cfg, worktree, f.repro_file)
+    return states
+
+
+def still_failing(
+    cfg: Config, worktree: Path, blockers: list[Finding], bead_dir: Path
+) -> list[Finding]:
+    """The findings whose kept test does not pass on the new commit."""
+    states = rerun(cfg, worktree, blockers, bead_dir)
+    return [f for f in blockers if states.get(f.id) != "passes"]

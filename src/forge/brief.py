@@ -266,6 +266,17 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             f"This is review round {round_no}. Review `git diff {ctx.base}...HEAD` against "
             "the bead below and return your findings."
         )
+    unusable = saved.get("proofs_unusable") or []
+    if unusable:
+        lines += [
+            "",
+            f"forge could not run the test(s) that proved {', '.join(unusable)} on this commit: "
+            "they no longer build or run against the changed code, so they prove nothing either "
+            "way. For those findings, read the fix and decide whether the problem is gone. If the "
+            "coder changed such a test only to make it build, that is expected; check that it "
+            "still tests the same thing. A new proving test of yours must build and fail on this "
+            "commit.",
+        ]
     if project.cfg.review.require_repro != "off":
         # A name no earlier bead's test has: the tests that proved earlier
         # findings stay in the repository under their own names.

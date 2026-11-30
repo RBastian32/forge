@@ -121,6 +121,30 @@ def test_a_fix_that_leaves_the_test_failing_comes_back_again(hp: Harness) -> Non
     assert "Not fixed: the test that proved r1-1 still fails." in third
 
 
+def test_a_proving_test_that_cannot_run_on_the_fix_goes_to_a_reviewer(hp: Harness) -> None:
+    # Found on a real C++ run: a reviewer's test built only while the defect was
+    # there. No fix could make it pass, and the bead went round in circles.
+    bead = hp.bead()
+    # fails (exit 1) while hello.txt holds the bare word, cannot run (exit 2) once it is fixed
+    brittle = (
+        "grep -qx hello hello.txt 2>/dev/null && exit 1; "
+        "grep -q world hello.txt 2>/dev/null && exit 2; exit 0\n"
+    )
+    review_plan(
+        hp,
+        {"match": {"role": "reviewer", "n": 1}, "steps": reviewer_with_test(brittle)},
+        {"match": {"role": "coder", "n": 2}, "steps": FIX},
+        {"match": {"role": "reviewer", "n": 2}, "steps": review_with()},
+    )
+    hp.run()
+    got = hp.show(bead.id)
+    assert [s["role"] for s in hp.sessions()] == ["coder", "reviewer", "coder", "reviewer"]
+    assert (got.loop, got.round) == ("merge-wait", 2), hp.log()
+    assert hp.events("repro_round")[0]["unusable"] == 1
+    second = [c for c in hp.engines.calls() if c["role"] == "reviewer"][1]["argv"][1]
+    assert "forge could not run the test(s) that proved r1-1 on this commit" in second
+
+
 def test_the_coder_cannot_pass_by_changing_the_test(hp: Harness) -> None:
     bead = hp.bead()
     tamper = [
