@@ -45,7 +45,7 @@ Your final message must be one JSON object and nothing else:
       "spec": "the spec sentence or acceptance criterion this breaks",
       "kind": "new",
       "refers_to": "",
-      "repro_file": "tests/test_review_r1_1.py, or \"\" when no test can show it"
+      "repro_file": "the new test file's path (the brief says how to name it), or \"\" when no test can show it"
     }
   ]
 }

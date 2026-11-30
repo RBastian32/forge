@@ -412,5 +412,19 @@ Of the two findings the reviewer proved on standard beads, one was a real defect
 - **Tester role** (`[tests] tester`, DECISIONS D70): tests are written first by another session; the coder may not change them.
 - **Promotion from the second failed round**, Codex reviews as a plain exec, neutral shipped precedents (D71).
 
-Not yet shown by a real run when this was written: the tester role (fake-engine tests only).
+### The tester and the scheduler on real beads
+
+Three more beads in the same project (letter grades, the letter in the report, a CSV export), two of them in parallel:
+
+- The tester (Sonnet) wrote one test file per bead in about 40 seconds and $0.15.
+- The scheduler gave the coders to Gemini, because Claude had written the tests, and the reviews back to Claude, because Gemini had written the code.
+- **All three passed review in the first round** and merged; 201 tests pass on `main`. Without tests written first, three of the five reviewed beads of the earlier run needed a second round. Three beads are too few to call this an effect.
+- One finding was proved by a test that also fails on the base: forge filed a follow-up bead on its own. One could not be accepted as proved, because the reviewer wrote its test over the file of an earlier bead's proving test; each proving test now gets a name tied to its bead.
+- Gemini was chosen although it had little room left this week (headroom 0.28). The different-provider rule now yields when the others have less room than `[schedule] cross_min_room` (0.5).
+
+Totals for the trial project: 9 beads merged, 30 sessions, $3.32 estimated on Claude plus 6 Codex and Gemini sessions without a price; forge stopped for the human once.
+
+### The app's first screen
+
+`forge ui` serves a page on `127.0.0.1` (`src/forge/ui.py`, `src/forge/data/ui.html`, standard library only): what needs you (with an answer box for a question and a button for merged work), what is running, the usage left per provider, spend, the beads and a live feed. It is a view over `status`, `inbox`, `stats`, the usage windows and the event stream; a change needs the token the page was served with. Tried against the running trial: it showed both Gemini sessions and the six merged beads. Not yet looked at in a browser by a person.
 

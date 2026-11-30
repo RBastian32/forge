@@ -218,3 +218,27 @@ def test_warn_records_the_proof_and_changes_nothing(repo: Path, engines: FakeEng
     h.run()
     assert [s["role"] for s in h.sessions()] == ["coder", "reviewer", "judge"]
     assert h.events("repro")[0]["here"] == "passes" and h.show(bead.id).loop == "merge-wait"
+
+
+def test_the_reviewer_is_told_a_file_name_no_earlier_bead_used(hp: Harness) -> None:
+    bead = hp.bead()
+    review_plan(hp, {"match": {"role": "reviewer"}, "steps": review_with()})
+    hp.run()
+    prompt = next(c for c in hp.engines.calls() if c["role"] == "reviewer")["argv"][1]
+    stem = bead.id.replace("-", "_").replace(".", "_")
+    assert f"`test_review_{stem}_r1_<n>.py`" in prompt and "It must be a new file" in prompt
+
+
+def test_a_test_written_over_an_existing_file_is_not_a_proof(hp: Harness) -> None:
+    # seen on a real run: the reviewer reused the name of an earlier bead's proving test
+    bead = hp.bead()
+    overwrite = [
+        {"run": ["sh", "-c", "printf 'exit 1\n' > hello.txt"]},  # a file the coder committed
+        *review_with(finding(repro_file="hello.txt")),
+    ]
+    review_plan(hp, {"match": {"role": "reviewer"}, "steps": overwrite})
+    hp.run()
+    assert hp.events("repro")[0]["here"] == "missing"
+    text = hp.project.store.bead_dir(bead.id).joinpath("findings-r1.json").read_text()
+    assert "it replaces a file that was already in the repository" in text
+    assert hp.show(bead.id).loop == "merge-wait"  # listed, not blocking

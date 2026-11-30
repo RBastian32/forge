@@ -256,6 +256,16 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             f"This is review round {round_no}. Review `git diff {ctx.base}...HEAD` against "
             "the bead below and return your findings."
         )
+    if project.cfg.review.require_repro != "off":
+        # A name no earlier bead's test has: the tests that proved earlier
+        # findings stay in the repository under their own names.
+        stem = "".join(ch if ch.isalnum() else "_" for ch in bead.id)
+        lines += [
+            "",
+            f"Name a proving test `test_review_{stem}_r{round_no}_<n>.py` (n counts your "
+            "findings), in the directory where this project's tests live. It must be a new "
+            "file: forge does not accept a test written into a file that already exists.",
+        ]
     if saved.get("integration"):
         from forge import planner
 

@@ -139,7 +139,8 @@ def _words(state: str) -> str:
     return {
         "passes": "it passes",
         "broken": "it could not be run",
-        "missing": "the file is not a new test file in the worktree",
+        "missing": "the file named is not a new file: it does not exist, or it replaces a "
+        "file that was already in the repository",
     }.get(state, state)
 
 
