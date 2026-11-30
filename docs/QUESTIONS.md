@@ -1,0 +1,55 @@
+# Questions for you
+
+Design questions that came up while you were away. Each has the answer I assumed, so nothing is blocked; change the setting named if you decide otherwise. Questions 1 to 3 are the three places where forge does not keep a loop-engineering behaviour as it was (see `docs/PARITY.md`).
+
+## 1. Should an under-specified bead be refused, or only flagged?
+
+Milestone 9 asks for a spec check before a bead can be assigned: numbered acceptance criteria, a tier and the supported ranges. `bd update --assignee` cannot be stopped by forge, so the check sits in two places: `forge assign <bead>` refuses, and the dispatcher does not start a new bead that fails the check; it parks it with what is missing and tells you.
+
+**Assumed:** `[spec] check = "require"`. A missing tier does not fail the check on its own, because the classifier suggests one.
+
+**The cost:** beads that were assigned the old way with a loose spec will be parked once, with the list of what to add. Beads already in progress are not checked. If that is too strict for a project, set `[spec] check = "warn"` (the bead runs and carries a note) or `"off"`.
+
+## 2. The local model: fall back to the cloud, and no opt-in file?
+
+`ralph-auto` never fell back to Claude when the PC was off ("so your Claude limit is safe"), and `ralph local` needed `~/.ralph-local-enabled` to exist.
+
+**Assumed:** `[local] fallback = "cloud"`: when the PC is unreachable, a trivial bead runs on the standard coder route, and forge says so once (log and Telegram). And no opt-in file: the routing table says that trivial beads use the local model.
+
+**Why:** promotion already bounds what a trivial bead can cost (one failed gate pair or one failed round moves it up a tier), and a queue that silently stands still while the PC is off was the larger problem in the evidence. **To get the old behaviour:** `[local] fallback = "wait"`. **To not use the local model at all:** set `[routing.trivial.coder]` to another engine.
+
+## 3. Should forge keep coder and reviewer on different providers automatically?
+
+`swap.py auto` moved a role when both roles ended up on one provider and another healthy provider existed.
+
+**Assumed:** no. Each tier's routes are chosen on purpose in `forge.toml`: the hard tier already reviews on a second model family (Codex), and the trivial and standard tiers review on Sonnet because a quick or single pass on the same family is the cheap choice the brief describes. An automatic rule would override those choices.
+
+**If you want it back:** it would be a setting such as `[rate_limits] separate_providers = true` applied in the router; say so and it is a small change.
+
+## 4. Mutation testing is off until you turn it on
+
+It is built (`[mutation]`, for `tier:hard` beads, surviving mutants become non-blocking findings before the merge), but it needs `mutmut` in the project and can take many minutes per bead.
+
+**Assumed:** `[mutation] enabled = false`. To use it in a project: `uv add --dev mutmut`, then `enabled = true`. The parser for mutmut's output was written from its documented formats, not from a captured run; the first real run will show whether it reads your mutmut version correctly.
+
+## 5. The tests-first proof warns; it does not refuse
+
+forge checks at handoff that a bead's new or changed test files fail on the base commit. Some beads legitimately have no such tests (documentation, a refactor with existing coverage).
+
+**Assumed:** `[tests] first = "warn"`: the result goes into the handoff note and the reviewer's brief ("its new tests already pass on the base commit"). `"require"` refuses the handoff when the tests pass on the base or when there are none.
+
+## 6. The broken-main bug is assigned to the coder
+
+When the base branch fails the gate, forge files one `broken-main` bug at priority 0.
+
+**Assumed:** it is assigned to the coder, so it is fixed without waiting for you, and you get a message with sound. If you would rather look first, reassign it; a setting for the default assignee is easy to add.
+
+## 7. `forge decide` adds your words to the precedents as they are
+
+The first design asked a cheap model to compress a decision into a rule. That made a human command slow and dependent on a model.
+
+**Assumed:** the decision text itself (cut at a sentence end) becomes the precedent, or the `--rule "<text>"` you give. The file is plain Markdown (`.forge/precedents.md`); reword or delete lines whenever you like.
+
+## 8. One thing I could not decide from here: the `flash` shortcut
+
+The feature inventory lists `flash` among `swap.py`'s shortcuts, but the `swap.py` on the Mac has none, and I do not know the agy model id it should mean. `forge route set` has `gemini` (agy's default model) and accepts `agy:<model>@<effort>` for anything else. Tell me the model id if you want the shortcut.

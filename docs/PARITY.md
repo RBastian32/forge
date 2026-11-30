@@ -39,9 +39,9 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | One "Session cost:" note per session, three tries; the bead falls back to the one held at the start | One note and one record per real session; the bead is known because forge started the session | `tests/test_dispatcher.py` |
 | Startup block: harness label, ship mode, prompt, logs, timeout, version and drift | The start line: version, project, ship mode, slots, session limit, logs, and a drift line when the project's setup is older | `tests/test_checks.py`, `tests/test_setup_update.py` |
 | `TELEGRAM_*` removed from the environment before any session; notify through `direnv exec` | Sessions get an allow-listed environment (no tokens at all); `forge service` and `forge layout` start forge through `direnv exec` when the project has an `.envrc` | `tests/test_runner.py`, `tests/test_service.py` |
-| A message when a session times out | The same | `tests/test_dispatcher.py` |
+| A message when a session times out | One message naming the agent, the time limit and the bead | `tests/test_dispatcher.py` |
 | A message at exactly the third failed session in a row | The third crash in a row parks the bead and sends one message with sound | `tests/test_dispatcher.py` |
-| A message when the loop stops | The same, when `forge run` exits | `forge telegram check` |
+| A message when the loop stops | "forge run stopped for <project> (exit N)" when `forge run` exits | `tests/test_checks.py` |
 | Rate limits are not handled: a session every 30 s, a $0 cost note each | A limit reply is not a session; one message; wait until the parsed reset or use a fallback | `tests/test_dispatcher.py`, `tests/test_ratelimit.py` |
 
 ## Prompts and the protocol
@@ -94,8 +94,8 @@ How to read it: the first column is what loop-engineering does; the second is wh
 | `--agent` (the agent's name) | From the log's header; old logs take it from their folder name | `tests/test_watch.py` |
 | `--summary LOG` (JSON with bead, cost, turns, note) | `forge watch --summary LOG` | `tests/test_watch.py` |
 | Three event formats (Claude, Codex, agy) folded into one set of totals | The engine adapters parse them once, for the runner, the watcher and the statistics | `tests/test_engines.py` |
-| `classify_command`: split on `&&`, `;`, pipes; drop env assignments; paths relative to the worktree | Ported | `tests/test_watch.py` |
-| A totals line every 120 s | The same | `tests/test_watch.py` |
+| `classify_command`: split on `&&`, `;`, pipes; drop env assignments; paths relative to the worktree | Ported to `forge watch`, with labels for `forge` state commands | `tests/test_watch.py` |
+| A totals line every 120 s | A totals line per running session every 120 s | `tests/test_watch.py` |
 | Bead detection from `bd update --claim`, `[id]` in a commit, a "Review round N" note | Not needed for forge's logs (the header names the bead); kept for old logs | `tests/test_watch.py` |
 | Costs from the engine or `prices.json`, always labelled "est." | The same, with the Claude 5 and Fireworks prices | `tests/test_engines.py`, `tests/test_stats.py` |
 | `queue.sh AGENT`: in progress, ready next, blocked with blockers | `forge status` and `forge queue` (every role; with blockers) | `tests/test_watch.py`, `tests/test_actions.py` |
@@ -107,7 +107,7 @@ How to read it: the first column is what loop-engineering does; the second is wh
 |---|---|---|
 | `notify.py snapshot` and `report`: state changes found by comparing bd before and after a session | Every state change is reported from the event stream, whoever made it | `tests/test_dispatcher.py`, `tests/test_telegram_notify.py` |
 | Escalated or parked: a decision message with sound and force-reply | The same, and for a plan that waits for review | `tests/test_telegram_notify.py` |
-| Blocked: with sound; merge: with the pull request URL; the rest silent | The same | `tests/test_telegram_notify.py` |
+| Blocked: with sound; merge: with the pull request URL; the rest silent | Blocked with sound, merge with the URL, every other change silently; no sound at all in quiet hours | `tests/test_telegram_notify.py`, `tests/test_checks.py` |
 | `notify.py send [--silent]` and `check` | `forge telegram send [--sound]` and `forge telegram check` | `tests/test_telegram_reply.py` |
 | Three tries, `retry_after` up to 60 s, text cut at 4000 characters, the token never printed | The same; sends run in their own thread so the loop never waits for Telegram | `tests/test_telegram_notify.py` |
 | Decision messages recorded in `sent.jsonl` (mode 0600) | The same, with the project in each row | `tests/test_telegram_notify.py` |
@@ -150,8 +150,8 @@ How to read it: the first column is what loop-engineering does; the second is wh
 |---|---|---|
 | `bootstrap.sh`: validate prefix, names, engines, ship mode; check the tools | `forge init`: every check before any change | `tests/test_setup_init.py` |
 | `git init -b main`, `uv init`, ruff and pytest, the `I` rule, a smoke test | The same steps, each skipped when already done | `tests/test_setup_init.py` |
-| `bd init --prefix`, `bd setup claude/codex` | The same | `tests/test_setup_init.py` |
-| The harness files copied into `.loop/` from the `harness-files` list | Nothing is copied: forge is an installed tool (`uv tool install --editable ~/forge`) | `forge --version` |
+| `bd init --prefix`, `bd setup claude/codex` | `forge init` runs both (a failing `bd setup` is tolerated) | `tests/test_setup_init.py` |
+| The harness files copied into `.loop/` from the `harness-files` list | Nothing is copied: forge is an installed tool (`uv tool install --editable ~/forge`); sessions reach it through a shim that runs the same installation | `tests/test_dispatcher.py`, `tests/test_setup_doctor.py` |
 | `HARNESS_VERSION` stamp and "harness is N commits behind" | `.forge/version.json` and `forge update --check` (drift), shown at start | `tests/test_setup_update.py` |
 | `install_interactive`: after the first H1 outside a code fence, before the beads block | The same placement | `tests/test_interactive.py` |
 | `update.sh`: every check before any change; no running loops; markers intact; no local edits unless `--force`; commits nothing | `forge update`: the same rules | `tests/test_setup_update.py` |

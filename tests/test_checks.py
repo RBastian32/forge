@@ -627,3 +627,38 @@ def test_a_review_method_can_be_named_per_tier(repo: Path, engines: FakeEngines)
     reviewer = next(c for c in engines.calls() if c["role"] == "reviewer")
     assert "run `/code-review` on the change first" in reviewer["argv"][1]
     assert 'forge park "Review not run: <the error>"' in reviewer["argv"][1]
+
+
+def test_forge_run_reports_state_changes_and_says_when_it_stops(
+    repo: Path, fast_project: Project, engines: FakeEngines, monkeypatch
+) -> None:
+    """The whole path from the command: Telegram on, a bead that parks itself,
+    a drain so that `forge run` (not --once) leaves by itself."""
+    from faketelegram import TOKEN, FakeTelegram
+    from forge import cli, control
+
+    server = FakeTelegram().start()
+    try:
+        text = (repo / "forge.toml").read_text() + f'\n[telegram]\napi_url = "{server.url}"\n'
+        (repo / "forge.toml").write_text(text)
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
+        monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+        bead = fast_project.tracker.create("Ask me", assignee="Ralph", labels=["tier:standard"])
+        engines.plan(
+            {
+                "match": {"role": "coder"},
+                "steps": [{"run": ["forge", "park", "Which unit: metres or feet?"]}],
+            }
+        )
+        assert cli.main(["run", "--once", "--max-sessions", "1", "--project", str(repo)]) == 0
+        assert control.drain(fast_project).ok
+        assert cli.main(["run", "--project", str(repo)]) == 0
+    finally:
+        server.stop()
+    texts = [
+        payload.get("text", "") for method, payload in server.requests if method == "sendMessage"
+    ]
+    assert any(bead.id in t and "Which unit: metres or feet?" in t for t in texts), texts
+    assert any("forge run stopped for demo (exit 0)" in t for t in texts), texts
+    # the session that parked the bead never saw the token
+    assert all("TELEGRAM_BOT_TOKEN" not in c["env"] for c in engines.calls())

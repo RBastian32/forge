@@ -231,3 +231,12 @@ def test_changing_only_the_engine_does_not_keep_the_other_engines_model(tmp_path
     assert (cfg.routing.standard.coder.model, cfg.routing.standard.coder.effort) == ("", "medium")
     same = load({**MIN, "routing": {"standard": {"coder": {"engine": "claude"}}}}, tmp_path)
     assert same.routing.standard.coder.model == "claude-sonnet-5-5"
+
+
+def test_session_logs_can_be_put_elsewhere(tmp_path: Path) -> None:
+    cfg = load(MIN, tmp_path)
+    assert cfg.logs_dir == tmp_path / "demo" / ".forge" / "logs"
+    moved = load({**MIN, "paths": {"logs": "/var/tmp/forge-logs"}}, tmp_path)
+    assert moved.logs_dir == Path("/var/tmp/forge-logs")
+    relative = load({**MIN, "paths": {"logs": "../logs"}}, tmp_path)
+    assert relative.logs_dir == (tmp_path / "logs").resolve()

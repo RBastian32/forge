@@ -243,3 +243,23 @@ def test_a_session_that_stops_on_int_does_not_cost_the_whole_grace_period(
     result = start(cfg, worktree, tmp_path, timeout=3, kill_grace=40)
     assert result.timed_out
     assert time.time() - began < 20  # not 3 s + 40 s
+
+
+def test_keep_awake_runs_the_session_under_caffeinate(
+    cfg: Config, worktree: Path, tmp_path: Path, engines, fake_bin: Path
+) -> None:
+    from conftest import write_script
+
+    seen = tmp_path / "caffeinate-args"
+    write_script(
+        fake_bin / "caffeinate",
+        f"import os\nopen({str(seen)!r}, 'w').write(' '.join(sys.argv[1:3]))\n"
+        "os.execvp(sys.argv[2], sys.argv[2:])\n",
+    )
+    engines.plan({"steps": [{"say": "awake"}]})
+    result = start(cfg, worktree, tmp_path, keep_awake=True)
+    assert result.exit_code == 0 and result.totals.last_text == "awake"
+    assert seen.read_text() == "-i claude"  # caffeinate -i <the engine command>
+    seen.unlink()
+    start(cfg, worktree, tmp_path, keep_awake=False)
+    assert not seen.exists()
