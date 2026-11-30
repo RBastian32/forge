@@ -65,3 +65,12 @@ The feature inventory lists `flash` among `swap.py`'s shortcuts, but the `swap.p
 Found in the first real run (2026-11-29): a Claude Code session started by forge listed the claude.ai connectors of your account among its tools (Google Drive, Docs, Sheets, Slides), and the tools that message other sessions, start cloud agents and send phone notifications. Permissions are bypassed in a session and the sandbox confines only the shell, so a session (or text it read in a file) could have acted on your Drive. The old loop had the same opening.
 
 **Assumed:** off. forge starts Claude Code with `--strict-mcp-config`, so a session has no MCP server and no connector, and it refuses `RemoteTrigger`, `SendMessage`, `PushNotification` and `DesignSync`. Web search stays. **If not:** set `mcp = true` under `[sandbox]` in `forge.toml`; then sessions see every MCP server your account has.
+
+## 11. How strict should the judge be?
+
+Measured on 2026-11-29 with `forge eval judge` (BUILD_LOG has the table): with the precedents first shipped, the judge blocked 6 of the 27 findings you had said to fix. With precedents rewritten to cover your "fix" rulings as well as your "accept" rulings it blocks 16 of 27, and wrongly blocks 8 of the 29 you accepted (before: 3). That second figure is measured on the same rulings the precedents were written from, so it will be lower on new work.
+
+The two mistakes do not cost the same. A finding wrongly let pass is merged and waits on the list you see at `forge findings list`; a finding wrongly blocked costs one more coder session.
+
+**Assumed:** ship the revised precedents (stricter), and keep the judge's rulings final as the brief asks. **If not:** the precedents are plain text in `.forge/precedents.md` of each project; delete the rules you disagree with. If you would rather see every finding the judge waves through before the merge, say so: that is a small change (a hold state before the merge), and it is in `docs/ROADMAP.md`.
+

@@ -142,6 +142,8 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D60. Sessions get no MCP servers or connectors by default.** The first real run showed a session's tool list holding the user's claude.ai connectors (Google Drive, Docs, Sheets, Slides). The sandbox confines the shell and the file tools; a connector call goes around it, and permissions are bypassed in a session. forge now passes `--strict-mcp-config` and refuses the tools that reach other sessions, cloud agents, the phone and design files. `[sandbox] mcp = true` turns the servers back on for a project that needs one. Checked on a real session: its tool list then holds no `mcp__` tool.
 
+**D61. The shipped precedents cover the "fix" rulings too.** The first real `forge eval judge` showed the judge blocking 6 of 27 findings the human had sent back, and citing the shipped precedents as its reason: they had been written from the "accept as is" rulings only. The seed file now also holds what the "fix" rulings show (accepted-then-crashing values, hangs and lost replies in device and transport code, regressions). In-sample agreement went from 57% to 66%. The eval gained `--specs DIR` so the judge sees each bead's real spec, read from that project's tracker.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.

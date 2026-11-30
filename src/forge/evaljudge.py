@@ -10,9 +10,12 @@ report says how often the judge agrees.
 
 What this measures, and what it does not: the evidence has each bead's title
 and the reviewer's finding text, but not the bead's full spec or the diff, so
-the judge rules from less than it has in the live loop. And the precedents
-shipped with forge were written from these same decisions; run with
-``--precedents none`` to see the judge without them.
+the judge rules from less than it has in the live loop. ``--specs DIR`` reads
+each bead's description, design and acceptance criteria from the tracker of the
+project in ``DIR`` (it only reads), which is much closer to the live loop; the
+diff is still missing. And the precedents shipped with forge were written from
+these same decisions; run with ``--precedents none`` to see the judge without
+them.
 
 This command calls a real model. It has a spend cap and is never run by the
 tests, which use a fake engine.
@@ -51,6 +54,7 @@ class Case:
     findings: list[Finding]
     expected: dict[str, str]  # finding id -> "blocks" or "not_blocking"
     decisions: dict[str, str]  # finding id -> the human's words
+    spec: str = ""  # the bead's full spec, when --specs found it
 
 
 @dataclass
@@ -163,6 +167,24 @@ def load_cases(data_dir: Path | None = None) -> list[Case]:
     return list(cases.values())
 
 
+def add_specs(cases: list[Case], show: Callable[[str], Any]) -> int:
+    """Fill in each case's spec from a tracker; returns how many were found.
+
+    ``show`` is a tracker's ``show``: it only reads. A bead the tracker does not
+    have keeps the title-only note.
+    """
+    found = 0
+    for case in cases:
+        try:
+            bead = show(case.bead)
+        except Exception:  # noqa: BLE001 - a missing bead must not stop the replay
+            continue
+        if bead.description.strip() or bead.acceptance.strip() or bead.design.strip():
+            case.spec = bead.spec()
+            found += 1
+    return found
+
+
 def build_prompt(case: Case, rules: str, human: str) -> str:
     """The judge's prompt for one case: what there is of the bead, the
     findings, the precedents, then the same role prompt as in the live loop."""
@@ -174,11 +196,17 @@ def build_prompt(case: Case, rules: str, human: str) -> str:
         "",
         "## The bead",
         "",
-        f"## {case.title}",
-        "",
-        "(Only the title of this bead is on record. Rule from the title, the findings and the "
-        "precedents; a finding about a case the title does not suggest is in scope is outside "
-        "the supported range.)",
+        *(
+            [case.spec]
+            if case.spec
+            else [
+                f"## {case.title}",
+                "",
+                "(Only the title of this bead is on record. Rule from the title, the findings "
+                "and the precedents; a finding about a case the title does not suggest is in "
+                "scope is outside the supported range.)",
+            ]
+        ),
         "",
         "## Findings to rule on",
         "",
@@ -228,6 +256,7 @@ def run(
     dry_run: bool = False,
     out: Path | None = None,
     progress: Callable[[str], None] | None = None,
+    show: Callable[[str], Any] | None = None,
 ) -> Result:
     """Replay the labelled findings through the judge.
 
@@ -240,6 +269,8 @@ def run(
         return Result.fail(f"Cannot load the evaluation data: {exc}", 2)
     if limit:
         cases = cases[:limit]
+    with_spec = add_specs(cases, show) if show is not None else 0
+    spec_note = f"; full spec for {with_spec} of {len(cases)} beads" if show is not None else ""
     route = cfg.routing.judge
     rules = _precedent_text(precedents_from, cfg)
     human = cfg.project.human
@@ -247,7 +278,8 @@ def run(
     if dry_run:
         text = (
             f"{len(cases)} beads, {total} labelled findings; judge on {route.label()}"
-            f"{' @' + route.effort if route.effort else ''}; precedents: {precedents_from}; "
+            f"{' @' + route.effort if route.effort else ''}; precedents: {precedents_from}"
+            f"{spec_note}; "
             f"cap ${max_usd:.2f} (${per_session_usd:.2f} per session). Nothing was run.\n\n"
             "The prompt for the first bead:\n\n" + build_prompt(cases[0], rules, human)
         )
@@ -292,6 +324,7 @@ def run(
                 f"{case.bead}: {got}/{len(case.findings)} ruled, ${report.cost_usd:.2f} est. so far"
             )
     summary = report.summary()
+    summary["beads_with_spec"] = with_spec
     data = {**summary, "outcomes": [o.__dict__ | {"agrees": o.agrees} for o in report.outcomes]}
     target = out or (work / f"judge-{time.strftime('%Y%m%d-%H%M%S')}.json")
     write_json_atomic(target, data)
@@ -401,8 +434,14 @@ def register(add: Any) -> None:
             cfg = cli._project(args).cfg
         except ConfigError:
             cfg = fallback_config()
+        show = None
+        if args.specs:
+            from forge.beads import BdTracker
+
+            show = BdTracker(Path(args.specs).expanduser().resolve()).show
         return run(
             cfg,
+            show=show,
             data_dir=Path(args.data) if args.data else None,
             max_usd=args.max_usd,
             per_session_usd=args.per_session_usd,
@@ -426,5 +465,10 @@ def register(add: Any) -> None:
         help="seed (shipped rules), none, project (this project's file) or a file path",
     )
     p.add_argument("--data", help="folder with the evidence and labels (default: docs/evidence)")
+    p.add_argument(
+        "--specs",
+        metavar="DIR",
+        help="read each bead's full spec from the tracker of the project in DIR (read only)",
+    )
     p.add_argument("--dry-run", action="store_true", help="show what would run; call no model")
     p.add_argument("--out", help="where to save the results as JSON")

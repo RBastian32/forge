@@ -64,6 +64,36 @@ def test_the_prompt_has_the_findings_the_precedents_and_the_live_judge_prompt() 
     assert "Only the title of this bead is on record" in text
 
 
+def test_specs_from_a_tracker_replace_the_title_only_note(
+    cfg: Config, engines: FakeEngines
+) -> None:
+    from forge.beads import Bead
+
+    asked: list[str] = []
+
+    def show(bead_id: str) -> Bead:
+        asked.append(bead_id)
+        if bead_id != "sbx-6ja.47":
+            raise LookupError(bead_id)  # the tracker does not have the others
+        return Bead(
+            id=bead_id,
+            title="M5 polish",
+            description="Polish the standings screen.",
+            acceptance="1. The scroll is smooth at 20 FPS.",
+        )
+
+    result = evaljudge.run(cfg, dry_run=True, limit=2, show=show)
+    assert asked == ["sbx-6ja.47", "sbx-6ja.37"]
+    assert "full spec for 1 of 2 beads" in result.message
+    assert "### Acceptance criteria\n1. The scroll is smooth at 20 FPS." in result.message
+    assert "Only the title of this bead is on record" not in result.message
+    # a bead the tracker lacks keeps the title-only note
+    cases = load_cases()[:2]
+    assert evaljudge.add_specs(cases, show) == 1
+    assert "Only the title" in build_prompt(cases[1], "", "sam")
+    assert engines.calls() == []
+
+
 def test_a_dry_run_calls_no_model(cfg: Config, engines: FakeEngines) -> None:
     result = evaljudge.run(cfg, dry_run=True, max_usd=1.0)
     assert result.ok and "Nothing was run." in result.message

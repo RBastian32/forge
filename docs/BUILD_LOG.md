@@ -245,3 +245,50 @@ What only a real run can show (nothing here started a model session):
 Honest notes: before a guard was added to the tests, two test runs and one manual `forge route` on a scratch project reached the real `agy -p /usage` (a usage query, not a session). One commit (`1fb7000`) was pushed with a lint error and fixed in the next.
 
 The commands to run first are under "Commands for you to run on the Mac" above.
+
+## First real runs on the Mac (2026-11-29, evening)
+
+The user asked for forge to be set up and the real tests run. `uv tool install --editable ~/forge` put `forge` on PATH. Everything below started real sessions; costs are forge's estimates.
+
+| Test | Result |
+|---|---|
+| `scripts/smoke.sh` (one standard bead, Claude codes and reviews) | Passed. Coder 10 turns, reviewer 4 turns, merged to `main`; 2 sessions, $0.30. `uv run`, `git commit` and `forge handoff` worked inside the sandbox. |
+| Sandbox probe (one Haiku session with a session's own settings file) | A write outside the worktree, `ls ~/.ssh` and `curl https://example.com` were all refused; a write inside worked. |
+| Second smoke project, standard bead with `forge route set reviewer.standard codex` | Passed. Sonnet coded, real Codex reviewed (`codex exec`, structured findings parsed), merged. Codex reports no cost, so the session shows "cost unknown". |
+| Same project, trivial bead on the local model | Passed after one fix (below). `qwen3.8:27b` on the PC wrote a failing test, then the code (23 turns, 1m16s, $0); Sonnet reviewed; merged. |
+| `forge migrate` in `~/projects/sandbox` (dry run) | Refused, correctly: the old `run.sh` loop is running there. Nothing was changed and the loop was left alone. |
+| `forge layout --dry-run` on the real Herdr | Prints the six steps it would run. The real run was not done. |
+| `forge service install` on real launchd | **Not run.** The permission system of this session refused it. Still untested. |
+
+What the real runs found, all fixed and tested:
+
+- **Sessions could see the claude.ai connectors.** The first session's tool list held Google Drive, Docs, Sheets and Slides tools, and the tools that message other sessions and start cloud agents. The sandbox does not cover those. forge now starts Claude Code with `--strict-mcp-config` and refuses those tools; `[sandbox] mcp = true` turns MCP servers back on. Later real sessions list no `mcp__` tool. (D60; QUESTIONS 10; a PARITY row.)
+- **The spec check parked "Add a VERSION constant"** for not naming a supported range. A `tier:trivial` bead no longer needs one.
+- **A new project's tests could not import a module at the project root**; the first coder had to add the pytest setting itself. `forge init` now writes it for a project it creates.
+
+Still not shown by any run: a review that returns findings and the judge ruling on them inside the loop (both smoke beads passed in round 1), pr mode against real `gh`, real rate-limit replies from Codex or agy, real `mutmut` output, agy as an engine, `forge layout` for real, and the launchd service.
+
+### The judge evaluation, run for real
+
+`forge eval judge` replays 56 findings you ruled on (27 "fix", 29 "accept") through the judge on Opus 5.5. Four runs, about $3 each (forge's estimate):
+
+| Run | Agreement | Blocked, of the 27 you said to fix | Let pass, of the 29 you accepted |
+|---|---|---|---|
+| Title only, shipped precedents | 29 of 56 (52%) | 4 | 25 |
+| Title only, no precedents | 31 of 56 (55%) | 8 | 23 |
+| Full spec (`--specs`), shipped precedents | 32 of 56 (57%) | 6 | 26 |
+| Full spec, revised precedents | 37 of 56 (66%) | 16 | 21 |
+
+What this shows:
+
+- **The judge as first shipped was far more lenient than you.** It would have let through about four of every five findings you sent back. Always answering "not blocking" scores 52% on this data, so the first three runs are no better than that.
+- **The first two runs were a weak test, by my own harness's fault:** the judge saw only each bead's title. `--specs DIR` (new) reads each bead's description, design and acceptance criteria from a project's tracker; it only reads. The spec alone did not change the picture.
+- **The cause was the shipped precedents.** They summarised only your "accept as is" rulings (inputs outside the range, synthetic feeds, unusual settings), and the judge cited them against findings of the same kind that you had blocked. I added the rules your "fix" rulings show: a value the program accepts and then crashes on; a hang, lost reply or stale state in firmware, a protocol or a transport; a regression; and a later-round finding is ruled like any other.
+- **The last figure flatters the judge.** The revised precedents were written from these same 56 rulings, so 66% is an in-sample number. The trade is real too: it now blocks 8 findings you accepted, up from 3.
+
+So the judge is not yet a reliable stand-in for you. `forge stats` reports how often you overrule it, and each `forge decide` adds your ruling to the project's precedents; QUESTIONS 11 has the decision this leaves you.
+
+To repeat it: `cd ~/forge && forge eval judge --specs ~/projects/sandbox --max-usd 5` (add `--precedents none` to see the judge without the rules).
+
+Estimated spend of all the real runs in this section: about $13 ($0.56 for the three smoke beads and the probe, $12.37 for the four evaluations).
+
