@@ -292,3 +292,37 @@ To repeat it: `cd ~/forge && forge eval judge --specs ~/projects/sandbox --max-u
 
 Estimated spend of all the real runs in this section: about $13 ($0.56 for the three smoke beads and the probe, $12.37 for the four evaluations).
 
+## After the first runs: research and a three-stage plan (2026-11-29)
+
+The user asked for research on judge strictness and on usage, time and code quality. Three research passes ran; the plan they approved has three stages: (1) cheaper sessions and honest measurement, then migrate the sandbox; (2) a panel of three cheap judges whose split votes are held for the user, nearest past rulings in the judge's brief, a cheap fix round, and "no repro, no block"; (3) code-quality guards and a trial gate that runs during the review. Decisions: a split vote is held for the user; about $15 estimated spend for measurements.
+
+### Stage 1: cheaper sessions (done)
+
+Measured with `scripts/measure-prefix.sh` (one-turn Haiku sessions, about a cent in all):
+
+| Session started with | Tokens in the first request |
+|---|---|
+| the flags forge used until now | 21,964 |
+| the coder's six tools | 9,282 |
+| the same, git instructions and auto-memory off | 7,650 |
+| the reviewer's four tools | 7,066 |
+| no tools | 3,334 |
+| no tools, a short system prompt (judge) | 1,187 (1,677 with the output schema) |
+
+A second worktree read 7,200 of 7,595 tokens from the first one's cache, so sessions share the prompt once the tool list is the same. Codex: 19,487 tokens per request today, 15,179 with the user's config ignored and the listings off.
+
+Real runs before and after (`scripts/smoke.sh --local`, the same two beads):
+
+| | Before | After |
+|---|---|---|
+| Standard bead, coder + reviewer on Sonnet | $0.30 | $0.15 |
+| Trivial bead's review on Sonnet | $0.12 | $0.04 |
+| Local coder, wall time | 76 s | 36 s |
+| One judge session on Opus | about $0.15 | about $0.07 |
+
+Also in this stage: `sessions.jsonl` records what each session sent (cache written, cache read, not cached, the first request's size, the usage windows), and `forge stats` prints it per role; the reviewer reads the precedents and confirmed lessons; `forge eval judge` reports kappa and how many of the judge's blocks the human wanted, takes `--judge <spec>` to replay on another model, and has `forge eval compare` (two saved runs) and `forge eval panel` (saved runs voting together).
+
+Not done as planned: skipping the trial-merge gate on an unchanged tree (DECISIONS D63).
+
+Estimated spend of this stage's real runs: about $0.45.
+

@@ -57,6 +57,42 @@ def test_claude_stream_totals() -> None:
     assert (t.rate.five_hour, t.rate.seven_day) == (0.42, 0.67)
 
 
+def test_claude_result_says_what_the_session_sent() -> None:
+    engine = engines.get("claude")
+    totals = Totals()
+    first = {"input_tokens": 2, "cache_creation_input_tokens": 7600, "cache_read_input_tokens": 0}
+    later = {"input_tokens": 2, "cache_creation_input_tokens": 300, "cache_read_input_tokens": 7600}
+    lines = [
+        {"type": "assistant", "message": {"content": [], "usage": {**first, "output_tokens": 5}}},
+        {"type": "assistant", "message": {"content": [], "usage": {**later, "output_tokens": 9}}},
+        {
+            "type": "result",
+            "subtype": "success",
+            "usage": {
+                "input_tokens": 4,
+                "cache_creation_input_tokens": 7900,
+                "cache_read_input_tokens": 7600,
+                "output_tokens": 14,
+            },
+        },
+    ]
+    for line in lines:
+        for event in engine.parse(line):
+            totals.add(event)
+    assert totals.first_prompt_tokens == 7602  # the fixed prompt plus the brief
+    assert totals.sent == {"input": 4, "cache_write": 7900, "cache_read": 7600}
+
+
+def test_codex_turns_add_up_to_what_the_session_sent() -> None:
+    engine = engines.get("codex")
+    totals = Totals()
+    usage = {"input_tokens": 24000, "cached_input_tokens": 18000, "output_tokens": 50}
+    for _ in range(2):
+        for event in engine.parse({"type": "turn.completed", "usage": usage}):
+            totals.add(event)
+    assert totals.sent == {"input": 12000, "cache_write": 0, "cache_read": 36000}
+
+
 def test_claude_tool_events_carry_what_was_called() -> None:
     engine = engines.get("claude")
     events = [
@@ -182,7 +218,43 @@ def test_claude_command_line(cfg: Config, worktree: Path, tmp_path: Path) -> Non
     assert json.loads(argv[argv.index("--json-schema") + 1]) == {"type": "object"}
     assert argv[argv.index("--setting-sources") + 1] == "user"
     assert "--dangerously-skip-permissions" not in argv
-    assert launch.env == {}
+    # lean: only the coder's tools, and a prompt other worktrees can share
+    assert argv[argv.index("--tools") + 1] == "Bash,Read,Edit,Write,Glob,Grep"
+    assert "--exclude-dynamic-system-prompt-sections" in argv and "--system-prompt" not in argv
+    assert launch.env == {
+        "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    }
+
+
+def test_each_role_gets_only_the_tools_it_needs(
+    repo: Path, cfg: Config, worktree: Path, tmp_path: Path
+) -> None:
+    from forge import config as config_mod
+
+    def tools(role: str, cfg: Config = cfg, **kw: object) -> str:
+        argv = engines.get("claude").launch(spec(cfg, worktree, tmp_path, Route(), role=role, **kw))
+        return argv.argv[argv.argv.index("--tools") + 1]
+
+    assert tools("reviewer") == "Bash,Read,Glob,Grep"
+    assert tools("planner") == "Bash,Read,Edit,Write,Glob,Grep"
+    assert tools("coder", skills=True).endswith(",Skill")  # /simplify needs the Skill tool
+    # the judge and the classifier read and answer: no tools, and a short system prompt
+    for role in ("judge", "classifier"):
+        launch = engines.get("claude").launch(spec(cfg, worktree, tmp_path, Route(), role=role))
+        argv = launch.argv
+        assert argv[argv.index("--tools") + 1] == ""
+        assert "automated software pipeline" in argv[argv.index("--system-prompt") + 1]
+        assert "--exclude-dynamic-system-prompt-sections" not in argv
+    # a project can change the list, or turn the whole thing off
+    text = (repo / "forge.toml").read_text()
+    (repo / "forge.toml").write_text(text + '\n[tools]\nreviewer = ["Bash", "Read"]\n')
+    assert tools("reviewer", config_mod.load(repo / "forge.toml")) == "Bash,Read"
+    (repo / "forge.toml").write_text(text + "\n[engines.claude]\nlean = false\n")
+    off = engines.get("claude").launch(
+        spec(config_mod.load(repo / "forge.toml"), worktree, tmp_path, Route())
+    )
+    assert "--tools" not in off.argv and off.env == {}
 
 
 def test_claude_settings_confine_the_session(cfg: Config, worktree: Path, tmp_path: Path) -> None:
@@ -285,6 +357,38 @@ def test_codex_full_review_uses_the_review_command(
     # a coder on the same route does not
     launch = engines.get("codex").launch(spec(cfg, worktree, tmp_path, route, review_base="main"))
     assert "review" not in launch.argv[:3]
+
+
+def test_codex_lean_leaves_out_the_users_plugins_but_keeps_their_model(
+    repo: Path, cfg: Config, worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from forge import config as config_mod
+
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    (home / "config.toml").write_text('model = "gpt-mine"\n[plugins.x]\nenabled = true\n')
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    argv = engines.get("codex").launch(spec(cfg, worktree, tmp_path, Route(engine="codex"))).argv
+    assert "--ignore-user-config" in argv and "features.apps=false" in argv
+    assert argv[argv.index("-m") + 1] == "gpt-mine"  # "the default" stays the user's model
+    # a model named by the route wins; an unreadable config means Codex's own default
+    named = Route(engine="codex", model="gpt-x")
+    argv = engines.get("codex").launch(spec(cfg, worktree, tmp_path, named)).argv
+    assert argv[argv.index("-m") + 1] == "gpt-x"
+    (home / "config.toml").write_text("not toml [")
+    argv = engines.get("codex").launch(spec(cfg, worktree, tmp_path, Route(engine="codex"))).argv
+    assert "-m" not in argv
+    # and it can be turned off
+    text = (repo / "forge.toml").read_text() + "\n[engines.codex]\nlean = false\n"
+    (repo / "forge.toml").write_text(text)
+    off = (
+        engines.get("codex")
+        .launch(
+            spec(config_mod.load(repo / "forge.toml"), worktree, tmp_path, Route(engine="codex"))
+        )
+        .argv
+    )
+    assert "--ignore-user-config" not in off and "-m" not in off
 
 
 def test_codex_reads_its_structured_output_from_the_last_message_file(tmp_path: Path) -> None:

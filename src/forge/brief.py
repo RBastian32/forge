@@ -297,8 +297,44 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             stat = ""
         if stat:
             lines += ["", "## Files changed", "", "```", stat[-2500:], "```"]
+    lines += _reviewer_context(project)
     lines += ["", "## The bead", "", bead.spec()]
     return "\n".join(lines)
+
+
+def _reviewer_context(project: Project) -> list[str]:
+    """What the reviewer should know before it proposes a blocker: how the
+    human ruled on earlier findings, and what earlier reviews confirmed.
+
+    The judge filters findings afterwards with the same precedents; a reviewer
+    that has read them proposes fewer blockers the judge will throw out.
+    """
+    from forge import lessons, precedents
+
+    cfg = project.cfg
+    lines: list[str] = []
+    rules = precedents.load(cfg)
+    if rules:
+        lines += [
+            "",
+            f"## How {cfg.project.human} has ruled on earlier findings",
+            "",
+            rules,
+            "",
+            "Use these to set severity: a finding of a kind ruled not blocking is P1 or P2. "
+            "Still report it.",
+        ]
+    learned = lessons.load(cfg, limit=cfg.lessons.max_in_prompt)
+    if learned:
+        lines += [
+            "",
+            "## Problems confirmed in earlier reviews of this project",
+            "",
+            *[f"- {rule}" for rule in learned],
+            "",
+            "Check whether this change repeats one of them.",
+        ]
+    return lines
 
 
 def judge_brief(project: Project, bead: Bead, ctx: Context) -> str:

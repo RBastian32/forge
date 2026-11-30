@@ -30,6 +30,19 @@ DISALLOWED_TOOLS = (
     "DesignSync",
 )
 DEFAULT_MODEL = "claude-sonnet-5-5"
+# A role with no tools reads its brief and answers: it is not a coding agent,
+# so it does not get Claude Code's own (long) system prompt either.
+PLAIN_SYSTEM_PROMPT = (
+    "You are one step in an automated software pipeline that no person watches. "
+    "The message holds everything you need: read it, do what it asks, and give the "
+    "answer in the form it asks for. Write plainly."
+)
+# Sections of the prompt that differ per worktree or per start stop sessions
+# from reading each other's cached prompt; these two are not needed here.
+LEAN_ENV = {
+    "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+}
 
 
 def _tool_detail(name: str, data: dict[str, Any]) -> str:
@@ -92,6 +105,17 @@ class ClaudeEngine:
             # No MCP servers and no claude.ai connectors: with permissions
             # bypassed, a session could otherwise act on the user's Drive.
             argv += ["--strict-mcp-config"]
+        lean = settings.lean
+        if lean:
+            tools = cfg.tools.role(spec.role)
+            if spec.skills and "Skill" not in tools:
+                tools.append("Skill")
+            # One argument: "" means no built-in tools at all.
+            argv += ["--tools", ",".join(tools)]
+            if tools:
+                argv += ["--exclude-dynamic-system-prompt-sections"]
+            else:
+                argv += ["--system-prompt", PLAIN_SYSTEM_PROMPT]
         argv += ["--verbose", "--output-format", "stream-json"]
         if spec.max_turns:
             argv += ["--max-turns", str(spec.max_turns)]
@@ -107,10 +131,10 @@ class ClaudeEngine:
             )
         )
         argv += ["--settings", str(settings_path), "--setting-sources", "user"]
-        env: dict[str, str] = {}
+        env: dict[str, str] = dict(LEAN_ENV) if lean else {}
         if self.local:
             local = cfg.local
-            env = {
+            env |= {
                 "ANTHROPIC_BASE_URL": local.base_url,
                 "ANTHROPIC_AUTH_TOKEN": "ollama",
                 "ANTHROPIC_API_KEY": "",
@@ -158,6 +182,12 @@ class ClaudeEngine:
             }
             cost = obj.get("total_cost_usd")
             status = obj.get("api_error_status")
+            whole = obj.get("usage") or {}
+            sent = {
+                "input": int(whole.get("input_tokens") or 0),
+                "cache_write": int(whole.get("cache_creation_input_tokens") or 0),
+                "cache_read": int(whole.get("cache_read_input_tokens") or 0),
+            }
             return [
                 Event(
                     "result",
@@ -168,6 +198,7 @@ class ClaudeEngine:
                     turns=obj.get("num_turns") if isinstance(obj.get("num_turns"), int) else None,
                     structured=obj.get("structured_output"),
                     model_usage=usage,
+                    sent=sent if any(sent.values()) else {},
                     api_status=status if isinstance(status, int) else None,
                 )
             ]

@@ -180,6 +180,31 @@ class Session:
     kill_grace: str = "60s"
 
 
+def _edit_tools() -> list[str]:
+    return ["Bash", "Read", "Edit", "Write", "Glob", "Grep"]
+
+
+@dataclass(frozen=True)
+class Tools:
+    """The Claude Code tools each role's session gets (``[engines.*] lean``).
+
+    Every tool a session can call is described in its prompt, on every turn,
+    so a role gets only what its work needs. An empty list means no tools: the
+    judge and the classifier read their brief and answer.
+    """
+
+    coder: list[str] = field(default_factory=_edit_tools)
+    planner: list[str] = field(default_factory=_edit_tools)
+    reviewer: list[str] = field(default_factory=lambda: ["Bash", "Read", "Glob", "Grep"])
+    judge: list[str] = field(default_factory=list)
+    classifier: list[str] = field(default_factory=list)
+
+    def role(self, name: str) -> list[str]:
+        """The tools of a role; a role this table does not know gets the coder's."""
+        known = getattr(self, name, None)
+        return list(self.coder if known is None else known)
+
+
 @dataclass(frozen=True)
 class Budget:
     max_turns: int = 60
@@ -242,6 +267,10 @@ class Local:
 class EngineSettings:
     bin: str = ""
     sandbox: Literal["on", "off"] = "on"
+    # Claude Code only: start a session with just the tools its role needs and
+    # no skill listing. Measured 2026-11-29: the fixed prompt of a session falls
+    # from about 22,000 tokens to about 7,600 (coder) or 1,700 (judge).
+    lean: bool = True
 
 
 @dataclass(frozen=True)
@@ -384,6 +413,7 @@ class Config:
     local: Local = field(default_factory=Local)
     engines: Engines = field(default_factory=Engines)
     sandbox: Sandbox = field(default_factory=Sandbox)
+    tools: Tools = field(default_factory=Tools)
     telegram: Telegram = field(default_factory=Telegram)
     paths: Paths = field(default_factory=Paths)
     dispatch: Dispatch = field(default_factory=Dispatch)

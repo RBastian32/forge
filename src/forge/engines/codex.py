@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import tomllib
+from pathlib import Path
 from typing import Any
 
 from forge import sandbox
@@ -11,6 +14,32 @@ from forge.engines import pricing
 from forge.engines.base import Launch, SessionSpec, extract_json
 from forge.events import Event, Totals, short
 from forge.ratelimit import rate_from_text
+
+# What a lean session leaves out of every request: the listings of bundled
+# skills, apps and the multi-agent tools. With the user's config ignored (its
+# plugins and MCP servers), a one-line request fell from 19,487 to 15,179 input
+# tokens (measured 2026-11-29).
+LEAN_OVERRIDES = (
+    "skills.bundled.enabled=false",
+    "skills.include_instructions=false",
+    "features.multi_agent=false",
+    "features.apps=false",
+)
+
+
+def user_default_model() -> str:
+    """The model set in the user's Codex config ("" when none or unreadable).
+
+    A lean session ignores that file, so "the Codex default" would otherwise
+    stop meaning the model the user chose.
+    """
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        data = tomllib.loads((home / "config.toml").read_text())
+    except (OSError, ValueError):
+        return ""
+    model = data.get("model")
+    return model if isinstance(model, str) else ""
 
 
 class CodexEngine:
@@ -27,8 +56,14 @@ class CodexEngine:
         if review:
             argv += ["review", "--base", spec.review_base]
         argv += ["--json", "--skip-git-repo-check"]
-        if spec.route.model:
-            argv += ["-m", spec.route.model]
+        model = spec.route.model
+        if settings.lean:
+            argv += ["--ignore-user-config"]
+            for override in LEAN_OVERRIDES:
+                argv += ["-c", override]
+            model = model or user_default_model()
+        if model:
+            argv += ["-m", model]
         if spec.route.effort:
             argv += ["-c", f"model_reasoning_effort={spec.route.effort}"]
         if settings.sandbox == "on" and not review:
@@ -67,6 +102,12 @@ class CodexEngine:
                     thinking_tokens=int(usage.get("reasoning_output_tokens") or 0),
                     input_tokens=int(usage.get("input_tokens") or 0),
                     cached_tokens=cached,
+                    # Codex reports a whole turn (several requests) at once.
+                    sent={
+                        "input": max(0, int(usage.get("input_tokens") or 0) - cached),
+                        "cache_write": int(usage.get("cache_write_input_tokens") or 0),
+                        "cache_read": cached,
+                    },
                 ),
                 Event("result"),
             ]

@@ -115,6 +115,32 @@ def test_turns_per_role_median_p90_and_max() -> None:
     assert turns["judge"]["max"] == 2
 
 
+def test_tokens_sent_per_role_and_the_size_of_the_first_request() -> None:
+    def tok(n: int, role: str, engine: str, first: int, write: int, read: int) -> dict:
+        return {
+            **sess(n, "tst-A", role, "standard", 0.1, 4),
+            "engine": engine, "first_prompt_tokens": first, "input_tokens": 10,
+            "cache_write_tokens": write, "cache_read_tokens": read, "output_tokens": 100,
+        }  # fmt: skip
+
+    rows = [
+        tok(1, "coder", "claude", 8000, 8000, 30000),
+        tok(2, "coder", "claude", 7000, 500, 40000),
+        tok(3, "reviewer", "codex", 96000, 0, 71000),  # a whole turn: not a first request
+        sess(4, "tst-A", "judge", "standard", 0.1, 1),  # recorded before forge kept these
+    ]
+    data = stats.compute(rows, [])
+    assert data["tokens"]["coder"] == {
+        "sessions": 2, "input": 20, "cache_write": 8500, "cache_read": 70000, "output": 200,
+        "first_prompt_median": 7500,
+    }  # fmt: skip
+    assert data["tokens"]["reviewer"]["first_prompt_median"] is None
+    assert "judge" not in data["tokens"]
+    text = stats.render(data)
+    assert "coder            8,500 / 70,000 / 20 / 200 in 2 sessions" in text
+    assert "first request median 7,500 tokens" in text
+
+
 def test_percentile_is_nearest_rank() -> None:
     assert stats.percentile(list(range(1, 11)), 90) == 9
     assert stats.percentile([7], 90) == 7

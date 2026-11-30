@@ -186,7 +186,7 @@ A limit reply is recognised from the result event (`is_error` with a 429 or a "h
 
 ## Safety of sessions
 
-Sessions stay unattended but are confined: a per-session Claude Code settings file turns on the sandbox, forbids unsandboxed commands, limits writes to the worktree, the shared git directory, the bd database and `.forge/state`, limits the network, and adds deny rules for `~/.ssh`, shell profiles and tool configuration. A session also gets no MCP server and no claude.ai connector unless `[sandbox] mcp = true`, because a connector call goes around the sandbox. The environment passed to a session is built from an allow-list, so `TELEGRAM_*` and other tokens never reach it. In `pr` mode the dispatcher itself pushes, opens PRs and posts comments, so sessions do not need `GH_TOKEN`.
+Sessions stay unattended but are confined: a per-session Claude Code settings file turns on the sandbox, forbids unsandboxed commands, limits writes to the worktree, the shared git directory, the bd database and `.forge/state`, limits the network, and adds deny rules for `~/.ssh`, shell profiles and tool configuration. A session also gets no MCP server and no claude.ai connector unless `[sandbox] mcp = true`, because a connector call goes around the sandbox. A session is also started with only the tools its role needs (`[tools]`; the judge and the classifier have none), which is what keeps the fixed prompt of a session small. The environment passed to a session is built from an allow-list, so `TELEGRAM_*` and other tokens never reach it. In `pr` mode the dispatcher itself pushes, opens PRs and posts comments, so sessions do not need `GH_TOKEN`.
 
 ## How an app would connect
 

@@ -74,3 +74,9 @@ The two mistakes do not cost the same. A finding wrongly let pass is merged and 
 
 **Assumed:** ship the revised precedents (stricter), and keep the judge's rulings final as the brief asks. **If not:** the precedents are plain text in `.forge/precedents.md` of each project; delete the rules you disagree with. If you would rather see every finding the judge waves through before the merge, say so: that is a small change (a hold state before the merge), and it is in `docs/ROADMAP.md`.
 
+## 12. Sessions no longer have subagents, web search or skills
+
+To cut the fixed prompt of every session by about two thirds (DECISIONS D62), a coder now gets `Bash, Read, Edit, Write, Glob, Grep`, a reviewer `Bash, Read, Glob, Grep`, and the judge and classifier no tools. Subagents (`Task`), `WebSearch` and the `Skill` tool are gone, except that a tier with `simplify = true` keeps `Skill` for `/simplify`.
+
+**Assumed:** that is the right trade; the brief and the context pack replace exploration by subagents, and the sandbox already stops most web access. **If not:** add a tool to a role under `[tools]` in `forge.toml` (for example `coder = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebSearch"]`), or set `lean = false` under `[engines.claude]` for everything.
+

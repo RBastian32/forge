@@ -91,6 +91,23 @@ def test_names_are_filled_in(project: Project) -> None:
     assert "reach sam" in judge and "{human}" not in judge
 
 
+def test_the_reviewer_reads_the_precedents_and_the_confirmed_lessons(project: Project) -> None:
+    from forge import lessons
+
+    bead = project.tracker.create("T", assignee="Alice", acceptance="1. a")
+    plain = brief.build(project, bead, brief.Context(role="reviewer"))
+    assert "has ruled on earlier findings" not in plain  # nothing to show yet
+    precedents.ensure(project.cfg, seed=False)
+    precedents.append(project.cfg, "Unusual canvas sizes are not blocking.")
+    lessons.add(project.cfg, "Check the countdown against the panel width, not 32.")
+    text = brief.build(project, bead, brief.Context(role="reviewer"))
+    assert "## How sam has ruled on earlier findings" in text
+    assert "- Unusual canvas sizes are not blocking." in text
+    assert "Still report it." in text  # the rules set severity; they do not silence findings
+    assert "- Check the countdown against the panel width, not 32." in text
+    assert text.index("has ruled on earlier findings") < text.index("## The bead")
+
+
 def test_the_whole_coder_prompt_is_a_fraction_of_the_old_one(project: Project) -> None:
     """CODER.md alone was 24.5 KB, plus a 5.3 KB project.md."""
     bead = project.tracker.create(

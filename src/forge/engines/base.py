@@ -27,6 +27,7 @@ class SessionSpec:
     schema: dict[str, Any] | None = None  # ask for structured output of this shape
     write_roots: list[Path] = field(default_factory=list)  # writable besides cwd
     review_base: str = ""  # for engines with a built-in review command
+    skills: bool = False  # the session must be able to run a skill (/simplify)
 
 
 @dataclass

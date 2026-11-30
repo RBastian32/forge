@@ -74,6 +74,7 @@ def compute(
         "events": len(events),
         "cost": _costs(sessions),
         "turns": _turns(sessions),
+        "tokens": _tokens(sessions),
         "outcomes": _outcomes(sessions),
         "review_rounds": _review_rounds(events),
         "rulings": _rulings(events),
@@ -106,6 +107,39 @@ def _costs(sessions: list[dict[str, Any]]) -> dict[str, Any]:
         "by_tier": group("tier"),
         "by_role": group("role"),
     }
+
+
+CLAUDE_ENGINES = ("claude", "claude-local", "fw")
+
+
+def _tokens(sessions: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Per role: what sessions sent, and the size of the first request.
+
+    The first request of a Claude Code session is its fixed prompt (system
+    prompt and tool descriptions) plus forge's brief; every later turn sends it
+    again. Other engines report a whole turn at once, so they have no figure.
+    """
+    by_role: dict[str, dict[str, Any]] = {}
+    firsts: dict[str, list[float]] = defaultdict(list)
+    for s in sessions:
+        if "cache_read_tokens" not in s:
+            continue  # recorded before forge kept these
+        role = str(s.get("role") or "-")
+        row = by_role.setdefault(
+            role, {"sessions": 0, "input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
+        )
+        row["sessions"] += 1
+        row["input"] += int(s.get("input_tokens") or 0)
+        row["cache_write"] += int(s.get("cache_write_tokens") or 0)
+        row["cache_read"] += int(s.get("cache_read_tokens") or 0)
+        row["output"] += int(s.get("output_tokens") or 0)
+        first = s.get("first_prompt_tokens")
+        if s.get("engine") in CLAUDE_ENGINES and isinstance(first, (int, float)) and first:
+            firsts[role].append(float(first))
+    for role, row in by_role.items():
+        vals = firsts.get(role)
+        row["first_prompt_median"] = _num(statistics.median(vals)) if vals else None
+    return by_role
 
 
 def _turns(sessions: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -281,6 +315,15 @@ def render(data: dict[str, Any]) -> str:
             out.append(
                 f"  {role:<16} median {t['median']}, p90 {t['p90']}, max {t['max']} "
                 f"({t['sessions']} sessions)"
+            )
+    if data.get("tokens"):
+        out.append("Tokens sent per role (cache written / cache read / not cached / output):")
+        for role, t in data["tokens"].items():
+            first = t["first_prompt_median"]
+            out.append(
+                f"  {role:<16} {t['cache_write']:,} / {t['cache_read']:,} / {t['input']:,} / "
+                f"{t['output']:,} in {t['sessions']} sessions"
+                + (f"; first request median {first:,} tokens" if first else "")
             )
     out.append("Sessions by outcome: " + ", ".join(f"{k} {v}" for k, v in data["outcomes"].items()))
     rr = data["review_rounds"]

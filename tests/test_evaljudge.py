@@ -180,3 +180,81 @@ def test_it_runs_outside_a_project() -> None:
     cfg = evaljudge.fallback_config()
     assert cfg.routing.judge.model == "claude-opus-5-5"
     assert evaljudge.run(cfg, dry_run=True).ok
+
+
+def saved(tmp_path: Path, name: str, rulings: dict[str, str], judge: str = "j") -> Path:
+    """A saved result: finding id -> ruling; ids starting with f are ones the human said fix."""
+    outcomes = []
+    for key, ruling in rulings.items():
+        expected = "blocks" if key.startswith("f") else "not_blocking"
+        agrees = ruling == "blocks" if expected == "blocks" else ruling != "blocks"
+        outcomes.append(
+            {"bead": "b", "finding": key, "expected": expected, "ruling": ruling, "agrees": agrees}
+        )
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps({"judge": judge, "outcomes": outcomes}))
+    return path
+
+
+def test_kappa_is_zero_for_a_judge_that_never_blocks() -> None:
+    never = [(True, False)] * 5 + [(False, False)] * 5
+    assert evaljudge.kappa(never) == 0.0
+    assert evaljudge.kappa([(True, True), (False, False)] * 4) == 1.0
+    assert evaljudge.kappa([]) == 0.0
+
+
+def test_the_report_shows_kappa_and_how_many_blocks_the_human_wanted(
+    cfg: Config, engines: FakeEngines
+) -> None:
+    engines.plan(
+        {
+            "match": {"bead": "sbx-6ja.47"},  # the human accepted all four
+            "steps": rulings(e1="blocks", e2="not_blocking", e3="not_blocking", e4="follow_up"),
+        }
+    )
+    result = evaljudge.run(cfg, limit=1)
+    assert (result.data["blocks"], result.data["blocks_the_human_wanted"]) == (1, 0)
+    assert "of the 1 findings the judge blocked, the human wanted 0 fixed" in result.message
+    assert "kappa 0.0" in result.message
+
+
+def test_another_model_can_sit_in_the_judges_seat(cfg: Config, engines: FakeEngines) -> None:
+    from forge import routes
+
+    engines.plan({"steps": rulings(e1="blocks")})
+    result = evaljudge.run(cfg, limit=1, judge=routes.parse_spec("sonnet-low", "judge"))
+    argv = engines.calls()[0]["argv"]
+    assert argv[argv.index("--model") + 1] == "claude-sonnet-5-5"
+    assert argv[argv.index("--effort") + 1] == "low"
+    assert result.data["judge"] == "cc/claude-sonnet-5-5"
+
+
+def test_compare_counts_the_findings_only_one_judge_got_right(tmp_path: Path) -> None:
+    a = saved(tmp_path, "a", {"f1": "blocks", "f2": "blocks", "a1": "not_blocking", "a2": "blocks"})
+    b = saved(tmp_path, "b", {"f1": "blocks", "f2": "follow_up", "a1": "blocks", "a2": "blocks"})
+    result = evaljudge.compare(a, b)
+    assert result.ok and result.data["findings"] == 4
+    assert (result.data["both_right"], result.data["only_a"], result.data["only_b"]) == (1, 2, 0)
+    assert result.data["p"] == 0.5 and "could easily be chance" in result.message
+    assert evaljudge.mcnemar(0, 10) == 0.002 and evaljudge.mcnemar(0, 0) == 1.0
+    assert not evaljudge.compare(a, tmp_path / "missing.json").ok
+
+
+def test_a_panel_acts_only_where_every_judge_agrees(tmp_path: Path) -> None:
+    one = saved(
+        tmp_path, "1", {"f1": "blocks", "f2": "blocks", "a1": "not_blocking", "a2": "blocks"}
+    )
+    two = saved(
+        tmp_path, "2", {"f1": "blocks", "f2": "follow_up", "a1": "follow_up", "a2": "blocks"}
+    )
+    three = saved(
+        tmp_path, "3", {"f1": "blocks", "f2": "blocks", "a1": "not_blocking", "a2": "spec_question"}
+    )
+    data = evaljudge.panel([one, two, three]).data
+    # f1: all block (right). f2: split, held. a1: all pass (right). a2: one asks, held.
+    assert (data["acted"], data["held"]) == (2, 2)
+    assert (data["held_fix"], data["held_accept"]) == (1, 1)
+    assert data["agree_when_acting"] == 2 and data["kappa"] == 1.0
+    assert (data["blocks"], data["blocks_the_human_wanted"]) == (1, 1)
+    assert (data["passes"], data["passes_the_human_wanted_fixed"]) == (1, 0)
+    assert not evaljudge.panel([one]).ok

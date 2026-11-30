@@ -23,6 +23,7 @@ tests, which use a fake engine.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import tempfile
 import time
@@ -34,10 +35,10 @@ from typing import Any
 from forge import brief, engines, findings, precedents, sandbox
 from forge import config as config_mod
 from forge.api import Result
-from forge.config import Config
+from forge.config import Config, Route
 from forge.engines.base import SessionSpec
 from forge.findings import Finding
-from forge.records import read_jsonl, write_json_atomic
+from forge.records import read_json, read_jsonl, write_json_atomic
 from forge.runner import SessionResult, run_session
 
 DATA_NAME = "findings-and-decisions.jsonl"
@@ -88,11 +89,18 @@ class Report:
         ruled = [o for o in self.outcomes if o.ruling]
         fix = [o for o in ruled if o.expected == "blocks"]
         accept = [o for o in ruled if o.expected == "not_blocking"]
+        blocked = [o for o in ruled if o.ruling == "blocks"]
         return {
             "findings": len(self.outcomes),
             "ruled": len(ruled),
             "agree": sum(o.agrees for o in ruled),
             "agreement": _share(sum(o.agrees for o in ruled), len(ruled)),
+            # Agreement alone flatters a lenient judge: "never block" scores the
+            # share of findings the human accepted. Kappa is agreement beyond
+            # what chance would give; the two rates say where the errors are.
+            "kappa": kappa([(o.expected == "blocks", o.ruling == "blocks") for o in ruled]),
+            "blocks": len(blocked),
+            "blocks_the_human_wanted": sum(o.expected == "blocks" for o in blocked),
             "human_said_fix": len(fix),
             "judge_blocked_those": sum(o.ruling == "blocks" for o in fix),
             "human_accepted": len(accept),
@@ -110,6 +118,140 @@ class Report:
 
 def _share(part: int, whole: int) -> float:
     return round(part / whole, 3) if whole else 0.0
+
+
+def kappa(pairs: list[tuple[bool, bool]]) -> float:
+    """Cohen's kappa for (the human blocked, the judge blocked) pairs: 0 is no
+    better than chance, 1 is full agreement."""
+    n = len(pairs)
+    if not n:
+        return 0.0
+    observed = sum(a == b for a, b in pairs) / n
+    human = sum(a for a, _ in pairs) / n
+    judge = sum(b for _, b in pairs) / n
+    chance = human * judge + (1 - human) * (1 - judge)
+    return round((observed - chance) / (1 - chance), 2) if chance < 1 else 0.0
+
+
+def mcnemar(only_first: int, only_second: int) -> float:
+    """Exact two-sided p-value that two judges are equally often right, from
+    the findings only one of them got right."""
+    import math
+
+    n = only_first + only_second
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(min(only_first, only_second) + 1)) / 2**n
+    return float(round(min(1.0, 2 * tail), 3))
+
+
+def _load_outcomes(path: Path) -> tuple[str, dict[tuple[str, str], dict[str, Any]]]:
+    data = read_json(path, None)
+    if not isinstance(data, dict) or not isinstance(data.get("outcomes"), list):
+        raise ValueError(f"{path} is not a saved `forge eval judge` result")
+    label = f"{data.get('judge', '?')} ({path.name})"
+    return label, {(str(o["bead"]), str(o["finding"])): o for o in data["outcomes"]}
+
+
+def compare(first: Path, second: Path) -> Result:
+    """Two saved runs on the same findings: which judge is right more often."""
+    try:
+        name_a, a = _load_outcomes(first)
+        name_b, b = _load_outcomes(second)
+    except (OSError, ValueError) as exc:
+        return Result.fail(str(exc), 2)
+    shared = sorted(set(a) & set(b))
+    if not shared:
+        return Result.fail("The two files have no finding in common.", 2)
+    both = sum(a[k]["agrees"] and b[k]["agrees"] for k in shared)
+    only_a = [k for k in shared if a[k]["agrees"] and not b[k]["agrees"]]
+    only_b = [k for k in shared if b[k]["agrees"] and not a[k]["agrees"]]
+    p = mcnemar(len(only_a), len(only_b))
+    n = len(shared)
+    verdict = (
+        "The difference could easily be chance."
+        if p > 0.05
+        else "The difference is unlikely to be chance."
+    )
+    lines = [
+        f"{n} findings ruled by both.",
+        f"  A: {name_a}: right on {both + len(only_a)} ({(both + len(only_a)) / n:.0%})",
+        f"  B: {name_b}: right on {both + len(only_b)} ({(both + len(only_b)) / n:.0%})",
+        f"  only A right: {len(only_a)}; only B right: {len(only_b)}; both right: {both}",
+        f"  McNemar p = {p}. {verdict}",
+    ]
+    return Result(
+        True,
+        "\n".join(lines),
+        data={
+            "findings": n,
+            "a": name_a,
+            "b": name_b,
+            "both_right": both,
+            "only_a": len(only_a),
+            "only_b": len(only_b),
+            "p": p,
+        },
+    )
+
+
+def panel(paths: list[Path]) -> Result:
+    """What a panel of the saved judges would do: act where all of them agree,
+    hold the finding for the human where they do not."""
+    try:
+        runs = [_load_outcomes(path) for path in paths]
+    except (OSError, ValueError) as exc:
+        return Result.fail(str(exc), 2)
+    if len(runs) < 2:
+        return Result.fail("A panel needs at least two saved runs.", 2)
+    shared = sorted(set.intersection(*[set(outcomes) for _, outcomes in runs]))
+    if not shared:
+        return Result.fail("The files have no finding in common.", 2)
+    acted: list[tuple[bool, bool]] = []  # (the human blocked, the panel blocked)
+    held_fix = held_accept = 0
+    for key in shared:
+        votes = {outcomes[key]["ruling"] == "blocks" for _, outcomes in runs}
+        asked = any(outcomes[key]["ruling"] in ("spec_question", "") for _, outcomes in runs)
+        human = runs[0][1][key]["expected"] == "blocks"
+        if len(votes) > 1 or asked:
+            held_fix += human
+            held_accept += not human
+        else:
+            acted.append((human, votes.pop()))
+    right = sum(h == p for h, p in acted)
+    n, held = len(shared), held_fix + held_accept
+    blocked = [h for h, p in acted if p]
+    passed = [h for h, p in acted if not p]
+    lines = [
+        "Panel: " + "; ".join(name for name, _ in runs),
+        f"{n} findings. The panel is unanimous on {len(acted)} ({len(acted) / n:.0%}) and "
+        f"holds {held} for the human ({held_fix} the human said fix, {held_accept} accepted).",
+    ]
+    if acted:
+        lines += [
+            f"  where it acts, it agrees with the human on {right} of {len(acted)} "
+            f"({right / len(acted):.0%}); kappa {kappa(acted)}",
+            f"  it blocks {len(blocked)}: the human wanted {sum(blocked)} of them fixed",
+            f"  it lets {len(passed)} pass: the human wanted {sum(passed)} of them fixed",
+        ]
+    return Result(
+        True,
+        "\n".join(lines),
+        data={
+            "findings": n,
+            "acted": len(acted),
+            "held": held,
+            "held_fix": held_fix,
+            "held_accept": held_accept,
+            "agree_when_acting": right,
+            "kappa": kappa(acted),
+            "blocks": len(blocked),
+            "blocks_the_human_wanted": sum(blocked),
+            "passes": len(passed),
+            "passes_the_human_wanted_fixed": sum(passed),
+            "judges": [name for name, _ in runs],
+        },
+    )
 
 
 def default_data_dir() -> Path:
@@ -257,6 +399,7 @@ def run(
     out: Path | None = None,
     progress: Callable[[str], None] | None = None,
     show: Callable[[str], Any] | None = None,
+    judge: Route | None = None,
 ) -> Result:
     """Replay the labelled findings through the judge.
 
@@ -271,6 +414,9 @@ def run(
         cases = cases[:limit]
     with_spec = add_specs(cases, show) if show is not None else 0
     spec_note = f"; full spec for {with_spec} of {len(cases)} beads" if show is not None else ""
+    if judge is not None:
+        # Another model in the judge's seat, for this replay only.
+        cfg = dataclasses.replace(cfg, routing=dataclasses.replace(cfg.routing, judge=judge))
     route = cfg.routing.judge
     rules = _precedent_text(precedents_from, cfg)
     human = cfg.project.human
@@ -392,6 +538,9 @@ def render(report: Report) -> str:
         f"  the human accepted:      the judge let {s['judge_let_those_pass']} of "
         f"{s['human_accepted']} pass",
         f"  asked the human instead: {s['spec_questions']}    gave no ruling: {s['no_ruling']}",
+        f"  of the {s['blocks']} findings the judge blocked, the human wanted "
+        f"{s['blocks_the_human_wanted']} fixed",
+        f"  kappa {s['kappa']} (0 = no better than chance, 1 = full agreement)",
         f"Cost: ${s['cost_usd']:.2f} est. in {s['sessions']} sessions",
     ]
     if s["unknown_costs"]:
@@ -430,10 +579,27 @@ def register(add: Any) -> None:
         from forge.config import ConfigError
 
         cli._human_only(args, "eval")
+        files = [Path(f).expanduser() for f in args.files]
+        if args.what == "compare":
+            if len(files) != 2:
+                return Result.fail("Usage: forge eval compare <first.json> <second.json>", 2)
+            return compare(files[0], files[1])
+        if args.what == "panel":
+            return panel(files)
+        if files:
+            return Result.fail("forge eval judge takes no file; did you mean compare or panel?", 2)
         try:
             cfg = cli._project(args).cfg
         except ConfigError:
             cfg = fallback_config()
+        judge = None
+        if args.judge:
+            from forge import routes
+
+            try:
+                judge = routes.parse_spec(args.judge, "judge")
+            except routes.RouteError as exc:
+                return Result.fail(str(exc), 2)
         show = None
         if args.specs:
             from forge.beads import BdTracker
@@ -442,6 +608,7 @@ def register(add: Any) -> None:
         return run(
             cfg,
             show=show,
+            judge=judge,
             data_dir=Path(args.data) if args.data else None,
             max_usd=args.max_usd,
             per_session_usd=args.per_session_usd,
@@ -453,7 +620,18 @@ def register(add: Any) -> None:
         )
 
     p = add("eval", handler, "Replay past findings through the judge and compare with the human.")
-    p.add_argument("what", choices=("judge",))
+    p.add_argument(
+        "what",
+        choices=("judge", "compare", "panel"),
+        help="judge: replay; compare: two saved runs; panel: saved runs voting together",
+    )
+    p.add_argument("files", nargs="*", help="saved results (--out files), for compare and panel")
+    p.add_argument(
+        "--judge",
+        metavar="SPEC",
+        help="replay on another model, as in forge route set (sonnet, haiku, codex-med, "
+        "engine:model@effort)",
+    )
     p.add_argument(
         "--max-usd", type=float, default=5.0, help="stop starting sessions at this spend"
     )

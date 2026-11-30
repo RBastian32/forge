@@ -1219,6 +1219,7 @@ class Dispatcher:
             max_usd=budget.max_usd,
             schema=schema,
             review_base=actions.base_of(self.project, job.bead) if job.kind == "review" else "",
+            skills=bool(getattr(ctx, "simplify", False)),
         )
         launch = engine.launch(spec)
         env = sandbox.session_env(
@@ -1675,6 +1676,14 @@ class Dispatcher:
             "thinking_tokens": totals.thinking_tokens,
             "context_tokens": totals.context_tokens,
             "cached_tokens": totals.cached_tokens,
+            # Usage, not money: what the session sent, and how full the
+            # provider's windows were when it ran (0-1, when the engine says).
+            "first_prompt_tokens": totals.first_prompt_tokens,
+            "input_tokens": totals.sent.get("input", 0),
+            "cache_write_tokens": totals.sent.get("cache_write", 0),
+            "cache_read_tokens": totals.sent.get("cache_read", 0),
+            "five_hour": totals.rate.five_hour if totals.rate else None,
+            "seven_day": totals.rate.seven_day if totals.rate else None,
             "cost_usd": cost,
             "cost_kind": cost_kind,
             "exit_code": result.exit_code,

@@ -39,6 +39,9 @@ class Event:
     thinking_tokens: int = 0
     input_tokens: int = 0  # prompt size of the turn, cache included: a level
     cached_tokens: int = 0
+    # What was sent over the whole session (result) or one whole turn (usage):
+    # keys "input" (not cached), "cache_write" and "cache_read".
+    sent: dict[str, int] = field(default_factory=dict)
     final: bool = False
     rate: RateInfo | None = None
     # result
@@ -64,6 +67,8 @@ class Totals:
     thinking_tokens: int = 0
     context_tokens: int = 0  # the largest prompt seen
     cached_tokens: int = 0
+    first_prompt_tokens: int = 0  # the first request: the fixed prompt plus the brief
+    sent: dict[str, int] = field(default_factory=dict)  # input, cache_write, cache_read
     cost_usd: float | None = None  # as reported by the engine
     model_usage: dict[str, dict[str, int]] = field(default_factory=dict)
     finished: bool = False  # a result event arrived
@@ -97,8 +102,12 @@ class Totals:
                 self.output_tokens += event.output_tokens
                 self.thinking_tokens += event.thinking_tokens
             self.context_tokens = max(self.context_tokens, event.input_tokens)
+            if event.input_tokens and not self.first_prompt_tokens:
+                self.first_prompt_tokens = event.input_tokens
             if event.cached_tokens:
                 self.cached_tokens = event.cached_tokens
+            for key, value in event.sent.items():
+                self.sent[key] = self.sent.get(key, 0) + value
         elif kind == "rate":
             if event.rate is not None:
                 self.rate = _merge_rate(self.rate, event.rate)
@@ -118,6 +127,8 @@ class Totals:
                 self.turns = event.turns
             if event.structured is not None:
                 self.structured = event.structured
+            if event.sent:
+                self.sent = dict(event.sent)  # the engine's own total replaces the sum
             if event.model_usage:
                 self.model_usage = event.model_usage
                 output = sum(u.get("outputTokens", 0) for u in event.model_usage.values())

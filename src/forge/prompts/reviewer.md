@@ -21,7 +21,7 @@ The brief lists the findings that were confirmed in the previous round. Check wh
 
 ## Depth
 
-The brief names the review mode. `quick`: one careful read of the diff against the acceptance criteria; run only what you need to settle a doubt. `standard`: the full check described above. `full`: also read the code around the change that it depends on or that depends on it, and run the gate.
+The brief names the review mode. `quick`: one careful read of the diff against the acceptance criteria; run only what you need to settle a doubt. `standard`: the full check described above. `full`: also read the code around the change that it depends on or that depends on it. The gate passed at handoff on this exact commit; run it again only when a finding depends on its result.
 
 ## Output
 
