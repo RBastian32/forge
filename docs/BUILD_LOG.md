@@ -622,3 +622,35 @@ It also measured, on the real project, a board refresh of up to 25 seconds again
 
 **What could not be tested here:** how it looks. The colours and frames were checked by printing them, not by a person at the screen; that judgment is the person's.
 
+## The first run steered by the lead (the backpack's "owner is near" stage, 2026-11-30 to 12-01)
+
+**The task.** Seven beads for the firmware: decide whether the owner's phone is near, the security rule, the pairing window and link rules, keys and views, the screens, the NimBLE link, and the wiring. Five are logic tested on the computer, two are ESP-IDF code only the board can test. The assistant wrote the spec and the beads and a Bluetooth digest, then started `forge run` with the lead on and did not answer anything.
+
+**Before the run**, `forge lead check` read all eight open beads against the plan in one session ($1.35) and found four real problems in the specs, two of them beads that contradicted each other. They were fixed before the work was handed over.
+
+**The run:** 22:21 to 00:55, 2 hours 34 minutes. All seven beads merged and pushed; the gate on main passes from clean (76 host test programs, 45 source files built, flash 703 kB of 1 MB). 36 sessions, every one ended "ok"; $17.39 est. on Claude plus 14 sessions on Codex that have no price.
+
+| | The afternoon (33 beads, the assistant answering) | This run (7 beads, the lead answering) |
+|---|---|---|
+| Stops that needed an answer | about 20 | 3 |
+| Answered by a person or the assistant | all | none |
+| Longest time a stop waited | 50 minutes | 15 seconds |
+| Passed review in round 1 | 24 of 36 | 5 of 7 |
+
+**What the lead decided** (three decisions, none passed on, about $0.45 in all):
+
+1. A tester found that a bead told it to put the phone's label in a panel the home page does not have. The lead chose, in fifteen seconds, to add a security strip at the bottom of the page and make the six panels shorter, giving the specification as its reason.
+2. and 3. Both hard beads ran over their $4 budget between a handoff and its review. The lead allowed each one more $4, once, saying why the work was worth finishing. This is the stop the assistant had to sort out by hand in the afternoon (D89).
+
+**What the lead got wrong, found by a person looking:** decision 1 was reasonable on paper and made the home page worse. With shorter panels the large values run into the panel titles, and the review passed it, although the bead's criteria said that no text may overlap "checked by looking at the pictures". The assistant saw it in the pictures after the run and filed a bead with criteria a test can measure. Two lessons: a criterion that says "look at it" is not checked by anybody, so what a picture must satisfy has to be a test; and a lead's choice about how a screen looks is the kind of decision the person may want to see, even when the specification gives an answer.
+
+**Other things the run showed:**
+
+- The beads no test can prove (the two ESP-IDF ones) again went round most: four and three review rounds, each round with new findings proven by tests of the logic around them. They are also where the money went ($13.50 of $17.39).
+- forge handled a merge that passed on its branch and failed once merged with main (other beads had changed main): back to the coder, brought up to date, reviewed again, merged. Nobody was needed.
+- The notice at the end said "1 thing waits for you … nothing else can go on until then" about a suggestion that had been put aside on purpose. When everything assigned is merged and only suggestions wait, it should say that the run is finished.
+- Budget warnings ring for the person although the lead answers the stop that follows.
+- The "tests failed first" proof cannot run inside a session's sandbox (see ROADMAP).
+
+**Not shown:** anything on the board or on a phone. The Bluetooth digest found no promise from Apple or Google that a phone connects, or comes back, to a paired device like this without an app; that is the first thing for the bench.
+
