@@ -1,10 +1,16 @@
 """``forge layout``: the Herdr space, tab and panes that run a project.
 
-The target is one space named after the project with a tab ``forge`` and four
-named panes: ``forge run`` with the lead's decisions (``forge decisions
---follow``) below it, and ``forge watch`` with ``forge queue --watch`` below
-it. The names (``forge-run:<project>`` and so on) are how a second run finds
-them.
+The target is one space named after the project with two tabs, so that each
+view has room:
+
+* ``status``: the project's board (``forge board --watch``) on the left; on the
+  right the lead's decisions (``forge decisions --follow``) and, under them,
+  ``forge run`` itself.
+* ``agents``: one pane per seat of the team (``forge agent <seat> --watch``):
+  the coders side by side, the reviewer and the lead under them.
+
+The panes are named (``forge-board:<project>`` and so on); the names are how a
+second run finds them.
 
 ``plan`` is pure: configuration and the current layout in, steps out. ``apply``
 runs the steps through an injected runner, so tests never need a window.
@@ -35,8 +41,8 @@ from typing import Any
 from forge.api import Result
 from forge.config import Config
 
-TAB_NAME = "forge"
-PANES = ("run", "watch", "queue", "lead")
+STATUS_TAB, AGENTS_TAB = "status", "agents"
+OLD_TAB = "forge"  # the single tab of the first layout
 # ``herdr-app ls`` does not document how an ended terminal looks. These are the
 # statuses treated as ended; anything else counts as alive (the conservative
 # choice: a live-looking pane is never replaced).
@@ -190,17 +196,38 @@ def pane_argv(cfg: Config, kind: str) -> list[str]:
     pane's working directory; ``direnv exec`` loads ``.envrc`` (TELEGRAM_*)
     only when the file exists."""
     primary = str(cfg.primary)
-    sub = {
-        "run": ["forge", "run"],
-        "watch": ["forge", "watch"],
-        "queue": ["forge", "queue", "--watch"],
-        # What the lead decided for you, as it happens.
-        "lead": ["forge", "decisions", "--follow"],
-    }[kind]
+    if kind.startswith("agent-"):
+        sub = ["forge", "agent", kind.removeprefix("agent-"), "--watch"]
+    else:
+        sub = {
+            "run": ["forge", "run"],
+            "board": ["forge", "board", "--watch"],
+            # What the lead decided for you, as it happens.
+            "lead": ["forge", "decisions", "--follow"],
+        }[kind]
     argv = [*sub, "--project", primary]
     if (cfg.primary / ".envrc").is_file():
         argv = ["direnv", "exec", primary, *argv]
     return argv
+
+
+def tabs_of(cfg: Config) -> list[tuple[str, list[tuple[str, str, str]]]]:
+    """The tabs and their panes: ``(tab, [(kind, beside which kind, direction)])``.
+    The first pane of a tab opens it; each other one splits the pane named."""
+    coders = [f"agent-coder-{i + 1}" for i in range(max(1, len(cfg.coder_worktrees())))]
+    agents: list[tuple[str, str, str]] = [(coders[0], "", "")]
+    agents += [(kind, before, "right") for before, kind in zip(coders, coders[1:], strict=False)]
+    agents.append(("agent-review", coders[0], "down"))
+    if len(coders) > 1:
+        agents.append(("agent-lead", coders[-1], "down"))
+    else:
+        agents.append(("agent-lead", "agent-review", "right"))
+    status = [("board", "", ""), ("lead", "board", "right"), ("run", "lead", "down")]
+    return [(STATUS_TAB, status), (AGENTS_TAB, agents)]
+
+
+def all_kinds(cfg: Config) -> list[str]:
+    return [kind for _, panes in tabs_of(cfg) for kind, _, _ in panes]
 
 
 # ---- planning -----------------------------------------------------------
@@ -236,122 +263,131 @@ def plan_with_notes(
     space_name = space or project
     folder = str(cfg.primary)
     found = next((s for s in existing if s.name == space_name), None)
-    tab = next((t for t in found.tabs if t.name == TAB_NAME), None) if found else None
     named: dict[str, Pane] = {}
-    in_tab: set[str] = set()
     if found:
         for t in found.tabs:
             for p in t.panes:
                 named.setdefault(p.name, p)
-                if t is tab:
-                    in_tab.add(p.name)
 
     steps: list[Step] = []
     notes: list[str] = []
-    anchor: str | None = tab.panes[0].pane if tab and tab.panes else None
-    refs: dict[str, str] = {}  # kind -> pane id or "@ref" of a pane in the forge tab
-    direction = {"run": "right", "watch": "right", "queue": "down", "lead": "down"}
-    below = {"queue": "watch", "lead": "run"}  # the pane each of these is put under
+    for tab_name, panes in tabs_of(cfg):
+        tab = next((t for t in found.tabs if t.name == tab_name), None) if found else None
+        in_tab = {p.name for p in tab.panes} if tab else set()
+        anchor: str | None = tab.panes[0].pane if tab and tab.panes else None
+        refs: dict[str, str] = {}  # kind -> pane id or "@ref" of a pane in this tab
 
-    for kind in PANES:
-        name = pane_name(kind, project)
-        argv = pane_argv(cfg, kind)
-        have = named.get(name)
-        if have and not have.ended and kind == "run" and run_held is False:
-            if restart:
-                have = replace(have, status="ended")
-            else:
+        for kind, beside, way in panes:
+            name = pane_name(kind, project)
+            argv = pane_argv(cfg, kind)
+            have = named.get(name)
+            if have and not have.ended and kind == "run" and run_held is False:
+                if restart:
+                    have = replace(have, status="ended")
+                else:
+                    if name in in_tab:
+                        refs[kind] = have.pane
+                        anchor = anchor or have.pane
+                    notes.append(
+                        f"{name}: the pane exists but no forge run holds this project; "
+                        "run again with --restart to start it"
+                    )
+                    continue
+            if have and not have.ended:
                 if name in in_tab:
                     refs[kind] = have.pane
                     anchor = anchor or have.pane
+                notes.append(f"{name}: already running, left alone")
+                continue
+            if have and have.ended and not restart:
+                notes.append(f"{name}: its process has exited; run again with --restart")
+                if name in in_tab:
+                    refs[kind] = have.pane
+                    anchor = anchor or have.pane
+                continue
+            if kind == "run" and have is None and run_held is True:
+                # forge run is going already, started outside Herdr. A second one
+                # in a pane would find the project taken and exit at once.
                 notes.append(
-                    f"{name}: the pane exists but no forge run holds this project; "
-                    "run again with --restart to start it"
+                    f"{name}: forge run is already going for this project (started elsewhere), "
+                    "so no run pane is made; the other panes show it"
                 )
                 continue
-        if have and not have.ended:
-            if name in in_tab:
-                refs[kind] = have.pane
-                anchor = anchor or have.pane
-            notes.append(f"{name}: already running, left alone")
-            continue
-        if have and have.ended and not restart:
-            notes.append(f"{name}: its process has exited; run again with --restart")
-            if name in in_tab:
-                refs[kind] = have.pane
-                anchor = anchor or have.pane
-            continue
-        if kind == "run" and have is None and run_held is True:
-            # forge run is going already, started outside Herdr. A second one
-            # in a pane would find the project taken and exit at once.
-            notes.append(
-                f"{name}: forge run is already going for this project (started elsewhere), "
-                "so no run pane is made; the other panes show it"
-            )
-            continue
-        ref = f"@{kind}"
-        if have and have.ended:
-            # --restart: start the new pane beside the old one, then close the old.
-            steps.append(
-                Step(
-                    "pane.split",
-                    {"direction": direction[kind], "pane": have.pane, "argv": argv},
-                    f"restart {name}",
-                    save=kind,
+            ref = f"@{kind}"
+            if have and have.ended:
+                # --restart: start the new pane beside the old one, then close the old.
+                steps.append(
+                    Step(
+                        "pane.split",
+                        {"direction": way or "right", "pane": have.pane, "argv": argv},
+                        f"restart {name}",
+                        save=kind,
+                    )
                 )
-            )
-            steps.append(Step("pane.close", {"pane": have.pane}, f"close the ended {name}"))
+                steps.append(Step("pane.close", {"pane": have.pane}, f"close the ended {name}"))
+                steps.append(
+                    Step("pane.rename", {"pane": ref, "name": name}, f"name the pane {name}")
+                )
+                refs[kind] = ref
+                anchor = anchor or ref
+                continue
+            if anchor is None:
+                if found is None:
+                    steps.append(
+                        Step(
+                            "space.new",
+                            {
+                                "name": space_name,
+                                "folder": folder,
+                                "tab": tab_name,
+                                "argv": argv,
+                                "focus": False,
+                            },
+                            f"make the space {space_name} with its {tab_name} tab and {name}",
+                            save=kind,
+                        )
+                    )
+                    # Its id is looked up by name once it exists (``apply``).
+                    found = Space("@space", space_name)
+                else:
+                    steps.append(
+                        Step(
+                            "tab.new",
+                            {
+                                "name": tab_name,
+                                "space": found.id,
+                                "folder": folder,
+                                "argv": argv,
+                                "focus": False,
+                            },
+                            f"make the {tab_name} tab in {space_name} with {name}",
+                            save=kind,
+                        )
+                    )
+                anchor = ref
+            else:
+                near = refs.get(beside) if beside else None
+                # With no pane to go beside (it was not made), it goes right of the first.
+                steps.append(
+                    Step(
+                        "pane.split",
+                        {
+                            "direction": way if near else "right",
+                            "pane": near or anchor,
+                            "argv": argv,
+                        },
+                        f"start {name}",
+                        save=kind,
+                    )
+                )
             steps.append(Step("pane.rename", {"pane": ref, "name": name}, f"name the pane {name}"))
             refs[kind] = ref
-            anchor = anchor or ref
-            continue
-        if anchor is None:
-            if found is None:
-                steps.append(
-                    Step(
-                        "space.new",
-                        {
-                            "name": space_name,
-                            "folder": folder,
-                            "tab": TAB_NAME,
-                            "argv": argv,
-                            "focus": False,
-                        },
-                        f"make the space {space_name} with its {TAB_NAME} tab and {name}",
-                        save=kind,
-                    )
-                )
-                found = Space("@new", space_name)  # later missing panes split, never re-create
-            else:
-                steps.append(
-                    Step(
-                        "tab.new",
-                        {
-                            "name": TAB_NAME,
-                            "space": found.id,
-                            "folder": folder,
-                            "argv": argv,
-                            "focus": False,
-                        },
-                        f"make the {TAB_NAME} tab in {space_name} with {name}",
-                        save=kind,
-                    )
-                )
-            anchor = ref
-        else:
-            near = refs.get(below[kind]) if kind in below else None
-            # With no pane to go under (no run pane), it goes beside the first one.
-            way = direction[kind] if near or kind not in below else "right"
-            steps.append(
-                Step(
-                    "pane.split",
-                    {"direction": way, "pane": near or anchor, "argv": argv},
-                    f"start {name}",
-                    save=kind,
-                )
-            )
-        steps.append(Step("pane.rename", {"pane": ref, "name": name}, f"name the pane {name}"))
-        refs[kind] = ref
+    old = [name for name in named if name.startswith(("forge-watch:", "forge-queue:"))]
+    if old:
+        notes.append(
+            f"the tab `{OLD_TAB}` with {', '.join(sorted(old))} is from the earlier layout; "
+            "close it when you no longer want it"
+        )
     return steps, notes
 
 
@@ -367,13 +403,19 @@ def _resolve(args: dict[str, Any], saved: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def apply(steps: list[Step], run: Runner, pane_of: Callable[[str], str] | None = None) -> Result:
+def apply(
+    steps: list[Step],
+    run: Runner,
+    pane_of: Callable[[str], str] | None = None,
+    space_of: Callable[[str], str] | None = None,
+) -> Result:
     """Run the steps in order and stop at the first that fails.
 
     ``pane.split`` answers with the new pane's id. ``space.new`` and ``tab.new``
     answer with the new *terminal*; its pane is then looked up in the listing
     (``pane_of``), which is how the restore-spaces script that works against
-    the real Herdr does it.
+    the real Herdr does it. A later ``tab.new`` in a space these steps made
+    names it ``"@space"``; its id is looked up by name (``space_of``).
     """
     saved: dict[str, str] = {}
     outcomes: list[Outcome] = []
@@ -389,6 +431,11 @@ def apply(steps: list[Step], run: Runner, pane_of: Callable[[str], str] | None =
                 if not isinstance(pane, str) or not pane:
                     raise HerdrError(f"{step.command} did not return a pane id: {reply}")
                 saved[step.save] = pane
+            if step.command == "space.new" and space_of is not None:
+                made = space_of(str(args.get("name") or ""))
+                if not made:
+                    raise HerdrError(f"the new space {args.get('name')!r} is not in the listing")
+                saved["space"] = made
         except HerdrError as exc:
             outcomes.append(Outcome(Step(step.command, args, step.why), False, error=str(exc)))
             data = {"steps": [o.to_json() for o in outcomes]}
@@ -503,7 +550,12 @@ def layout(
         )
     try:
         listing = ls or read_layout
-        result = apply(steps, run or runner(), lambda term: pane_of_terminal(term, listing))
+        result = apply(
+            steps,
+            run or runner(),
+            lambda term: pane_of_terminal(term, listing),
+            lambda name: next((s.id for s in listing() if s.name == name), ""),
+        )
     except HerdrError as exc:
         return Result.fail(str(exc), 1, **data)
     result.data = data | result.data

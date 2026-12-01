@@ -1,0 +1,268 @@
+"""The terminal views say what forge is doing in plain words."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from test_dispatcher import Harness, code, harness_with, review_with
+
+from forge import actions, board
+
+from conftest import FakeEngines
+
+ON = ("[lead]\nenabled = false\n", "")
+NOW = 1_796_000_000.0
+
+
+def test_names_a_person_can_read() -> None:
+    assert board.title_of("core: the phone on the screen") == "The phone on the screen"
+    assert board.title_of("Add a greeting") == "Add a greeting"
+    assert board.model_name("cc/claude-sonnet-5-5") == "Claude Sonnet"
+    assert board.model_name("cc/claude-opus-5-5") == "Claude Opus"
+    assert board.model_name("codex/codex default") == "Codex"
+    assert board.model_name("agy/gemini-3") == "Gemini"
+    assert board.ago(20) == "under a minute" and board.ago(185) == "3 min"
+    assert board.ago(3700) == "1 h 01 min"
+
+
+def test_a_step_is_a_sentence() -> None:
+    def said(tool: str, detail: str, **kw: str) -> str:
+        return board.step({"type": "tool_call", "tool": tool, "detail": detail}, **kw)
+
+    project = {
+        "gate": "scripts/gate.sh",
+        "tests": "scripts/host-test.sh",
+        "prove": "scripts/prove.sh {file}",
+    }
+    assert said("Read", "/w/src/a.cpp", cwd="/w") == "Read src/a.cpp"
+    assert said("Edit", "/w/src/a.cpp", cwd="/w") == "Edited src/a.cpp"
+    assert said("Write", "/w/test/t.cpp", cwd="/w") == "Wrote test/t.cpp"
+    assert (
+        said("Bash", "cd /w && scripts/host-test.sh test/host/t.cpp", **project) == "Ran the tests"
+    )
+    assert said("Bash", "scripts/gate.sh", **project) == "Ran the project's full check"
+    assert said("Bash", "FAST=1 scripts/gate.sh", **project) == "Ran the tests"
+    assert said("Bash", "scripts/prove.sh test/host/review_x.cpp", **project).startswith(
+        "Ran a test that proves"
+    )
+    assert said("Bash", "uv run pytest -q") == "Ran the tests"
+    assert said("Bash", "forge handoff --summary 'done'") == "Handed the work off for review"
+    assert said("Bash", 'forge park "Which?" --option A --option B') == "Stopped to ask a question"
+    assert said("Bash", "git commit -m 'x'") == "Committed its changes"
+    assert said("Bash", "git diff main") == "Looked at what has changed (git)"
+    assert said("Grep", "draw_home").startswith("Searched the project")
+    # Codex runs everything through a login shell: the command inside is what counts
+    assert said("shell", '/bin/zsh -lc "forge findings submit r.json"') == "Submitted the review"
+    assert said("StructuredOutput", '{"decision": "pick"}') == "Gave its answer to forge"
+    assert board.step({"type": "message", "text": "The gate  passes.\nHanding off."}) == (
+        "“The gate passes. Handing off.”"
+    )
+    for text in (said("Bash", "ls -la"), said("Bash", "python3 x.py")):
+        assert text.startswith(("Searched the project", "Ran a command"))
+
+
+def test_steps_of_the_same_kind_become_one_line() -> None:
+    steps = [
+        {"at": "t1", "text": "Read src/a.cpp, src/b.hpp"},
+        {"at": "t2", "text": "Read test/host/a.cpp:10-40"},
+        {"at": "t3", "text": "Ran the tests"},
+        {"at": "t4", "text": "Ran the tests"},
+        {"at": "t5", "text": "Edited src/a.cpp"},
+        {"at": "t6", "text": "Read src/c.cpp"},
+    ]
+    assert board.grouped(steps) == [
+        {"at": "t1", "text": "Read 3 files: a.cpp, b.hpp, a.cpp"}
+        if False
+        else {"at": "t1", "text": "Read 2 files: a.cpp, b.hpp"},
+        {"at": "t3", "text": "Ran the tests (2 times)"},
+        {"at": "t5", "text": "Edited src/a.cpp"},
+        {"at": "t6", "text": "Read 1 file: c.cpp"},
+    ]
+
+
+def sample() -> dict:
+    return {
+        "project": "demo",
+        "human": "sam",
+        "running": True,
+        "started": "2026-11-30T22:21:54-0500",
+        "lead_on": True,
+        "lead_name": "Lead",
+        "working": [
+            {
+                "id": "tst-5",
+                "title": "The Bluetooth link",
+                "tier": "hard",
+                "round": 2,
+                "state": "review",
+                "who": "Alice",
+                "doing": "reviewing",
+                "since": "2026-11-30T22:54:49-0500",
+                "model": "Codex",
+            }
+        ],
+        "waiting": [
+            {
+                "id": "tst-6",
+                "title": "Wire it up",
+                "tier": "hard",
+                "round": 0,
+                "state": "new",
+                "after": ["The Bluetooth link", "The pairing page"],
+            },
+            {
+                "id": "tst-7",
+                "title": "The pairing page",
+                "tier": "",
+                "round": 0,
+                "state": "parked",
+                "note": "stopped with a question",
+            },
+        ],
+        "idle": [{"id": "tst-9", "title": "Later", "tier": "", "round": 0, "state": "new"}],
+        "needs": [
+            {
+                "id": "tst-7",
+                "title": "The pairing page",
+                "kind": "parked",
+                "why": "Parked by Tess: Which planet should it greet?",
+            }
+        ],
+        "with_lead": [],
+        "later": 2,
+        "done": [
+            {
+                "id": "tst-1",
+                "title": "Decide whether the phone is near",
+                "at": "2026-11-30T22:32:05-0500",
+                "round": 1,
+            },
+            {
+                "id": "tst-2",
+                "title": "The pairing window",
+                "at": "2026-11-30T22:43:55-0500",
+                "round": 3,
+            },
+        ],
+        "decided": [
+            {
+                "ts": "2026-11-30T22:57:05-0500",
+                "bead": "tst-3",
+                "title": "core: the strip",
+                "decision": "pick",
+                "text": "Add a strip",
+                "reason": "r",
+            },
+            {
+                "ts": "2026-11-30T22:59:05-0500",
+                "bead": "tst-4",
+                "decision": "escalate",
+                "text": "",
+                "reason": "a product choice",
+            },
+        ],
+        "spent_today": 44.84,
+        "cap_today": 60.0,
+        "usage": [
+            {"provider": "claude", "five_hour": 20.0, "weekly": 17.0, "hot": ""},
+            {"provider": "agy", "five_hour": None, "weekly": None, "hot": ""},
+        ],
+    }
+
+
+def test_the_board_reads_as_sentences_not_states() -> None:
+    text = "\n".join(board.render_board(sample(), width=100, now=NOW))
+    assert "FORGE  demo   running   Lead answers questions" in text
+    assert "░  2 of 5 tasks done\n" in text
+    assert "1 being worked on · 1 waiting their turn · 1 stopped with a question" in text
+    assert "spent today $44.84 of $60 (est., every project)" in text
+    # what waits for the person comes first, with the question and what to type
+    assert text.index("NEEDS YOU") < text.index("BEING WORKED ON") < text.index("DONE IN THIS RUN")
+    assert "Tess asks: Which planet should it greet?" in text
+    assert 'forge decide tst-7 "..."' in text
+    assert "Not urgent: 2 item(s)" in text
+    assert "Alice is reviewing it (round 2)" in text and "· Codex" in text
+    assert "starts when these are done: The Bluetooth link; The pairing page" in text
+    assert "Not handed to the team: 1 (tst-9)" in text
+    assert "passed review first time" in text and "3 review rounds" in text
+    assert "22:57  The strip  (tst-3)\n       chose: Add a strip" in text
+    assert "(tst-4)\n       passed to you: a product choice" in text
+    assert "Claude: 20% of 5 hours, 17% of the week" in text and "Gemini: not known" in text
+    # the stopped bead is listed once, under what needs the person
+    assert text.count("The pairing page  (tst-7)") == 1
+    for word in ("merge-wait", "loop:", " r1", "P2", "escalated", "parked"):
+        assert word not in text, word
+    assert all(len(line) <= 100 for line in text.splitlines())
+
+
+def test_a_quiet_board_says_so() -> None:
+    data = sample()
+    data.update(
+        working=[], waiting=[], needs=[], done=[], decided=[], idle=[], later=0, running=False
+    )
+    text = "\n".join(board.render_board(data, width=90, now=NOW))
+    assert "NOT RUNNING (start it with: forge run)" in text
+    assert "0 of 0 tasks done" in text
+    assert text.count("Nothing") >= 4
+
+
+def test_a_seat_says_who_does_what_and_shows_whole_entries() -> None:
+    data = {
+        "seat": "coder-1",
+        "working": True,
+        "running": True,
+        "who": "Ralph",
+        "doing": "coding",
+        "bead": "tst-5",
+        "title": "The Bluetooth link",
+        "since": "2026-11-30T22:54:49-0500",
+        "ended": "",
+        "outcome": "",
+        "model": "Claude Opus",
+        "count": 3,
+        "steps": [
+            {"at": "2026-11-30T22:55:00-0500", "text": "Read 2 files: a.cpp, b.hpp"},
+            {"at": "2026-11-30T22:56:00-0500", "text": "“" + "word " * 60 + "”"},
+            {"at": "2026-11-30T22:57:00-0500", "text": "Ran the tests"},
+        ],
+    }
+    lines = board.render_seat(data, width=70, height=12, now=NOW)
+    text = "\n".join(lines)
+    assert lines[0] == " CODER 1 · Ralph   working"
+    assert "Ralph is coding: The Bluetooth link (tst-5)" in text
+    assert "Claude Opus · 3 steps" in text
+    assert lines[-1].strip().endswith("Ran the tests")
+    # no room for the long quote and the first read: an entry is shown whole or not at all
+    body = lines[lines.index(" What it has done, newest last") + 1 :]
+    assert all(line.startswith("   22:") or line.startswith(" " * 10) for line in body)
+    assert body[0].startswith("   22:")
+    idle = {**data, "working": False, "ended": "2026-11-30T22:58:00-0500", "outcome": "ok"}
+    said = " ".join("\n".join(board.render_seat(idle, width=70, height=12, now=NOW)).split())
+    assert "CODER 1 · Ralph idle" in said
+    assert "Last: Ralph was coding The Bluetooth link (tst-5); finished at" in said
+    empty = {**data, "working": False, "bead": "", "who": "", "steps": [], "running": False}
+    assert board.render_seat(empty, width=70, height=12, now=NOW)[-1] == (
+        " Nothing yet. forge is not running."
+    )
+
+
+def test_the_board_is_gathered_from_a_real_project(repo: Path, engines: FakeEngines) -> None:
+    h: Harness = harness_with(repo, engines, "")  # the lead off
+    first, second = h.bead("core: add a greeting"), h.bead("Add a farewell")
+    ask = ["forge", "park", "Which planet?", "--option", "Mars", "--option", "Venus"]
+    h.engines.plan(
+        {"match": {"role": "coder", "bead": first.id}, "steps": code()},
+        {"match": {"role": "coder", "bead": second.id}, "steps": [{"run": ask}]},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run(merge=True)
+    data = board.gather(h.project)
+    assert [d["title"] for d in data["done"]] == ["Add a greeting"]
+    assert [(n["id"], n["kind"]) for n in data["needs"]] == [(second.id, "parked")]
+    assert data["with_lead"] == [] and not data["lead_on"] and not data["running"]
+    text = "\n".join(board.render_board(data, width=100))
+    assert "Ralph asks: Which planet?" in text and "1 of 2 tasks done" in text
+    seat = board.gather_seat(h.project, "coder-1")
+    assert seat["who"] == "Ralph" and not seat["working"] and seat["bead"] in (first.id, second.id)
+    assert board.seats(h.project.cfg) == ["coder-1", "coder-2", "review", "lead"]
+    assert actions and board.render_seat(seat, 80, 20)[0].startswith(" CODER 1 · Ralph")

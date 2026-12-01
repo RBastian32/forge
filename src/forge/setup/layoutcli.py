@@ -35,7 +35,7 @@ def register(add: Any) -> None:
     p = add(
         "layout",
         cmd_layout,
-        "Set up the Herdr space: forge run, watch, queue and the lead's decisions.",
+        "Set up the Herdr space: a status tab (board, lead, run) and an agents tab.",
     )
     p.add_argument("--dry-run", action="store_true", help="print the steps and run nothing")
     p.add_argument("--restart", action="store_true", help="restart panes whose process has exited")

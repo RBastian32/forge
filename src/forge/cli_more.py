@@ -364,6 +364,7 @@ def register(add: Any) -> None:
 
     from forge import (
         bench,
+        board,
         evaljudge,
         eventscli,
         github,
@@ -385,6 +386,7 @@ def register(add: Any) -> None:
     ui.register(add)
     github.register(add)
     lead.register(add)
+    board.register(add)
     routes.register(add)
     watch.register(add)  # "watch" and "queue"
     stats.register(add)
