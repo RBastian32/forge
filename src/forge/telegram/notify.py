@@ -272,12 +272,6 @@ class Notifier:
                 found = ""
             if found:
                 label = f"{bead} {found}"
-        if target in ("escalated", "parked") and not event.get("passed"):
-            from forge import lead
-
-            if lead.is_on(self.cfg):
-                # The lead looks first; the message is sent if it passes the stop on.
-                return False
         if target in DECISION_TARGETS:
             return self._decision(name, bead, label, target, reason, by=str(event.get("by") or ""))
         if target == "blocked":

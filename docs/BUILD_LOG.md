@@ -562,3 +562,33 @@ The user's senior-design project, built in its own folder (`~/projects/smart-bac
 
 **What the tests cover** (`tests/test_lead.py`, `tests/test_unattended.py`, with stand-in engines; no test calls a model): a question answered and the work going on to review; an answer in the lead's own words; a product question passed on once and then answered by the person as before; forge's own stops (try again is the lead's, dropping is not); one budget raise and no second; follow-ups fixed and closed with a ruling recorded; the limit per bead; a lead that gives no answer twice; decisions that do not fit; the lead off; the switch during a run; the switch refused to an agent session; a bead stopped by hand left to the person; an over-budget bead reaching the lead; the spec check; what counts as an outage; an outage waited out, recorded, and not counted; an outage that never ends; the two "nothing left" notices, once each, and none while waiting on a limit; the desktop notice carrying its text as an argument.
 
+**What the review found.** A fresh session was given the request and the diff, not the reasoning behind it, and wrote 13 tests that failed. All 13 were real, are in `tests/test_lead_review.py`, and are fixed:
+
+1. A question of several lines reached the lead cut to its first line, with the agent's answers gone (the person's inbox had the same fault).
+2. A decision was applied although the person had turned the lead off, or had answered and taken the bead, while the lead was reading.
+3. The lead could start a bead that fails the spec check, send an epic to a coder as one bead, and answer a "possible secret" stop. These, and every bead forge stops with no answer on offer, now go to the person with no lead session.
+4. One outage that cut two sessions used two steps of the waits.
+5. The "nothing left" notice was lost for good if bd was busy at that moment.
+6. `forge run --dry-run` wrote a decision, and the notice for a bead that keeps stopping was never sent.
+7. The second try after an unusable answer was given once per bead, not once per stop.
+8. A pick of `true` was taken as answer 1, and `forge lead check` crashed on a malformed problem.
+9. `forge decisions --follow` ignored `--bead` and `--last`.
+
+The review also pointed out, without a test, that the lead could close a follow-up the person had asked for (`forge followup` now leaves its bead to the person), and four README statements the code did not back (corrected). One of its points is not fixed and is in the README: the rule that an agent session cannot run the person's commands rests on the session's environment, for every such command, not only the new one.
+
+Fixing these showed one more thing, fixed with tests: with the lead on, every stop still rang for the person and sent Telegram's question, a minute before the lead answered it. A stop now rings only when it is passed on.
+
+**The second review round** (the last: two rounds, then stop) was given the fixes and found seven more faults, again each with a failing test; they are in `tests/test_lead_review2.py` and fixed. Five had one cause. The first round's fix made a stop silent while the lead is on, and some stops then reached nobody:
+
+1. A stop that came back with the same words after it had been passed on (forge's reasons repeat word for word) was hidden from the lead and from the person. A stop is now one occurrence, not a text.
+2. While the lead could not get a session (its provider at a limit, the day's budget used up), the stop was kept from the person, for hours. The person is now told once, and whoever comes first answers.
+3. Turning the lead off left the stops that were held for it unannounced. They are announced on the next pass, whether it was turned off by the command or in `forge.toml`.
+4. Telegram's notifier kept the settings it started with, so a lead turned off in `forge.toml` during a run still held questions back. The run decides now, with the settings it has just read.
+5. One unusable answer on a stop the person then answered was counted against the bead's next stop.
+6. A follow-up left to the person became the lead's again when its title was reworded.
+7. A question that quotes a "Parked by" note was taken for a stop by forge (this fault was older than the lead).
+
+**What could not be tested here:** a real lead session's judgment (every test uses a stand-in that returns a prepared decision); the macOS notification on a real screen; Telegram for real; `forge layout` without `--dry-run`. The first real run with the lead is the backpack's "owner is near" stage.
+
+**Left after two review rounds:** nothing known and unfixed in the code. Known and accepted: an agent session is kept from the person's commands by its environment only (in the README); an outage is recognised only for Claude sessions (in the README); the stops forge makes with no answer on offer ("could not start a session", a failed spec check) always go to the person, although the first of these the lead could arguably retry.
+

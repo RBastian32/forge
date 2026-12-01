@@ -398,6 +398,11 @@ class Dispatcher:
             except ValueError:
                 continue
             if isinstance(event, dict) and event.get("type") == "state_changed":
+                if event.get("target") in ("parked", "escalated") and lead.is_on(self.cfg):
+                    # The lead looks first. The person is asked if the stop is
+                    # passed on, cannot be looked at, or the lead is turned off
+                    # (tell_person).
+                    continue
                 with contextlib.suppress(Exception):
                     self._report(event)
 
@@ -1059,6 +1064,8 @@ class Dispatcher:
             )
             if choice.route is None:
                 self._waiting(job, choice)
+                if job.kind == "lead":
+                    self.lead_delayed(job, choice.note or "no model is free for it")
                 continue
             problem = self.preflight(choice.route)
             if problem:
@@ -1066,6 +1073,8 @@ class Dispatcher:
                     f"preflight:{problem}", f"cannot use {choice.route.label()}: {problem}"
                 ):
                     self.notify(f"forge cannot use {choice.route.label()}: {problem}")
+                if job.kind == "lead":
+                    self.lead_delayed(job, problem)
                 continue
             said = choice.note and self.say_once(
                 f"route:{job.role}:{choice.note}", choice.note, every=6 * 3600
@@ -1073,6 +1082,8 @@ class Dispatcher:
             if said and choice.source != "balance":  # balancing is routine: logged only
                 self.notify(choice.note)
             if self.over_budget(job, choice):
+                if job.kind == "lead":
+                    self.lead_delayed(job, "the budget is used up")
                 continue
             job.slot, job.choice = slot, choice
             if self.start(job):
@@ -1896,15 +1907,19 @@ class Dispatcher:
             return
         data = result.structured if isinstance(result.structured, dict) else None
         if data is None:
-            misses = int(self.store.bead_state(bead.id).get("lead_misses", 0)) + 1
-            self.store.set_bead_state(bead.id, lead_misses=misses)
+            # Counted for this stop only: a miss on an earlier stop of the bead
+            # does not take the second try from this one.
+            before = self.store.bead_state(bead.id).get("lead_misses")
+            same = isinstance(before, dict) and before.get("stop") == stop.key()
+            misses = (int(before.get("n") or 0) if same and isinstance(before, dict) else 0) + 1
             if misses < 2:
+                self.store.set_bead_state(bead.id, lead_misses={"stop": stop.key(), "n": misses})
                 self.log(f"lead     {bead.id}: no usable decision; trying once more")
                 return
-            self.store.set_bead_state(bead.id, lead_misses=0)
+            self.store.set_bead_state(bead.id, lead_misses=None)
             said = lead.escalate(self.project, bead, stop, "the lead gave no usable decision twice")
         else:
-            self.store.set_bead_state(bead.id, lead_misses=0)
+            self.store.set_bead_state(bead.id, lead_misses=None)
             said = lead.apply(self.project, bead, stop, data)
         self.log(f"lead     {bead.id}: {said}")
         if said.startswith("passed to"):
@@ -1912,7 +1927,9 @@ class Dispatcher:
         self.store.wake()
 
     def tell_person(self, bead: Bead, stop: lead.Stop, said: str) -> None:
-        """A stop is the person's after all: now they are told, with a sound."""
+        """A stop is the person's after all (or for now): they are told, with a
+        sound and Telegram's question, once for this stop."""
+        lead.mark(self.project, bead.id, announced=stop.key())
         self.notify(f"{bead.id} waits for you: {stop.why[:200]} ({said})", sound=True, bead=bead.id)
         if self._report is not None and stop.kind != "follow-up":
             with contextlib.suppress(Exception):
@@ -1927,24 +1944,61 @@ class Dispatcher:
                 )
 
     def pass_on(self, beads: list[Bead]) -> int:
-        """Stops that are the person's whatever a model would say (an epic, a
-        possible secret, a bead forge stopped with no answer on offer, a bead
-        that keeps stopping) go to them without a lead session."""
-        if not lead.is_on(self.cfg):
-            return 0
+        """See that no stop is kept from everybody.
+
+        With the lead on, a bead that stops does not ring: the lead looks
+        first. So every such stop is noted as held for the lead, and the person
+        is told (once per stop) when it turns out to be theirs: stops that are
+        never the lead's whatever a model says (an epic, a possible secret, a
+        bead forge stopped with no answer on offer, a bead that keeps stopping)
+        are passed on here without a lead session; and when the lead is turned
+        off, by the command or in forge.toml, the stops that were held for it
+        are announced."""
+        on = lead.is_on(self.cfg)
         busy = {job.bead.id for job in self.running.values()}
-        passed = 0
+        told = 0
         for bead in beads:
             if bead.id in busy or (state_of(bead) not in ("parked", "escalated") and bead.assignee):
                 continue
-            stop, why = lead.triage(self.project, bead)
-            if stop is None or not why:
+            stop = lead.stop_of(self.project, bead)
+            if stop is None or stop.kind == "follow-up" and not on:
                 continue
-            said = lead.escalate(self.project, bead, stop, why)
-            self.log(f"lead     {bead.id}: {said}")
-            self.tell_person(bead, stop, said)
-            passed += 1
-        return passed
+            key = stop.key()
+            saved = self.store.bead_state(bead.id).get("lead") or {}
+            if saved.get("passed") == key:
+                continue
+            if not on:
+                if saved.get("held") == key and saved.get("announced") != key:
+                    self.log(f"lead     {bead.id}: the lead is off; this stop waits for the person")
+                    self.tell_person(bead, stop, "the lead is off")
+                    told += 1
+                continue
+            if stop.kind == "follow-up" and not self.cfg.lead.follow_ups:
+                continue
+            why = lead.must_pass(self.project, bead, stop)
+            if why:
+                said = lead.escalate(self.project, bead, stop, why)
+                self.log(f"lead     {bead.id}: {said}")
+                self.tell_person(bead, stop, said)
+                told += 1
+            elif saved.get("held") != key and stop.kind != "follow-up":
+                lead.mark(self.project, bead.id, held=key)
+        return told
+
+    def lead_delayed(self, job: Job, why: str) -> None:
+        """The lead cannot look at a stop now (its provider is at a limit, the
+        day's budget is used up). The stop is not kept from the person
+        meanwhile: they are told once, and whoever comes first answers it."""
+        stop = lead.stop_of(self.project, job.bead)
+        if stop is None or stop.kind == "follow-up":
+            return
+        saved = self.store.bead_state(job.bead.id).get("lead") or {}
+        if saved.get("announced") == stop.key():
+            return
+        self.log(f"lead     {job.bead.id}: cannot look at it now ({why}); the person is told")
+        self.tell_person(
+            job.bead, stop, f"the lead cannot look at it now: {why}; it answers when it can"
+        )
 
     def rings(self) -> bool:
         """Whether a bead that stops should ring for the person at once. With

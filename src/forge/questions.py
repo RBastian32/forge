@@ -219,17 +219,21 @@ def for_bead(project: Project, bead: Bead, kind: str, why: str) -> dict[str, Any
 
 
 def parked_why(project: Project, bead: Bead) -> str:
-    """Why a parked bead waits: its last "Parked by" note. A question of several
-    lines is one note of several lines; the saved question gives the rest, so
-    that it is shown whole and its answers are found."""
+    """Why a parked bead waits: its last "Parked by" note. An agent's question
+    of several lines is one note of several lines, and one of them may itself
+    quote a "Parked by" note; the saved question says which note it is and
+    gives the rest, so that it is shown whole and its answers are found."""
     found = [line.strip() for line in bead.notes.splitlines() if "Parked by" in line]
-    line = found[-1] if found else "Parked."
     saved = project.store.bead_state(bead.id).get("question")
     text = str(saved.get("text") or "") if isinstance(saved, dict) else ""
     first = text.splitlines()[0].strip() if text.strip() else ""
-    if first and "\n" in text and line.endswith(first):
-        return line[: len(line) - len(first)] + text
-    return line
+    if first:
+        # A question is saved only while it waits (an answer clears it), so the
+        # bead waits on it: its note is the last one that ends with its first line.
+        asked = [line for line in found if line.endswith(first)]
+        if asked:
+            return asked[-1][: len(asked[-1]) - len(first)] + text
+    return found[-1] if found else "Parked."
 
 
 def waiting(project: Project, bead_id: str) -> tuple[Bead, str, str] | None:

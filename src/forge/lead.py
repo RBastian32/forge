@@ -67,10 +67,16 @@ class Stop:
     options: list[dict[str, Any]]
     pick: int = 0
     because: str = ""
+    seq: int = 0  # which stop of this bead it is (forge's reasons repeat word for word)
 
     def key(self) -> str:
-        """Names this stop, so that a stop passed to the human is not asked again."""
-        return hashlib.sha1(f"{self.kind}:{self.why}".encode()).hexdigest()[:12]
+        """Names this one stop, so that a stop passed to the human is not asked
+        again. A bead that stops again, even with the same words, is a new
+        stop. A follow-up is one stop for as long as it waits, whatever its
+        title is changed to."""
+        if self.kind == "follow-up":
+            return "follow-up"
+        return hashlib.sha1(f"{self.kind}:{self.seq}:{self.why}".encode()).hexdigest()[:12]
 
 
 def is_on(cfg: Config) -> bool:
@@ -105,11 +111,13 @@ def stop_of(project: Project, bead: Bead) -> Stop | None:
         why = questions.parked_why(project, bead)
         found = questions.for_bead(project, bead, "parked", why)
         kind = "stopped" if found["by_forge"] else "question"
-        return Stop(kind, why, found["options"], found["pick"], found["because"])
+        seq = sum(1 for line in bead.notes.splitlines() if "Parked by" in line)
+        return Stop(kind, why, found["options"], found["pick"], found["because"], seq)
     if state == "escalated":
         why = _last_line(bead.notes, "Escalated to") or "A question about the spec."
         found = questions.for_bead(project, bead, "spec-question", why)
-        return Stop("review", why, found["options"])
+        seq = sum(1 for line in bead.notes.splitlines() if "Escalated to" in line)
+        return Stop("review", why, found["options"], seq=seq)
     if (
         state == NEW
         and not bead.assignee
@@ -181,6 +189,13 @@ def _log(project: Project, bead: Bead, stop: Stop, decision: str, text: str, rea
     project.store.event(
         "lead", bead=bead.id, kind=stop.kind, decision=decision, text=text or None, reason=reason
     )
+
+
+def mark(project: Project, bead_id: str, **marks: Any) -> None:
+    """Remember something about a bead's stops (``held``, ``announced``)."""
+    saved = dict(project.store.bead_state(bead_id).get("lead") or {})
+    saved.update(marks)
+    project.store.set_bead_state(bead_id, lead=saved)
 
 
 def _count(project: Project, bead: Bead, **more: Any) -> None:

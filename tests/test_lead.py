@@ -227,17 +227,49 @@ def test_a_follow_up_the_person_asked_for_is_theirs(hl: Harness) -> None:
     assert lead.decisions(hl.project) == []
 
 
-def test_telegram_waits_for_the_lead_before_asking_the_person(hl: Harness) -> None:
+def test_telegram_waits_for_the_lead_before_asking_the_person(
+    repo: Path, engines: FakeEngines
+) -> None:
     from forge.telegram.notify import Notifier
 
-    sent: list[str] = []
-    notifier = Notifier(hl.project.cfg, env={})
-    notifier._decision = lambda *a, **kw: sent.append("asked") or True  # type: ignore[method-assign]
-    stopped = {"type": "state_changed", "bead": "tst-001", "target": "parked", "reason": "Which?"}
-    assert notifier.report(stopped) is False and sent == []  # the lead looks first
-    assert notifier.report({**stopped, "passed": True}) is True and sent == ["asked"]
-    lead.switch(hl.project, False)
-    assert notifier.report(stopped) is True and sent == ["asked", "asked"]  # lead off: as before
+    def run(h: Harness) -> list[str]:
+        asked: list[str] = []
+        notifier = Notifier(h.project.cfg, env={})
+        notifier._decision = lambda name, bead, *a, **kw: asked.append(bead) or True  # type: ignore[method-assign]
+        h.engines.plan(
+            {"match": {"role": "coder", "n": 1}, "steps": [{"run": ASK}]},
+            {"match": {"role": "lead"}, "steps": decide(decision="pick", choice=1)},
+            {"match": {"role": "coder", "n": 2}, "steps": code()},
+            {"match": {"role": "reviewer"}, "steps": review_with()},
+        )
+        assert h.dispatcher(report=notifier.report).run(once=True) == 0
+        return asked
+
+    on = harness_with(repo, engines, "", replace=ON)
+    bead = on.bead()
+    assert run(on) == [] and on.show(bead.id).loop == "merge-wait"  # the lead answered it
+    lead.switch(on.project, False)  # the lead off: Telegram asks, as before the lead existed
+    second = on.bead("Add a farewell")
+    on.engines.plan({"match": {"role": "coder", "bead": second.id}, "steps": [{"run": ASK}]})
+    asked: list[str] = []
+    notifier = Notifier(on.project.cfg, env={})
+    notifier._decision = lambda name, bead, *a, **kw: asked.append(bead) or True  # type: ignore[method-assign]
+    assert on.dispatcher(report=notifier.report).run(once=True) == 0
+    assert asked == [second.id]
+
+
+def test_the_same_words_twice_are_two_stops(hl: Harness) -> None:
+    # A decision is applied only to the stop the lead was shown. Asked again
+    # with the same words, it is a new stop with a new name.
+    bead = hl.bead()
+    actions.transition(hl.project, bead.id, "claim", "forge")
+    actions.park(hl.project, bead.id, "Which?", role="coder", options=["A", "B"])
+    first = lead.stop_of(hl.project, hl.show(bead.id))
+    assert actions.decide(hl.project, bead.id, "A", outcome="fix").ok
+    actions.park(hl.project, bead.id, "Which?", role="coder", options=["A", "B"])
+    second = lead.stop_of(hl.project, hl.show(bead.id))
+    assert first is not None and second is not None
+    assert first.why == second.why and first.key() != second.key()
 
 
 def test_a_lead_that_gives_no_decision_twice_leaves_it_to_the_person(hl: Harness) -> None:
