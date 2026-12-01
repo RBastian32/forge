@@ -281,6 +281,14 @@ def plan_with_notes(
                 refs[kind] = have.pane
                 anchor = anchor or have.pane
             continue
+        if kind == "run" and have is None and run_held is True:
+            # forge run is going already, started outside Herdr. A second one
+            # in a pane would find the project taken and exit at once.
+            notes.append(
+                f"{name}: forge run is already going for this project (started elsewhere), "
+                "so no run pane is made; the other panes show it"
+            )
+            continue
         ref = f"@{kind}"
         if have and have.ended:
             # --restart: start the new pane beside the old one, then close the old.
@@ -332,10 +340,12 @@ def plan_with_notes(
             anchor = ref
         else:
             near = refs.get(below[kind]) if kind in below else None
+            # With no pane to go under (no run pane), it goes beside the first one.
+            way = direction[kind] if near or kind not in below else "right"
             steps.append(
                 Step(
                     "pane.split",
-                    {"direction": direction[kind], "pane": near or anchor, "argv": argv},
+                    {"direction": way, "pane": near or anchor, "argv": argv},
                     f"start {name}",
                     save=kind,
                 )

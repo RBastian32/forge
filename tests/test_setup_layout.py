@@ -194,6 +194,31 @@ def test_a_refused_command_stops_and_reports_the_step(cfg: Config, herdr: Path) 
     assert result.data["steps"][0]["ok"] is False
 
 
+def test_a_run_started_elsewhere_gets_no_second_run_pane(cfg: Config) -> None:
+    # Found on the first real use: forge run was already going (started outside
+    # Herdr), and the layout would have started a second one in a pane, which
+    # exits at once because the project is taken.
+    steps, notes = layout.plan_with_notes(cfg, [], run_held=True)
+    started = [s.args["argv"][:3] for s in steps if "argv" in s.args]
+    assert ["forge", "run", "--project"] not in started
+    assert started == [
+        ["forge", "watch", "--project"],
+        ["forge", "queue", "--watch"],
+        ["forge", "decisions", "--follow"],
+    ]
+    renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
+    assert renamed == ["forge-watch:demo", "forge-queue:demo", "forge-lead:demo"]
+    assert any("forge run is already going" in note for note in notes), notes
+    # the decisions go beside the watch pane, the queue under it
+    splits = {s.save: s.args for s in steps if s.command == "pane.split"}
+    assert (splits["lead"]["pane"], splits["lead"]["direction"]) == ("@watch", "right")
+    assert (splits["queue"]["pane"], splits["queue"]["direction"]) == ("@watch", "down")
+    # with no run going (or unknown), the run pane is made as before
+    for held in (False, None):
+        first = layout.plan_with_notes(cfg, [], run_held=held)[0][0]
+        assert first.args["argv"][:2] == ["forge", "run"]
+
+
 def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
     steps = layout.plan(cfg, [])
     renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
