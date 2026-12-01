@@ -138,6 +138,32 @@ def detect(totals: Totals, now: float | None = None) -> Limit | None:
     return None
 
 
+# How long to leave a provider alone after its API did not answer: longer each
+# time in a row, about two and a half hours in all. After the last step a failed
+# session counts as a failure again, so a provider that stays down ends with the
+# bead waiting for somebody.
+OUTAGE_WAITS = (300.0, 600.0, 1200.0, 1800.0, 1800.0, 1800.0, 1800.0)
+OUTAGE = "outage"
+
+
+def outage(totals: Totals) -> bool:
+    """True when a session ended because the provider's API could not be
+    reached or failed on its side, after the client's own retries. That is not
+    the bead's or the model's fault. On a real run three such sessions in a
+    row parked a bead, and the run stood still until somebody said "try again".
+
+    A refused request (a bad sign-in, an invalid request) is not an outage:
+    waiting does not cure it.
+    """
+    status = totals.api_status
+    return (
+        totals.finished
+        and totals.is_error
+        and totals.terminal == "api_error"
+        and (status is None or status >= 500)
+    )
+
+
 def only_a_limit(totals: Totals) -> bool:
     """True when the session did nothing but report the limit: at most one
     turn, no tool call and no cost. Such a reply is not counted as a session."""

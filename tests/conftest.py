@@ -88,6 +88,8 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
             monkeypatch.delenv(name, raising=False)
     for key, value in GIT_ENV.items():
         monkeypatch.setenv(key, value)
+    # No test may put a notification on the screen of whoever runs the suite.
+    monkeypatch.setenv("FORGE_DESKTOP_NOTICES", "0")
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))

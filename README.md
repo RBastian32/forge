@@ -1,37 +1,221 @@
 # forge
 
-forge plans, codes, reviews, judges and ships work through beads (`bd`). One process, `forge run`, owns a project: it reads the bead states, starts a headless model session only where judgment is needed (plan, code, review, judge), and does everything else in code: routing by difficulty, rate-limit waits, cost records, handoffs, the merge queue, pull requests. It replaces the loop-engineering harness.
+forge is a small software team that runs in your terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it, one task at a time. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
+
+It is built for one person (or a family) who has subscriptions to Claude, and optionally Codex and Gemini, and wants a large piece of work done without sitting in front of it.
+
+## How it works
+
+A task is called a **bead**. It has a description and numbered acceptance criteria. Each bead goes through the same steps:
+
+1. **Tests first.** A tester agent writes tests from the bead's criteria and checks that they fail.
+2. **Code.** A coder agent makes the tests pass, on its own branch.
+3. **The gate.** Your project's own check (tests, lint, a build) must pass before the work is handed on.
+4. **Review.** A reviewer, on a different model when one is available, reads the change. A finding only blocks when the reviewer proves it with a test that fails.
+5. **Merge.** forge merges the work and pushes it.
+
+One process, `forge run`, does all the bookkeeping: which bead is next, which model does it, waiting when a usage limit is reached, retries, branches, merges and cost records.
+
+When something stops (an agent has a question, a review cannot be settled, a session keeps failing), the **lead** reads the question, the bead and your plan, and decides. It passes a question on to you only when it is yours: what the product should do, anything on real hardware, spending past a limit. You can read everything it decided, and you can turn it off.
+
+## What you need
+
+| Tool | Needed | For |
+|---|---|---|
+| macOS | yes | forge is built and tested on a Mac |
+| `git` | yes | branches and merges |
+| [`uv`](https://docs.astral.sh/uv/) | yes | installs forge; Python 3.13 comes with it |
+| [`bd`](https://github.com/gastownhall/beads) (beads) | yes | stores the beads |
+| `claude` (Claude Code), signed in | yes | the agents |
+| `codex`, `agy` (Gemini), signed in | optional | a second and third provider, so reviews come from another model and usage is spread |
+| `gh`, signed in | optional | creating a private GitHub repository, pull requests |
+| Herdr (`herdr-app`) | optional | a ready-made window layout |
+
+## Install
 
 ```sh
-uv tool install --editable ~/forge     # the forge command
-forge init ~/projects/new-thing --prefix nt --human you --mode local
-forge doctor                           # tools, bd, accounts, the local model, Telegram
-forge run                              # or: forge service install / forge layout
+git clone <this repository> ~/forge
+uv tool install --editable ~/forge     # puts the `forge` command on your PATH
+forge doctor                           # checks the tools, the sign-ins and bd
 ```
 
-Day to day:
+`forge doctor` lists anything that is missing and how to fix it.
+
+## Set up a project
+
+For a new project:
+
+```sh
+forge init ~/projects/my-thing --prefix mt --human yourname --mode local
+cd ~/projects/my-thing
+```
+
+- `--prefix` is the short name in front of each bead's id (`mt-a1b`).
+- `--human` is your name in the tracker.
+- `--mode local` means forge merges into `main` itself. `--mode pr` opens pull requests for you to merge.
+- By default forge also creates a private GitHub repository. Add `--no-github` to skip that.
+- For a project that is not Python, add `--no-uv` and set your own check with `--gate "<command>"`.
+
+`forge init` writes `forge.toml`, the project's settings. The settings you are most likely to change:
+
+```toml
+[project]
+gate = "uv run ruff check && uv run pytest -q"   # must pass before any handoff
+facts = "What every agent should know about this project."
+
+[spend]
+per_bead_usd = 4.0     # a bead that costs more than this stops and asks
+per_day_usd = 20.0     # shared by every forge project on this machine
+
+[lead]
+enabled = true                        # the default for `forge lead on|off`
+read_first = ["README.md", "docs"]    # where your plan is written down
+```
+
+The lead decides from what is written. Put the plan, the reference facts and the reasons in the files named in `read_first`; the better they are, the fewer questions reach you.
+
+## Give it work
+
+1. Write a bead.
+
+   ```sh
+   bd create "Add a greet command" \
+     -d "The program has no way to greet. Add \`greet <name>\`, which prints a greeting." \
+     --acceptance "1. \`greet Ada\` prints \`Hello, Ada!\`
+   2. With no name it prints \`Hello, world!\`
+   3. Supported: names of 1 to 100 characters; anything longer is out of scope."
+   ```
+
+   Number the criteria and say what is supported. A tester writes tests from exactly this text.
+
+2. Give it a difficulty, check it, and assign it. The id is printed by `bd create`.
+
+   ```sh
+   forge tier mt-a1b standard     # trivial, standard or hard: decides which model works on it
+   forge spec mt-a1b              # says what is missing, if anything
+   forge assign mt-a1b            # hands it to the coder
+   ```
+
+3. For a large piece of work, create an epic (`bd create -t epic ...`) and let forge split it: `forge plan <epic>`, then `forge plan show <epic>` and `forge plan approve <epic>`.
+
+4. Before a long run, let the lead read every waiting bead against your plan in one session. It lists contradictions and unclear criteria, which are the most common reason an agent stops.
+
+   ```sh
+   forge lead check
+   ```
+
+In Claude Code, `forge skill install` adds skills that write and refine beads with you in conversation.
+
+## Run it
+
+```sh
+forge run --dry-run     # what would start, on which model, and a cost forecast
+forge run               # starts working; leave it running
+```
+
+In other terminals, or all at once with `forge layout` if you use Herdr:
+
+| Command | Shows |
+|---|---|
+| `forge watch` | the running agents, one line per step |
+| `forge queue --watch` | what is running, what is next, usage limits |
+| `forge decisions --follow` | what the lead decided, as it happens |
+| `forge status` | every open bead and who it waits on |
+
+`forge layout` builds one Herdr space for the project with four panes: `forge run` with the lead's decisions below it, and `forge watch` with the queue below it. `forge layout --dry-run` prints the steps without running them.
+
+forge tells you when it needs you and when it is finished: a macOS notification, and Telegram if you set it up (`forge telegram`). Set `[notices] desktop = false` to turn the macOS notification off.
+
+To stop: `forge pause` starts nothing new, `forge stop` ends the run after the sessions that are running, `forge stop --force` ends it now. Nothing is lost; `forge run` picks up where it stopped.
+
+## The lead: let it decide, or decide yourself
+
+```sh
+forge lead          # is it on, and how much has it decided
+forge lead off      # every question and follow-up waits for you
+forge lead on       # the lead answers them
+```
+
+The switch works on a running `forge run`; nothing needs a restart. Leave it on when you want the work done while you are away. Turn it off when you are at your desk and want to make the calls.
+
+What the lead does when it is on:
+
+- answers an agent's question from the bead, your plan and the code;
+- decides whether a follow-up found during a review is worth fixing now or can be closed;
+- restarts a bead that stopped for a passing reason, and allows a bead more money once;
+- passes on to you what is not its call: a choice about the product, anything that acts on real hardware or the outside world, a possible secret in the code, dropping work you planned, or a bead that keeps stopping.
+
+Everything is on record:
+
+```sh
+forge decisions               # what it decided and why, and what it passed on
+forge decisions --bead mt-a1b
+```
+
+To overrule a decision: `forge decide <bead> "<what to do instead>" --fix`. If the bead is still being worked on, stop it first with `forge park "<why>" --bead <bead>`. A bead you stop yourself is left for you to answer.
+
+## When forge needs you
+
+```sh
+forge inbox                             # everything that waits for you, most urgent first
+forge decide mt-a1b "Use UTC." --fix    # answer and send it back to the coder
+forge decide mt-a1b "Fine." --accept    # merge the work as it is
+forge decide mt-a1b "Look again." --review
+```
+
+## Look at the results
 
 | You want to | Command |
 |---|---|
-| See what waits for you | `forge inbox` |
-| See what is running and queued | `forge queue --watch`, `forge watch` |
-| Answer a question or a parked bead | `forge decide <bead> "<answer>"` |
-| Refine and assign a bead | `forge spec <bead>`, `forge tier <bead> <tier>`, `forge assign <bead>` |
-| Plan an epic | `forge plan <epic>`, then `forge plan show` and `forge plan approve` |
-| Look over merged work | `forge findings list <bead>`, `forge followup <bead> <finding>`, `forge done <bead>` |
-| Switch models | `forge route`, `forge route menu`, `forge route set coder opus` |
-| Stop new work, or stop | `forge pause`, `forge resume`, `forge stop` |
-| Costs and history | `forge stats`, `forge spend`, `forge show <bead>` |
+| See one bead's whole history | `forge show <bead>` |
+| See what a review found but did not block on | `forge findings list <bead>` |
+| Turn such a finding into a new bead | `forge followup <bead> <finding>` |
+| Mark merged work as looked over | `forge done <bead>` |
+| See costs | `forge spend`, `forge stats` |
 
-Every command takes `--json`. In Claude Code, `forge skill install` adds the forge-init, forge-refine and forge-status skills.
+## Models and usage
 
-Documents:
+```sh
+forge route                    # which model does which job
+forge route menu               # the choices
+forge route set coder opus     # switch without editing forge.toml
+```
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the parts, the bead states, the checks along the way, how an app would connect.
+forge spreads work over your providers by how full their usage windows are, and waits when one is at its limit. If a provider cannot be reached at all, forge waits and tries again (5 minutes, then longer); this does not count as a failed attempt.
+
+## Other things it can do
+
+- `forge service install`: start `forge run` at login and after a crash.
+- `forge migrate`: turn a loop-engineering project into a forge project.
+- `forge app`: a browser page with the same information and buttons. It works, but it is no longer being developed; the terminal is the main way to use forge.
+- Every command takes `--json`.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| A tool or a sign-in is missing | `forge doctor` |
+| Nothing starts | `forge queue` says why: a limit, a pause, the day's budget, or beads that are not assigned |
+| A bead stopped | `forge inbox`, then `forge show <bead>` for the history |
+| "forge is newer than this project's setup" | `forge update` |
+| The gate fails on `main` itself | forge files a bead for it at once; `forge inbox` shows it first |
+
+## Documents
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the parts, the bead states, the checks along the way.
 - [docs/DECISIONS.md](docs/DECISIONS.md): why it is built this way.
-- [docs/PARITY.md](docs/PARITY.md): every loop-engineering feature and where it is in forge.
 - [docs/QUESTIONS.md](docs/QUESTIONS.md): defaults that were chosen for you and are yours to change.
-- [docs/BUILD_LOG.md](docs/BUILD_LOG.md): what was built, what was verified, and the commands to run first on the Mac (the smoke test and the judge evaluation).
+- [docs/BUILD_LOG.md](docs/BUILD_LOG.md): what was built and what was verified.
 - [docs/ROADMAP.md](docs/ROADMAP.md): ideas that are not decided.
+- [docs/PARITY.md](docs/PARITY.md): every loop-engineering feature and where it is in forge.
 
-Development: `uv sync`, then `scripts/check.sh` (ruff, mypy strict, pytest; no test calls a model or a real CLI).
+## Working on forge itself
+
+```sh
+cd ~/forge
+uv sync
+scripts/check.sh          # ruff, mypy (strict) and the tests
+scripts/check.sh --fast   # the same, without the tests that run the real bd
+```
+
+No test calls a real model or a real command-line agent; they run against stand-ins.

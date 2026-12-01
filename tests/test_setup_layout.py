@@ -44,7 +44,12 @@ def names(herdr: Path) -> list[str]:
 def test_an_empty_desktop_gets_the_full_layout(cfg: Config, herdr: Path) -> None:
     result = layout.layout(cfg)
     assert result.ok, result.message
-    assert names(herdr) == ["forge-queue:demo", "forge-run:demo", "forge-watch:demo"]
+    assert names(herdr) == [
+        "forge-lead:demo",
+        "forge-queue:demo",
+        "forge-run:demo",
+        "forge-watch:demo",
+    ]
     st = state(herdr)
     assert [s["name"] for s in st["spaces"]] == ["demo"]
     assert [t["name"] for t in st["spaces"][0]["tabs"]] == ["forge"]
@@ -73,7 +78,7 @@ def test_a_closed_pane_is_the_only_one_recreated(cfg: Config, herdr: Path) -> No
     assert [c["command"] for c in calls] == ["pane.split", "pane.rename"]
     assert calls[1]["args"]["name"] == "forge-watch:demo"
     assert calls[0]["args"]["argv"][:2] == ["forge", "watch"]
-    assert len(names(herdr)) == 3
+    assert len(names(herdr)) == 4
 
 
 def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) -> None:
@@ -97,7 +102,7 @@ def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) 
     assert restarted.ok
     assert [c["command"] for c in do_calls(herdr)] == ["pane.split", "pane.close", "pane.rename"]
     assert names(herdr).count("forge-queue:demo") == 1
-    assert len(names(herdr)) == 3
+    assert len(names(herdr)) == 4
 
 
 def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
@@ -105,7 +110,7 @@ def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
     assert result.ok and "nothing was run" in result.message
     assert do_calls(herdr) == []
     assert not (herdr / "state.json").exists()
-    assert len(result.data["planned"]) == 6  # space.new, 2 splits, 3 renames
+    assert len(result.data["planned"]) == 8  # space.new, 3 splits, 4 renames
 
 
 def test_without_herdr_app_the_command_fails_clearly(
@@ -192,8 +197,13 @@ def test_a_refused_command_stops_and_reports_the_step(cfg: Config, herdr: Path) 
 def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
     steps = layout.plan(cfg, [])
     renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
-    assert renamed == ["forge-run:demo", "forge-watch:demo", "forge-queue:demo"]
+    assert renamed == ["forge-run:demo", "forge-watch:demo", "forge-queue:demo", "forge-lead:demo"]
     assert os.environ.get("FAKE_HERDR_DIR") is None
+    # the lead's decisions sit under the run pane, the queue under the watch pane
+    splits = {s.save: s.args for s in steps if s.command == "pane.split"}
+    assert (splits["lead"]["pane"], splits["lead"]["direction"]) == ("@run", "down")
+    assert (splits["queue"]["pane"], splits["queue"]["direction"]) == ("@watch", "down")
+    assert splits["lead"]["argv"][:3] == ["forge", "decisions", "--follow"]
 
 
 def test_pane_names_come_from_the_saved_layout_not_the_listing(cfg: Config, herdr: Path) -> None:
@@ -204,9 +214,14 @@ def test_pane_names_come_from_the_saved_layout_not_the_listing(cfg: Config, herd
         subprocess.run(["herdr-app", "ls"], capture_output=True, text=True, check=True).stdout
     )
     terminals = [t for s in listed["spaces"] for tab in s["tabs"] for t in tab["terminals"]]
-    assert len(terminals) == 3 and all(t["name"] is None for t in terminals)
+    assert len(terminals) == 4 and all(t["name"] is None for t in terminals)
     found = [p.name for s in layout.read_layout() for tab in s.tabs for p in tab.panes]
-    assert sorted(found) == ["forge-queue:demo", "forge-run:demo", "forge-watch:demo"]
+    assert sorted(found) == [
+        "forge-lead:demo",
+        "forge-queue:demo",
+        "forge-run:demo",
+        "forge-watch:demo",
+    ]
     # with the saved layout gone the names are unknown: say so instead of guessing
     (herdr / "docs.json").unlink()
     blind = layout.layout(cfg, dry_run=True)
@@ -240,7 +255,7 @@ def test_the_first_pane_of_a_new_space_is_found_through_its_terminal(
     assert first["command"] == "space.new" and "pane" not in first["reply"]
     assert first["reply"]["terminal"]
     renames = [c for c in do_calls(herdr) if c["command"] == "pane.rename"]
-    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 3
+    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 4
 
 
 def test_a_run_pane_without_a_running_forge_is_reported_and_restarted(
@@ -256,7 +271,12 @@ def test_a_run_pane_without_a_running_forge_is_reported_and_restarted(
     assert restarted.ok
     new = [c["command"] for c in do_calls(herdr)[before:]]
     assert new == ["pane.split", "pane.close", "pane.rename"]
-    assert names(herdr) == ["forge-queue:demo", "forge-run:demo", "forge-watch:demo"]
+    assert names(herdr) == [
+        "forge-lead:demo",
+        "forge-queue:demo",
+        "forge-run:demo",
+        "forge-watch:demo",
+    ]
 
 
 def test_a_run_pane_is_left_alone_while_forge_run_holds_the_project(

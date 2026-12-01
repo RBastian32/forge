@@ -28,7 +28,7 @@ def _read_json_arg(path: str) -> Any:
 def cmd_run(args: argparse.Namespace) -> Result:
     import threading
 
-    from forge import cli
+    from forge import cli, desktop
     from forge.dispatcher import AlreadyRunning, Dispatcher
     from forge.remote import RemoteError
     from forge.telegram.notify import Notifier
@@ -70,7 +70,13 @@ def cmd_run(args: argparse.Namespace) -> Result:
     # Messages are sent from their own thread: a slow or unreachable Telegram
     # must never hold up the loop.
     outbox = Outbox(notifier)
-    dispatcher = Dispatcher(project, notify=outbox.send, report=outbox.report)
+
+    def send(text: str, sound: bool = False, bead: str = "") -> None:
+        outbox.send(text, sound=sound, bead=bead)
+        if sound and project.cfg.notices.desktop:
+            desktop.show(f"forge: {project.cfg.project.name}", text)
+
+    dispatcher = Dispatcher(project, notify=send, report=outbox.report)
     dispatcher.log(f"notifications {'on' if notifier.enabled else 'off'}")
     stop_replies = threading.Event()
     if notifier.enabled and not args.once:

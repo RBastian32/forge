@@ -67,6 +67,14 @@ from forge.usage import Usage
 RANK = {"judge": 0, "review": 1, "returned": 2, "rebase": 2, "coding": 3, "blocked": 4, NEW: 4}
 NO_PROGRESS_BEFORE_PROMOTION = 2
 REVIEW_RETRIES = 1
+# How long "nothing left to do" must hold before the human is told.
+IDLE_CONFIRM = 20.0
+
+
+def job_rank(job: Job) -> int:
+    """A decision that unblocks work comes before any other session."""
+    return -1 if job.kind == "lead" else RANK.get(state_of(job.bead), 9)
+
 
 TIER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -146,6 +154,9 @@ class Dispatcher:
         self.running: dict[str, Job] = {}  # by slot
         self.done: queue.Queue[tuple[Job, Any]] = queue.Queue()
         self._said: dict[str, float] = {}
+        self._outages: dict[str, int] = {}  # by provider: outages in a row
+        self._worked = False  # something was started since the last "nothing left" notice
+        self._idle_seen = False
         self._counter = 0
         self._next_wake: float | None = None
         self._tokens: tuple[float, float] = (0.0, 0.0)
@@ -269,7 +280,7 @@ class Dispatcher:
         line = (
             f"forge {__version__} run: {cfg.project.name} ({cfg.primary}); ship {ship}; "
             f"{cfg.slots.coder} coder slots; session limit {cfg.session.timeout}; "
-            f"logs {cfg.logs_dir}"
+            f"lead {'on' if lead.is_on(cfg) else 'off'}; logs {cfg.logs_dir}"
         )
         try:
             from forge.setup import update
@@ -418,10 +429,52 @@ class Dispatcher:
             return did + moved
         if not self.stop.is_set():
             did += self.start_checks(beads) or self.start_merge(beads)
-        if allow_start and not self.stop.is_set() and not self.held_back():
+        held = self.held_back()
+        if allow_start and not self.stop.is_set() and not held:
             did += self.schedule(beads, ready)
         self.write_run_state()
+        if allow_start and not held and not self.stop.is_set():
+            self.note_idle(beads, did)
         return did
+
+    def note_idle(self, beads: list[Bead], did: int) -> None:
+        """Tell the human, once, when the run has nothing left that it can do:
+        everything is merged, or everything open waits for them. On the first
+        real project the run stood finished for forty minutes before anybody
+        looked."""
+        if did or self.running or not self.done.empty():
+            self._worked = self._worked or bool(did) or bool(self.running)
+            self._idle_seen = False
+            return
+        if not self._worked or self._next_wake is not None:
+            return  # nothing was done yet, or forge is waiting on a limit or a hold
+        if not self._idle_seen:
+            # Believe it only when it still holds a moment later.
+            self._idle_seen = True
+            self._next_wake = self.clock() + IDLE_CONFIRM
+            return
+        self._worked = self._idle_seen = False
+        from forge import inbox
+
+        name = self.cfg.project.name
+        needs = [i for i in inbox.collect(self.project) if i.kind != "merged"]
+        if not needs:
+            rest = [b for b in beads if not b.is_epic]
+            text = (
+                f"forge has finished in {name}: everything that was assigned is merged."
+                if not rest
+                else f"forge has nothing more to start in {name}: {len(rest)} bead(s) are open "
+                "but not assigned or not ready (`forge status`)."
+            )
+        else:
+            ids = ", ".join(dict.fromkeys(i.bead for i in needs[:6]))
+            more = f" and {len(needs) - 6} more" if len(needs) > 6 else ""
+            text = (
+                f"forge has stopped in {name}: {len(needs)} thing(s) wait for you ({ids}{more}). "
+                "Nothing else can go on until then. See them with: forge inbox"
+            )
+        self.log(f"idle     {text}")
+        self.notify(text, sound=True)
 
     def held_back(self) -> bool:
         """True when no new session may start now: `forge pause`, `forge drain`,
@@ -906,11 +959,11 @@ class Dispatcher:
         state = state_of(bead)
         role = self.cfg.role_of(bead.assignee)
         tier = actions.tier_of(bead)
-        if self.cfg.lead.enabled and (state in ("parked", "escalated") or not bead.assignee):
-            # What would wait for the human goes to the lead first.
-            if lead.wanted(self.project, bead) is not None:
-                return Job("lead", "lead", bead, tier)
-            return None
+        if (state in ("parked", "escalated") or not bead.assignee) and (
+            lead.wanted(self.project, bead) is not None
+        ):
+            # What would wait for the human goes to the lead first (when it is on).
+            return Job("lead", "lead", bead, tier)
         if bead.is_epic:
             # An epic is planned first. Once it is a single bead (no split) or
             # its children are merged, it moves through the same states as any
@@ -981,7 +1034,7 @@ class Dispatcher:
         self._open = {b.id: b for b in beads}
         busy = {job.bead.id for job in self.running.values()}
         jobs = [j for b in beads if b.id not in busy and (j := self.job_for(b, ready))]
-        jobs.sort(key=lambda j: (RANK.get(state_of(j.bead), 9), sort_key(j.bead)))
+        jobs.sort(key=lambda j: (job_rank(j), sort_key(j.bead)))
         started = 0
         for job in jobs:
             if self.session_cap and self.sessions_started >= self.session_cap:
@@ -1077,7 +1130,13 @@ class Dispatcher:
             bead=job.bead.id,
             provider=provider,
             now=now,
-            extra=float(allowed) if isinstance(allowed, (int, float)) else 0.0,
+            # The lead decides about a bead that is over its budget; its own
+            # short session is not held to that bead's cap (the day's cap holds).
+            extra=float("inf")
+            if job.kind == "lead"
+            else float(allowed)
+            if isinstance(allowed, (int, float))
+            else 0.0,
         )
         day = time.strftime("%Y-%m-%d", time.localtime(now))
         for warning in verdict.warnings:
@@ -1162,7 +1221,7 @@ class Dispatcher:
         ready = self.tracker.ready_ids()
         self._open = {b.id: b for b in beads}
         jobs = [j for b in beads if (j := self.job_for(b, ready))]
-        jobs.sort(key=lambda j: (RANK.get(state_of(j.bead), 9), sort_key(j.bead)))
+        jobs.sort(key=lambda j: (job_rank(j), sort_key(j.bead)))
         taken: set[str] = set()
         rows: list[dict[str, Any]] = []
         for job in jobs:
@@ -1650,6 +1709,21 @@ class Dispatcher:
         totals = result.totals
         provider = provider_of(job.route.engine)
         limit = ratelimit.detect(totals, self.clock())
+        down = False
+        if limit is None and ratelimit.outage(totals):
+            # The provider's API could not be reached. Wait and try again; this
+            # is not a failed attempt at the bead.
+            seen = self._outages.get(provider, 0)
+            if seen < len(ratelimit.OUTAGE_WAITS):
+                self._outages[provider] = seen + 1
+                down = True
+                limit = ratelimit.Limit(
+                    self.clock() + ratelimit.OUTAGE_WAITS[seen],
+                    ratelimit.OUTAGE,
+                    " ".join(totals.result_text.split())[:200] or "the API did not answer",
+                )
+        elif limit is None and totals.finished and not totals.is_error:
+            self._outages.pop(provider, None)
         if limit is not None:
             entry = self.limits.mark(provider, limit, self.clock())
             until = float(entry["until"])
@@ -1665,8 +1739,16 @@ class Dispatcher:
             )
             clock = time.strftime("%H:%M", time.localtime(until))
             wait = format_wait(until - self.clock())
-            self.log(f"limit    {provider} is at its usage limit until {clock} ({wait})")
-            if entry["new"]:
+            if down:
+                self.log(f"outage   {provider} did not answer; trying again at {clock} ({wait})")
+                if entry["new"]:
+                    self.notify(
+                        f"{provider} cannot be reached ({limit.message}). forge tries again "
+                        f"at {clock} (in {wait}); nothing counts as failed."
+                    )
+            else:
+                self.log(f"limit    {provider} is at its usage limit until {clock} ({wait})")
+            if entry["new"] and not down:
                 plan = (
                     "forge will use the fallback routes meanwhile"
                     if cfg.rate_limits.on_limit == "fallback"
@@ -1827,7 +1909,8 @@ class Dispatcher:
         if result.timed_out:
             return "timeout"
         if limited:
-            return "limit"
+            down = ratelimit.outage(result.totals) and ratelimit.detect(result.totals) is None
+            return "outage" if down else "limit"
         if result.totals.subtype == "error_max_turns":
             return "max_turns"
         if result.totals.subtype == "error_max_budget_usd":
@@ -1982,8 +2065,9 @@ class Dispatcher:
         if limited:
             store.set_bead_state(
                 bead.id,
-                session_note="The previous session was cut short by a "
-                "usage limit. Continue from its commits.",
+                session_note="The previous session was cut short by "
+                + ("an API outage" if ratelimit.outage(result.totals) else "a usage limit")
+                + ". Continue from its commits.",
             )
             return
         if result.timed_out:

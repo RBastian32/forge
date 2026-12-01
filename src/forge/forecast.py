@@ -44,6 +44,10 @@ DEFAULTS: dict[tuple[str, str], tuple[float, float, float]] = {
     ("trivial", "tester"): (0.08, 8, 30),
     ("standard", "tester"): (0.12, 9, 40),  # measured
     ("hard", "tester"): (0.20, 12, 60),
+    # The lead decides one stop per session; assumed, not yet measured.
+    ("trivial", "lead"): (0.15, 6, 45),
+    ("standard", "lead"): (0.20, 8, 60),
+    ("hard", "lead"): (0.25, 10, 75),
 }
 
 DEFAULT_ROUNDS = 1.3

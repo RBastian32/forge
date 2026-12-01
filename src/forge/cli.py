@@ -97,9 +97,10 @@ def cmd_park(args: argparse.Namespace) -> Result:
     # An agent that asks has to offer answers the person can click, or say
     # that the question has none (--open).
     asking = ctx.in_session and role in ("coder", "tester")
-    return actions.park(
-        _project(args),
-        _bead(args, ctx),
+    project, bead_id = _project(args), _bead(args, ctx)
+    result = actions.park(
+        project,
+        bead_id,
         args.why,
         role=role,
         cwd=Path.cwd(),
@@ -109,6 +110,12 @@ def cmd_park(args: argparse.Namespace) -> Result:
         because=args.because,
         need_answers=asking and not args.open,
     )
+    if result.ok and ctx.role == "human" and not ctx.in_session:
+        # Stopped by the person at the terminal: theirs to answer, not the lead's.
+        from forge import lead
+
+        lead.leave_to_human(project, bead_id)
+    return result
 
 
 def cmd_block(args: argparse.Namespace) -> Result:

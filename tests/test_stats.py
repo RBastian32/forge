@@ -153,6 +153,7 @@ def test_sessions_are_counted_by_outcome() -> None:
         "crash": 1,
         "timeout": 1,
         "limit": 1,
+        "outage": 0,
         "max_turns": 1,
         "budget": 0,
     }

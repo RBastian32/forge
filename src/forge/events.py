@@ -52,6 +52,7 @@ class Event:
     structured: Any = None
     model_usage: dict[str, dict[str, int]] = field(default_factory=dict)
     api_status: int | None = None
+    terminal: str = ""  # why the engine says the session ended ("api_error", ...)
 
 
 @dataclass
@@ -75,6 +76,7 @@ class Totals:
     is_error: bool = False
     subtype: str = ""
     api_status: int | None = None
+    terminal: str = ""
     result_text: str = ""
     last_text: str = ""  # the last thing the agent said
     structured: Any = None
@@ -120,6 +122,7 @@ class Totals:
             self.is_error = event.is_error
             self.subtype = event.subtype
             self.api_status = event.api_status
+            self.terminal = event.terminal
             self.result_text = event.detail or self.result_text
             if event.cost_usd is not None:
                 self.cost_usd = event.cost_usd

@@ -219,6 +219,124 @@ def test_with_the_lead_off_everything_waits_for_the_person(
     assert roles(h) == ["coder"] and h.show(bead.id).loop == "parked"
 
 
+def test_the_lead_is_switched_on_and_off_while_a_run_goes_on(hl: Harness) -> None:
+    # The person at their desk makes the calls; the person who is away leaves
+    # them to the lead. The switch needs no restart and no edit of forge.toml.
+    bead = hl.bead()
+    assert lead.is_on(hl.project.cfg)
+    lead.switch(hl.project, False)
+    hl.engines.plan(
+        {"match": {"role": "coder", "n": 1}, "steps": [{"run": ASK}]},
+        {"match": {"role": "lead"}, "steps": decide(decision="pick", choice=1)},
+        {"match": {"role": "coder", "n": 2}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    hl.run()
+    assert roles(hl) == ["coder"] and hl.show(bead.id).loop == "parked"  # it waits for sam
+    lead.switch(hl.project, True)
+    hl.run()
+    assert roles(hl) == ["coder", "lead", "coder", "reviewer"]
+    assert hl.show(bead.id).loop == "merge-wait", hl.log()
+    assert [e["on"] for e in hl.events("lead_mode")] == [False, True]
+
+
+def test_forge_lead_is_the_persons_command(bd_project, repo: Path) -> None:
+    from test_cli import forge
+
+    said = forge("lead", cwd=repo)
+    assert said.returncode == 0 and "The lead is off" in said.stdout  # the test settings
+    assert forge("lead", "on", cwd=repo).returncode == 0
+    assert "The lead is on: Lead (cc/claude-opus-5-5)" in forge("lead", cwd=repo).stdout
+    assert lead.is_on(bd_project.cfg)
+    # an agent in a session may not hand itself the decisions, or take them away
+    env = {"FORGE_ROLE": "coder", "FORGE_SESSION": "s1", "FORGE_BEAD": "tst-1"}
+    refused = forge("lead", "off", cwd=repo, env=env)
+    assert refused.returncode != 0 and "human's command" in (refused.stdout + refused.stderr)
+    assert lead.is_on(bd_project.cfg)
+    assert "decided nothing yet" in forge("decisions", cwd=repo).stdout
+
+
+def test_the_lead_decides_on_a_bead_that_is_over_its_budget(
+    repo: Path, engines: FakeEngines
+) -> None:
+    # The budget guard gives an over-budget bead no session. The lead's own
+    # short session must not be caught by it, or nobody ever answers.
+    h = harness_with(repo, engines, "\n[spend]\nper_bead_usd = 1.0\n", replace=ON)
+    bead = h.bead()
+    h.engines.plan(
+        {"match": {"role": "coder", "n": 1}, "steps": [{"result": {"cost": 1.1}}]},
+        {"match": {"role": "lead"}, "steps": decide(decision="pick", choice=1)},
+        {"match": {"role": "coder", "n": 2}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
+    )
+    h.run()
+    assert roles(h)[:3] == ["coder", "lead", "coder"], h.log()
+    (row,) = [r for r in lead.decisions(h.project) if r["decision"] == "pick"][:1]
+    assert row["text"].startswith("Allow $1 more") and row["kind"] == "stopped"
+    assert h.project.store.bead_state(bead.id)["lead"]["raised"] is True
+
+
+def test_the_waiting_specs_are_read_against_the_plan_in_one_session(hl: Harness) -> None:
+    first = hl.bead("Draw the panel", assignee="")
+    second = hl.bead("Size the buffer", assignee="")
+    hl.engines.plan(
+        {
+            "match": {"role": "lead"},
+            "steps": [
+                {
+                    "result": {
+                        "structured": {
+                            "problems": [
+                                {
+                                    "bead": second.id,
+                                    "problem": "160 x 128 x 2 is 40960 bytes, not 57600",
+                                    "fix": "40960 bytes",
+                                },
+                                {"bead": "tst-999", "problem": "not a bead", "fix": "-"},
+                            ]
+                        }
+                    }
+                }
+            ],
+        }
+    )
+    problems, read, _cost = lead.check_specs(hl.project)
+    assert read == 2 and [p["bead"] for p in problems] == [second.id]
+    (call,) = hl.engines.calls()
+    prompt = call["argv"][1]
+    assert f"# Bead {first.id}" in prompt and f"# Bead {second.id}" in prompt
+    assert "`README.md`, `docs`" in prompt
+    text = lead.render_check(problems, read, 0.4)
+    assert "Read 2 bead(s) ($0.40 est.): 1 thing(s) to put right first." in text
+    assert f"{second.id}: 160 x 128 x 2 is 40960 bytes, not 57600" in text
+    assert lead.render_check([], 2, None) == (
+        "Read 2 bead(s): nothing that would make an agent stop."
+    )
+    assert "nothing to read" in lead.render_check([], 0, None)
+
+
+def test_a_bead_the_person_stops_by_hand_is_theirs_to_answer(repo: Path, engines) -> None:
+    # Overruling the lead: the person stops the bead and says what to do
+    # instead. The lead must not answer that stop before they can.
+    from test_cli import forge
+
+    h = harness_with(repo, engines, "", replace=ON)
+    bead = h.bead()
+    actions.transition(h.project, bead.id, "claim", "forge")
+    said = forge("park", "I disagree with the lead's answer", "--bead", bead.id, cwd=repo)
+    assert said.returncode == 0, said.stdout + said.stderr
+    assert h.show(bead.id).loop == "parked"
+    assert lead.stop_of(h.project, h.show(bead.id)) is not None
+    assert lead.wanted(h.project, h.show(bead.id)) is None
+    h.run()
+    assert roles(h) == [] and lead.decisions(h.project) == []  # no lead session, nothing logged
+    assert forge("decide", bead.id, "Greet Venus instead.", "--fix", cwd=repo).returncode == 0
+    assert h.show(bead.id).loop == "coding"
+    # a later stop on the same bead, by an agent, is the lead's again
+    actions.park(h.project, bead.id, "Which moon?", role="coder", options=["Io", "Europa"])
+    assert lead.wanted(h.project, h.show(bead.id)) is not None
+
+
 def test_forge_decisions_lists_what_was_decided(hl: Harness, capsys: pytest.CaptureFixture) -> None:
     bead = hl.bead()
     actions.transition(hl.project, bead.id, "claim", "forge")

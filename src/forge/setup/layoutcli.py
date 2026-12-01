@@ -32,7 +32,11 @@ def cmd_migrate(args: argparse.Namespace) -> Result:
 
 
 def register(add: Any) -> None:
-    p = add("layout", cmd_layout, "Set up the Herdr space with forge run, watch and queue panes.")
+    p = add(
+        "layout",
+        cmd_layout,
+        "Set up the Herdr space: forge run, watch, queue and the lead's decisions.",
+    )
     p.add_argument("--dry-run", action="store_true", help="print the steps and run nothing")
     p.add_argument("--restart", action="store_true", help="restart panes whose process has exited")
     p.add_argument("--space", metavar="NAME", help="the Herdr space (default: the project name)")

@@ -1,8 +1,10 @@
 """``forge layout``: the Herdr space, tab and panes that run a project.
 
-The target is one space named after the project with a tab ``forge`` and three
-named panes: ``forge run``, ``forge watch`` and ``forge queue --watch``. The
-names (``forge-run:<project>`` and so on) are how a second run finds them.
+The target is one space named after the project with a tab ``forge`` and four
+named panes: ``forge run`` with the lead's decisions (``forge decisions
+--follow``) below it, and ``forge watch`` with ``forge queue --watch`` below
+it. The names (``forge-run:<project>`` and so on) are how a second run finds
+them.
 
 ``plan`` is pure: configuration and the current layout in, steps out. ``apply``
 runs the steps through an injected runner, so tests never need a window.
@@ -34,7 +36,7 @@ from forge.api import Result
 from forge.config import Config
 
 TAB_NAME = "forge"
-PANES = ("run", "watch", "queue")
+PANES = ("run", "watch", "queue", "lead")
 # ``herdr-app ls`` does not document how an ended terminal looks. These are the
 # statuses treated as ended; anything else counts as alive (the conservative
 # choice: a live-looking pane is never replaced).
@@ -192,6 +194,8 @@ def pane_argv(cfg: Config, kind: str) -> list[str]:
         "run": ["forge", "run"],
         "watch": ["forge", "watch"],
         "queue": ["forge", "queue", "--watch"],
+        # What the lead decided for you, as it happens.
+        "lead": ["forge", "decisions", "--follow"],
     }[kind]
     argv = [*sub, "--project", primary]
     if (cfg.primary / ".envrc").is_file():
@@ -246,7 +250,8 @@ def plan_with_notes(
     notes: list[str] = []
     anchor: str | None = tab.panes[0].pane if tab and tab.panes else None
     refs: dict[str, str] = {}  # kind -> pane id or "@ref" of a pane in the forge tab
-    direction = {"run": "right", "watch": "right", "queue": "down"}
+    direction = {"run": "right", "watch": "right", "queue": "down", "lead": "down"}
+    below = {"queue": "watch", "lead": "run"}  # the pane each of these is put under
 
     for kind in PANES:
         name = pane_name(kind, project)
@@ -326,7 +331,7 @@ def plan_with_notes(
                 )
             anchor = ref
         else:
-            near = refs.get("watch") if kind == "queue" else None
+            near = refs.get(below[kind]) if kind in below else None
             steps.append(
                 Step(
                     "pane.split",

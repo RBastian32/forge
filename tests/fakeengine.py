@@ -228,6 +228,8 @@ class Dialect:
                 event["structured_output"] = structured
             if spec.get("api_error_status"):
                 event["api_error_status"] = spec["api_error_status"]
+            if spec.get("terminal_reason"):
+                event["terminal_reason"] = spec["terminal_reason"]
             out(event)
         elif self.engine == "codex":
             last = json.dumps(structured) if structured is not None else text

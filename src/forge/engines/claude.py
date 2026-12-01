@@ -202,6 +202,7 @@ class ClaudeEngine:
                     model_usage=usage,
                     sent=sent if any(sent.values()) else {},
                     api_status=status if isinstance(status, int) else None,
+                    terminal=str(obj.get("terminal_reason") or ""),
                 )
             ]
         return []

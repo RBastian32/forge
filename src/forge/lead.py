@@ -17,6 +17,12 @@ reason, and the bead waits for the human as before.
 
 Everything it decides is kept (``forge decisions``) and can be reversed by the
 human with ``forge decide``.
+
+The lead is optional. ``forge lead off`` hands every stop back to the human,
+``forge lead on`` gives them to the lead again; both take effect on a running
+``forge run`` at once. Somebody at their desk who wants to make the calls
+turns it off; somebody who wants the work done while they do something else
+leaves it on.
 """
 
 from __future__ import annotations
@@ -29,7 +35,8 @@ from typing import Any
 
 from forge.api import Project, Result
 from forge.beads import LABEL_FOLLOW_UP, Bead
-from forge.records import append_jsonl, read_jsonl
+from forge.config import Config
+from forge.records import append_jsonl, read_json, read_jsonl, write_json_atomic
 from forge.states import NEW, state_of
 
 LABEL_DISCOVERED = "forge:discovered"
@@ -66,6 +73,24 @@ class Stop:
         return hashlib.sha1(f"{self.kind}:{self.why}".encode()).hexdigest()[:12]
 
 
+def is_on(cfg: Config) -> bool:
+    """Whether the lead decides now: ``forge lead on|off`` when it was used,
+    otherwise ``[lead] enabled`` in forge.toml."""
+    saved = read_json(cfg.state_dir / "lead-mode.json")
+    if isinstance(saved, dict) and isinstance(saved.get("on"), bool):
+        return bool(saved["on"])
+    return cfg.lead.enabled
+
+
+def switch(project: Project, on: bool) -> None:
+    write_json_atomic(
+        project.cfg.state_dir / "lead-mode.json",
+        {"on": on, "since": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+    )
+    project.store.event("lead_mode", on=on)
+    project.store.wake()
+
+
 def _last_line(notes: str, marker: str) -> str:
     found = [line.strip() for line in notes.splitlines() if marker in line]
     return found[-1] if found else ""
@@ -99,7 +124,7 @@ def wanted(project: Project, bead: Bead) -> Stop | None:
     """The stop the lead should look at now, or None (nothing waits, the lead is
     off, it already passed this stop on, or the bead has had its share)."""
     cfg = project.cfg
-    if not cfg.lead.enabled:
+    if not is_on(cfg):
         return None
     stop = stop_of(project, bead)
     if stop is None or (stop.kind == "follow-up" and not cfg.lead.follow_ups):
@@ -150,6 +175,18 @@ def escalate(project: Project, bead: Bead, stop: Stop, reason: str) -> str:
     project.store.set_bead_state(bead.id, lead=saved)
     _log(project, bead, stop, "escalate", "", reason)
     return f"passed to {project.cfg.project.human}: {reason}"
+
+
+def leave_to_human(project: Project, bead_id: str) -> None:
+    """The person stopped this bead by hand (to overrule a decision, or to say
+    something): the stop is theirs, and the lead does not answer it. Nothing
+    is listed, because nothing was decided."""
+    stop = stop_of(project, project.tracker.show(bead_id))
+    if stop is None:
+        return
+    saved = dict(project.store.bead_state(bead_id).get("lead") or {})
+    saved.update(passed=stop.key(), passed_reason="stopped by the person")
+    project.store.set_bead_state(bead_id, lead=saved)
 
 
 def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str:
@@ -284,7 +321,146 @@ def render(rows: list[dict[str, Any]], human: str) -> str:
     return "\n".join(lines)
 
 
+# ---- reading the specs before the work starts -------------------------------------------
+
+CHECK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["problems"],
+    "properties": {
+        "problems": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["bead", "problem", "fix"],
+                "properties": {
+                    "bead": {"type": "string"},
+                    "problem": {"type": "string"},
+                    "fix": {"type": "string", "description": "the corrected wording or value"},
+                },
+            },
+        }
+    },
+}
+
+CHECK_PROMPT = """\
+You are the lead of the project {name}. Below are the specifications of the beads (small tasks) \
+that are waiting to be built. A tester will write tests from each one and a coder will make them \
+pass; neither can ask the author. On earlier work, most stops came from the specifications \
+themselves, not from the code.
+
+Read each specification against what is written in {listed} and against the other beads, and \
+report only what would make a careful tester stop and ask, or build the wrong thing:
+
+- a number, name, size or formula that contradicts the reference documents or another bead;
+- arithmetic that does not add up;
+- two acceptance criteria that cannot both hold;
+- a criterion whose scope is unclear ("each example", "all cases") where the readings differ;
+- something the bead needs that no bead or file provides.
+
+Do not report style, missing nice-to-haves, or things a competent engineer would settle without \
+asking. For each problem give the bead, what is wrong (with where you found the contradicting \
+fact), and the corrected wording or value. An empty list is a good answer.
+
+{specs}
+"""
+
+
+def check_specs(project: Project) -> tuple[list[dict[str, Any]], int, float | None]:
+    """One lead session reads every bead that has not started yet against the
+    plan. Returns (the problems, how many beads were read, the cost)."""
+    from forge import bench
+
+    cfg = project.cfg
+    waiting = [
+        bead
+        for bead in project.tracker.list()
+        if bead.status == "open" and state_of(bead) == NEW and not bead.is_epic
+    ]
+    if not waiting:
+        return [], 0, None
+    specs = "\n\n".join(f"# Bead {bead.id}\n\n{bead.spec()}" for bead in waiting)
+    listed = ", ".join(f"`{path}`" for path in cfg.lead.read_first) or "the repository"
+    data, cost = bench.ask(
+        cfg,
+        cfg.routing.lead,
+        "lead",
+        CHECK_PROMPT.format(name=cfg.project.name, listed=listed, specs=specs),
+        schema=CHECK_SCHEMA,
+        cwd=cfg.primary,
+        work=cfg.state_dir / "lead-check",
+        name="specs",
+        max_turns=60,
+        max_usd=3.0,
+        timeout=1800,
+    )
+    found = data.get("problems") if isinstance(data, dict) else None
+    if not isinstance(found, list):
+        raise RuntimeError("the lead session gave no usable answer")
+    known = {bead.id for bead in waiting}
+    problems = [p for p in found if isinstance(p, dict) and p.get("bead") in known]
+    return problems, len(waiting), cost
+
+
+def render_check(problems: list[dict[str, Any]], read: int, cost: float | None) -> str:
+    spent = f" (${cost:.2f} est.)" if cost else ""
+    if not read:
+        return "No bead is waiting to start, so there is nothing to read."
+    if not problems:
+        return f"Read {read} bead(s){spent}: nothing that would make an agent stop."
+    lines = [f"Read {read} bead(s){spent}: {len(problems)} thing(s) to put right first.", ""]
+    for p in problems:
+        lines.append(f"{p['bead']}: {' '.join(str(p.get('problem') or '').split())}")
+        lines.append(f"    fix: {' '.join(str(p.get('fix') or '').split())}")
+    return "\n".join(lines)
+
+
 def register(add: Any) -> None:
+    def mode(args: argparse.Namespace) -> Result:
+        from forge import cli
+
+        project = cli._project(args)
+        cfg = project.cfg
+        human = cfg.project.human
+        if args.action in ("on", "off"):
+            cli._human_only(args, f"lead {args.action}")
+            switch(project, args.action == "on")
+        elif args.action == "check":
+            cli._human_only(args, "lead check")
+            try:
+                problems, read, cost = check_specs(project)
+            except RuntimeError as exc:
+                return Result.fail(f"The specs were not checked: {exc}.", 1)
+            return Result(
+                True, render_check(problems, read, cost), data={"problems": problems, "read": read}
+            )
+        on = is_on(cfg)
+        rows = decisions(project)
+        passed = sum(1 for r in rows if r.get("decision") == "escalate")
+        text = (
+            f"The lead is on: {cfg.agents.lead} ({cfg.routing.lead.label()}) answers what would "
+            f"wait for {human}, and passes on what is theirs to decide. `forge lead off` hands "
+            "everything back."
+            if on
+            else f"The lead is off: every question and follow-up waits for {human}. "
+            "`forge lead on` lets the lead answer them."
+        )
+        if rows:
+            text += (
+                f"\nSo far: {len(rows) - passed} decided, {passed} passed on (`forge decisions`)."
+            )
+        return Result(True, text, data={"on": on, "decided": len(rows) - passed, "passed": passed})
+
+    p = add("lead", mode, "Turn the lead on or off, or have it read the waiting specs.")
+    p.add_argument(
+        "action",
+        nargs="?",
+        choices=("on", "off", "check"),
+        help="on/off: who answers when work stops; check: read the specs of waiting beads "
+        "against the plan (one session)",
+    )
+
     def handler(args: argparse.Namespace) -> Result:
         from forge import cli
 
@@ -297,14 +473,18 @@ def register(add: Any) -> None:
             shown = rows[-args.last :] if args.last else rows
             passed = sum(1 for r in rows if r.get("decision") == "escalate")
             tail = (
-                f"\n\n{len(rows) - passed} decided, {passed} passed to {human}. Reverse one with: "
-                f'forge decide <bead> "<what to do instead>"'
+                f"\n\n{len(rows) - passed} decided, {passed} passed to {human}.\n"
+                'To overrule one: forge decide <bead> "<what to do instead>" --fix. While the '
+                'bead is still being worked on, stop it first: forge park "<why>" --bead <bead> '
+                "(the lead leaves a bead you stop to you)."
                 if rows
                 else ""
             )
             return Result(True, render(shown, human) + tail, data={"decisions": rows})
         seen = 0
-        print(f"The lead's decisions for {project.cfg.project.name} (Ctrl-C stops this view):")
+        mode_now = "on" if is_on(project.cfg) else "off (`forge lead on` turns it on)"
+        print(f"The lead's decisions for {project.cfg.project.name}. The lead is {mode_now}.")
+        print("Ctrl-C closes this view.", flush=True)
         try:
             while True:
                 rows = decisions(project)

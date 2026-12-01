@@ -488,6 +488,13 @@ class Lessons:
 
 
 @dataclass(frozen=True)
+class Notices:
+    """Where the notices that need you are shown, besides Telegram."""
+
+    desktop: bool = True  # a macOS notification from `forge run`
+
+
+@dataclass(frozen=True)
 class Lead:
     """The lead: a session that answers what would otherwise wait for the human.
 
@@ -527,6 +534,7 @@ class Config:
     tools: Tools = field(default_factory=Tools)
     schedule: Schedule = field(default_factory=Schedule)
     lead: Lead = field(default_factory=Lead)
+    notices: Notices = field(default_factory=Notices)
     telegram: Telegram = field(default_factory=Telegram)
     paths: Paths = field(default_factory=Paths)
     dispatch: Dispatch = field(default_factory=Dispatch)

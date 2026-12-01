@@ -15,7 +15,7 @@ from typing import Any
 
 from forge.api import Project, Result
 
-OUTCOMES = ("ok", "crash", "timeout", "limit", "max_turns", "budget")
+OUTCOMES = ("ok", "crash", "timeout", "limit", "outage", "max_turns", "budget")
 ROUNDS_PASSED = ("1", "2", "3+")
 RULING_KINDS = ("blocks", "not_blocking", "follow_up", "spec_question")
 
