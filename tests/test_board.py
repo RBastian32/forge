@@ -264,5 +264,65 @@ def test_the_board_is_gathered_from_a_real_project(repo: Path, engines: FakeEngi
     assert "Ralph asks: Which planet?" in text and "1 of 2 tasks done" in text
     seat = board.gather_seat(h.project, "coder-1")
     assert seat["who"] == "Ralph" and not seat["working"] and seat["bead"] in (first.id, second.id)
-    assert board.seats(h.project.cfg) == ["coder-1", "coder-2", "review", "lead"]
+    assert board.seats(h.project.cfg) == ["coder-1", "coder-2", "review", "tester", "lead"]
     assert actions and board.render_seat(seat, 80, 20)[0].startswith(" CODER 1 · Ralph")
+
+
+def test_the_tester_has_a_seat_and_the_coders_desk_says_who_it_waits_for(
+    repo: Path, engines: FakeEngines
+) -> None:
+    # The tester writes a task's tests at the coder's desk before the coder
+    # starts. Its own seat follows it there; the coder's pane shows the coder.
+    import json
+    import os
+    import time
+
+    h = harness_with(repo, engines, "")
+    first = h.bead("core: add a greeting")
+    now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    store = h.project.store
+    store.event("session_started", session="s-t", bead=first.id, role="tester", slot="coder-1")
+    store.event(
+        "tool_call",
+        session="s-t",
+        bead=first.id,
+        role="tester",
+        tool="Write",
+        detail="tests/test_greet.py",
+    )
+    store.event(
+        "tests_written", bead=first.id, by="claude", files=["tests/test_greet.py", "tests/fakes.py"]
+    )
+    store.event("check", bead=first.id, what="tests-first", status="proved", passed=True)
+    store.run_path.parent.mkdir(parents=True, exist_ok=True)
+    store.run_path.write_text(
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "running": True,
+                "started": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 600)),
+                "sessions": [
+                    {"slot": "coder-1", "session": "s-t", "bead": first.id, "title": first.title,
+                     "role": "tester", "kind": "test", "label": "cc/sonnet", "started": now}
+                ],
+            }
+        )
+    )  # fmt: skip
+    tess = board.gather_seat(h.project, "tester")
+    assert tess["working"] and tess["who"] == "Tess" and tess["bead"] == first.id
+    (written,) = tess["tests"]
+    assert written["files"] == ["test_greet.py", "fakes.py"] and written["check"] == "proved"
+    text = " ".join("\n".join(board.render_seat(tess, 78, 30)).split())
+    assert "TESTER · Tess working" in text
+    assert "Tess is writing the tests for: Add a greeting" in text
+    assert "Tests written in this run" in text and "2 files: test_greet.py, fakes.py" in text
+    assert "they failed before the code existed, as they should" in text
+    # the coder's desk: Ralph is not working, and the pane says whose turn it is
+    desk = board.gather_seat(h.project, "coder-1")
+    assert not desk["working"] and desk["waiting_for"]["who"] == "Tess"
+    said = " ".join("\n".join(board.render_seat(desk, 78, 20)).split())
+    assert "CODER 1" in said and "Now waiting for Tess's tests on: Add a greeting" in said
+    # an honest word when the check of "failed first" could not run
+    store.event("check", bead=first.id, what="tests-first", status="error", passed=False)
+    again = "\n".join(board.render_seat(board.gather_seat(h.project, "tester"), 78, 30))
+    assert "whether they failed first could not be checked" in " ".join(again.split())

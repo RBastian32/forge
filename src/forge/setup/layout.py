@@ -1,13 +1,14 @@
 """``forge layout``: the Herdr space, tab and panes that run a project.
 
-The target is one space named after the project with two tabs, so that each
+The target is one space named after the project with three tabs, so that each
 view has room:
 
 * ``status``: the project's board (``forge board --watch``) on the left; on the
-  right the lead's decisions (``forge decisions --watch``) and, under them,
-  ``forge run`` itself.
-* ``agents``: one pane per seat of the team (``forge agent <seat> --watch``):
-  the coders side by side, the reviewer and the lead under them.
+  right the lead's decisions (``forge decisions --watch``) and, under them, the
+  lead's own seat (it is idle most of the time).
+* ``agents``: one pane per working seat (``forge agent <seat> --watch``): the
+  coders side by side, the reviewer and the tester under them.
+* ``run``: ``forge run`` itself, the engine's own log.
 
 The panes are named (``forge-board:<project>`` and so on); the names are how a
 second run finds them.
@@ -41,7 +42,7 @@ from typing import Any
 from forge.api import Result
 from forge.config import Config
 
-STATUS_TAB, AGENTS_TAB = "status", "agents"
+STATUS_TAB, AGENTS_TAB, RUN_TAB = "status", "agents", "run"
 OLD_TAB = "forge"  # the single tab of the first layout
 # ``herdr-app ls`` does not document how an ended terminal looks. These are the
 # statuses treated as ended; anything else counts as alive (the conservative
@@ -219,11 +220,12 @@ def tabs_of(cfg: Config) -> list[tuple[str, list[tuple[str, str, str]]]]:
     agents += [(kind, before, "right") for before, kind in zip(coders, coders[1:], strict=False)]
     agents.append(("agent-review", coders[0], "down"))
     if len(coders) > 1:
-        agents.append(("agent-lead", coders[-1], "down"))
+        agents.append(("agent-tester", coders[-1], "down"))
     else:
-        agents.append(("agent-lead", "agent-review", "right"))
-    status = [("board", "", ""), ("lead", "board", "right"), ("run", "lead", "down")]
-    return [(STATUS_TAB, status), (AGENTS_TAB, agents)]
+        agents.append(("agent-tester", "agent-review", "right"))
+    # The lead is idle most of the time: its seat sits under its decisions.
+    status = [("board", "", ""), ("lead", "board", "right"), ("agent-lead", "lead", "down")]
+    return [(STATUS_TAB, status), (AGENTS_TAB, agents), (RUN_TAB, [("run", "", "")])]
 
 
 def all_kinds(cfg: Config) -> list[str]:

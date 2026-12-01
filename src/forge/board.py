@@ -690,12 +690,20 @@ def _plain_why(why: str) -> str:
 
 
 def seats(cfg: Any) -> list[str]:
-    return [*(f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees()))), "review", "lead"]
+    coders = [f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees()))]
+    return [*coders, "review", "tester", "lead"]
 
 
 SEAT_OF_ROLE = {
     "lead": ("lead",),
     "review": ("reviewer", "judge"),
+    "tester": ("tester",),
+}
+TESTS_FIRST = {
+    "proved": "they failed before the code existed, as they should",
+    "not-proved": "they passed before the code existed, so they prove nothing",
+    "no-tests": "no test file was found in the change",
+    "error": "whether they failed first could not be checked",
 }
 
 
@@ -704,9 +712,13 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     most once."""
     cfg, store = project.cfg, project.store
     slot = "aux" if seat == "lead" else seat
-    roles = SEAT_OF_ROLE.get(seat, ("coder", "tester", "planner"))
+    roles = SEAT_OF_ROLE.get(seat, ("coder", "planner"))
 
     def mine(row: dict[str, Any]) -> bool:
+        # The tester has no desk of its own: it writes a task's tests at the
+        # coder's desk before the coder starts. Its seat follows it there.
+        if seat == "tester":
+            return row.get("role") == "tester"
         return row.get("slot") == slot and row.get("role") in roles
 
     run, running = run_of(project)
@@ -747,7 +759,26 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     title = str(row.get("title") or "")
     if not title and row.get("bead"):
         title = str(_kept(project, "title", str(row["bead"])) or "")
+    extra: dict[str, Any] = {}
+    if seat == "tester":
+        extra["also"] = [
+            f"{title_of(str(s.get('title') or ''))} ({s.get('bead')})" for s in live[1:]
+        ]
+        extra["tests"] = _tests_written(project, events, run)
+    elif seat.startswith("coder-") and session is None:
+        # Somebody else is at this desk: the tester, writing the task's tests.
+        there = [
+            s
+            for s in (run.get("sessions") or [] if running else [])
+            if s.get("slot") == slot and s.get("role") == "tester"
+        ]
+        if there:
+            extra["waiting_for"] = {
+                "who": cfg.agent_name("tester"),
+                "task": f"{title_of(str(there[0].get('title') or ''))} ({there[0].get('bead')})",
+            }
     return {
+        **extra,
         "seat": seat,
         "working": session is not None,
         "running": running,
@@ -762,6 +793,39 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
         "steps": steps,
         "count": len(steps_of),
     }
+
+
+def _tests_written(
+    project: Project, events: list[dict[str, Any]], run: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The tests written first in this run, newest first: for which task, how
+    many files, and what the check of "did they fail before the code existed"
+    said (the last word on each task)."""
+    from forge.watch import parse_ts
+
+    started = parse_ts(run.get("started")) or 0.0
+    since = [e for e in events if (parse_ts(e.get("ts")) or 0.0) >= started] if started else events
+    checked = {
+        str(e.get("bead")): str(e.get("status") or "")
+        for e in since
+        if e.get("type") == "check" and e.get("what") == "tests-first"
+    }
+    out = []
+    for e in since:
+        if e.get("type") != "tests_written":
+            continue
+        bead = str(e.get("bead"))
+        files = [str(f).rsplit("/", 1)[-1] for f in e.get("files") or []]
+        out.append(
+            {
+                "bead": bead,
+                "title": title_of(str(_kept(project, "title", bead) or bead)),
+                "at": str(e.get("ts") or ""),
+                "files": files,
+                "check": checked.get(bead, ""),
+            }
+        )
+    return out[::-1]
 
 
 def grouped(steps: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -808,7 +872,7 @@ def _files(read_sentence: str) -> list[str]:
     return paths
 
 
-SEAT_TITLES = {"review": "REVIEW", "lead": "LEAD"}
+SEAT_TITLES = {"review": "REVIEW", "lead": "LEAD", "tester": "TESTER"}
 OUTCOMES = {
     "ok": "finished",
     "crash": "the session failed",
@@ -858,7 +922,19 @@ def render_seat(
         out.append(" What it did then")
     else:
         out.append(" Nothing yet." + ("" if data["running"] else " forge is not running."))
-        return out
+    waiting = data.get("waiting_for")
+    if waiting:  # the tester is at this desk
+        note = wrap(
+            f"Now waiting for {waiting['who']}'s tests on: {waiting['task']}", width - 2, " "
+        )
+        out[2:2] = [*note, ""]
+    if not data["working"] and not data["bead"]:
+        return fit(out + _seat_extra(data, width, height - len(out) - 1), width)
+    for other in data.get("also") or []:
+        out[3:3] = wrap(f"Also writing the tests for: {other}", width - 2, " ")
+    # What a tester wrote is worth more room than its last steps.
+    extra = _seat_extra(data, width, max(0, (height - len(out)) // 2))
+    height -= len(extra)
     room = max(3, height - len(out) - 1)
     entries: list[list[str]] = []
     for item in data["steps"]:
@@ -877,7 +953,34 @@ def render_seat(
             break
         body = entry + body
     out.extend(body)
-    return fit(out, width)
+    return fit(out + extra, width)
+
+
+def _seat_extra(data: dict[str, Any], width: int, room: int) -> list[str]:
+    """For the tester: the tests written in this run, as many as there is room for."""
+    tests = data.get("tests")
+    if tests is None or room < 3:
+        return []
+    out = ["", " Tests written in this run"]
+    if not tests:
+        return [*out, "   None yet."]
+    for item in tests:
+        count = len(item["files"])
+        named = ", ".join(item["files"][:3]) + (" …" if count > 3 else "")
+        entry = [
+            f"   {clock(item['at'])}  {clip(item['title'], width - 22)}  ({item['bead']})",
+            *wrap(f"{count} file{'s' if count != 1 else ''}: {named}", width - 2, " " * 10)[:2],
+        ]
+        if item.get("check"):
+            entry.extend(
+                wrap(TESTS_FIRST.get(item["check"], item["check"]), width - 2, " " * 10)[:2]
+            )
+        if len(out) + len(entry) > room:
+            left = len(tests) - tests.index(item)
+            out.append(f"   … and {left} more.")
+            break
+        out.extend(entry)
+    return out
 
 
 # ---- commands --------------------------------------------------------------------------

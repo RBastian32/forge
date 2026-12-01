@@ -46,6 +46,7 @@ ALL = [
     "forge-agent-coder-2:demo",
     "forge-agent-lead:demo",
     "forge-agent-review:demo",
+    "forge-agent-tester:demo",
     "forge-board:demo",
     "forge-lead:demo",
     "forge-run:demo",
@@ -63,13 +64,25 @@ def test_an_empty_desktop_gets_the_full_layout(cfg: Config, herdr: Path) -> None
     assert names(herdr) == ALL
     st = state(herdr)
     assert [s["name"] for s in st["spaces"]] == ["demo"]
-    # two tabs, so that each view has room: the project's status, and the agents
-    assert [t["name"] for t in st["spaces"][0]["tabs"]] == ["status", "agents"]
-    assert panes_of(herdr, "status") == ["forge-board:demo", "forge-lead:demo", "forge-run:demo"]
-    assert sorted(panes_of(herdr, "agents")) == ALL[:4]
-    # the second tab went into the space the first step made
+    # three tabs, so that each view has room: the project's status with the lead
+    # (its decisions, and its own seat under them: it is idle most of the time),
+    # the working agents, and forge run itself
+    assert [t["name"] for t in st["spaces"][0]["tabs"]] == ["status", "agents", "run"]
+    assert panes_of(herdr, "status") == [
+        "forge-board:demo",
+        "forge-lead:demo",
+        "forge-agent-lead:demo",
+    ]
+    assert sorted(panes_of(herdr, "agents")) == [
+        "forge-agent-coder-1:demo",
+        "forge-agent-coder-2:demo",
+        "forge-agent-review:demo",
+        "forge-agent-tester:demo",
+    ]
+    assert panes_of(herdr, "run") == ["forge-run:demo"]
+    # the later tabs went into the space the first step made
     tab_new = [c for c in do_calls(herdr) if c["command"] == "tab.new"]
-    assert [c["args"]["space"] for c in tab_new] == [st["spaces"][0]["id"]]
+    assert [c["args"]["space"] for c in tab_new] == [st["spaces"][0]["id"]] * 2
     assert len(result.data["steps"]) == len(do_calls(herdr))
     assert all(step["ok"] for step in result.data["steps"])
 
@@ -95,7 +108,7 @@ def test_a_closed_pane_is_the_only_one_recreated(cfg: Config, herdr: Path) -> No
     assert [c["command"] for c in calls] == ["pane.split", "pane.rename"]
     assert calls[1]["args"]["name"] == "forge-lead:demo"
     assert calls[0]["args"]["argv"][:3] == ["forge", "decisions", "--watch"]
-    assert len(names(herdr)) == 7
+    assert len(names(herdr)) == 8
 
 
 def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) -> None:
@@ -119,7 +132,7 @@ def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) 
     assert restarted.ok
     assert [c["command"] for c in do_calls(herdr)] == ["pane.split", "pane.close", "pane.rename"]
     assert names(herdr).count("forge-board:demo") == 1
-    assert len(names(herdr)) == 7
+    assert len(names(herdr)) == 8
 
 
 def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
@@ -127,7 +140,7 @@ def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
     assert result.ok and "nothing was run" in result.message
     assert do_calls(herdr) == []
     assert not (herdr / "state.json").exists()
-    assert len(result.data["planned"]) == 14  # space.new, tab.new, 5 splits, 7 renames
+    assert len(result.data["planned"]) == 16  # space.new, 2 tab.new, 5 splits, 8 renames
 
 
 def test_without_herdr_app_the_command_fails_clearly(
@@ -221,14 +234,15 @@ def test_a_run_started_elsewhere_gets_no_second_run_pane(cfg: Config) -> None:
     assert ["forge", "run", "--project"] not in started
     assert started[:2] == [["forge", "board", "--watch"], ["forge", "decisions", "--watch"]]
     renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
-    assert "forge-run:demo" not in renamed and len(renamed) == 6
+    assert "forge-run:demo" not in renamed and len(renamed) == 7
+    assert not any(s.args.get("name") == "run" for s in steps)  # and no empty run tab
     assert any("forge run is already going" in note for note in notes), notes
-    # with no run going (or unknown), the run pane is made, under the lead's decisions
+    # with no run going (or unknown), forge run gets its own tab
     for held in (False, None):
         made = layout.plan_with_notes(cfg, [], run_held=held)[0]
         run = next(s for s in made if s.save == "run")
+        assert run.command == "tab.new" and run.args["name"] == "run"
         assert run.args["argv"][:2] == ["forge", "run"]
-        assert (run.args["pane"], run.args["direction"]) == ("@lead", "down")
 
 
 def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
@@ -237,14 +251,15 @@ def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
     assert renamed == [
         "forge-board:demo",
         "forge-lead:demo",
-        "forge-run:demo",
+        "forge-agent-lead:demo",
         "forge-agent-coder-1:demo",
         "forge-agent-coder-2:demo",
         "forge-agent-review:demo",
-        "forge-agent-lead:demo",
+        "forge-agent-tester:demo",
+        "forge-run:demo",
     ]
     assert os.environ.get("FAKE_HERDR_DIR") is None
-    # status tab: the board, the lead's decisions to its right, the run under those
+    # status tab: the board; to its right the lead's decisions, the lead's seat under them
     opened = {
         s.args.get("tab") or s.args.get("name"): s
         for s in steps
@@ -252,10 +267,13 @@ def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
     }
     assert opened["status"].command == "space.new" and opened["agents"].command == "tab.new"
     assert opened["agents"].args["space"] == "@space"  # looked up once the space exists
+    assert opened["run"].command == "tab.new" and opened["run"].args["argv"][:2] == ["forge", "run"]
     splits = {s.save: s.args for s in steps if s.command == "pane.split"}
     assert (splits["lead"]["pane"], splits["lead"]["direction"]) == ("@board", "right")
     assert splits["lead"]["argv"][:3] == ["forge", "decisions", "--watch"]
-    # agents tab: the coders side by side, the reviewer and the lead under them
+    assert (splits["agent-lead"]["pane"], splits["agent-lead"]["direction"]) == ("@lead", "down")
+    assert splits["agent-lead"]["argv"][:4] == ["forge", "agent", "lead", "--watch"]
+    # agents tab: the coders side by side, the reviewer and the tester under them
     assert (splits["agent-coder-2"]["pane"], splits["agent-coder-2"]["direction"]) == (
         "@agent-coder-1",
         "right",
@@ -264,11 +282,11 @@ def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
         "@agent-coder-1",
         "down",
     )
-    assert (splits["agent-lead"]["pane"], splits["agent-lead"]["direction"]) == (
+    assert (splits["agent-tester"]["pane"], splits["agent-tester"]["direction"]) == (
         "@agent-coder-2",
         "down",
     )
-    assert splits["agent-lead"]["argv"][:4] == ["forge", "agent", "lead", "--watch"]
+    assert splits["agent-tester"]["argv"][:4] == ["forge", "agent", "tester", "--watch"]
 
 
 def test_the_earlier_layout_is_left_alone_and_named(cfg: Config) -> None:
@@ -302,7 +320,7 @@ def test_pane_names_come_from_the_saved_layout_not_the_listing(cfg: Config, herd
         subprocess.run(["herdr-app", "ls"], capture_output=True, text=True, check=True).stdout
     )
     terminals = [t for s in listed["spaces"] for tab in s["tabs"] for t in tab["terminals"]]
-    assert len(terminals) == 7 and all(t["name"] is None for t in terminals)
+    assert len(terminals) == 8 and all(t["name"] is None for t in terminals)
     found = [p.name for s in layout.read_layout() for tab in s.tabs for p in tab.panes]
     assert sorted(found) == ALL
     # with the saved layout gone the names are unknown: say so instead of guessing
@@ -338,7 +356,7 @@ def test_the_first_pane_of_a_new_space_is_found_through_its_terminal(
     assert first["command"] == "space.new" and "pane" not in first["reply"]
     assert first["reply"]["terminal"]
     renames = [c for c in do_calls(herdr) if c["command"] == "pane.rename"]
-    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 7
+    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 8
 
 
 def test_a_run_pane_without_a_running_forge_is_reported_and_restarted(
@@ -428,11 +446,11 @@ def test_the_advice_to_close_the_old_tab_names_what_still_runs_in_it(
     assert "forge-run:demo" in advice, advice
 
 
-def test_restart_puts_forge_run_in_the_status_tab(cfg: Config, herdr: Path) -> None:
+def test_restart_moves_forge_run_out_of_the_earlier_tab(cfg: Config, herdr: Path) -> None:
     fakeherdr.save(earlier_layout())
     # no forge run holds the project; the note of a plain run says: use --restart
     result = layout.layout(cfg, restart=True)
     assert result.ok, result.message
     assert "pane.close" in [c["command"] for c in do_calls(herdr)]  # the old run pane is closed
     now = tabs(herdr)
-    assert "forge-run:demo" in now["status"], now
+    assert "forge-run:demo" in now["run"] and "forge-run:demo" not in now["forge"], now
