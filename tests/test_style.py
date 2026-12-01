@@ -146,3 +146,54 @@ def test_a_seat_wraps_what_does_not_fit() -> None:
         rows = board.render_seat(data, width - 2, 20, now=NOW)
         assert all(len(row) <= width - 2 for row in rows), width
         assert "37 steps" in " ".join(" ".join(rows).split()), width
+
+
+def test_a_watching_view_leaves_no_old_drawing_behind(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Found by the person: a broken copy of a box stayed above the new one.
+    # The first drawing was made in a wide pane; the pane was then split, the
+    # terminal re-wrapped that drawing into its scroll-back, and clearing the
+    # visible screen left it there. A watching view now draws on the
+    # terminal's own full-screen buffer, which keeps no scroll-back, and
+    # never writes more lines than the pane has.
+    import os
+    import shutil
+
+    sizes = iter([(140, 42), (71, 42), (71, 12)])
+    current = {"size": (140, 42)}
+
+    def size(*_a: object, **_k: object) -> os.terminal_size:
+        current["size"] = next(sizes, current["size"])
+        return os.terminal_size(current["size"])
+
+    monkeypatch.setattr(shutil, "get_terminal_size", size)
+    monkeypatch.setattr(style, "wanted", lambda *_a: True)
+    monkeypatch.setattr(board.sys.stdout, "isatty", lambda: True, raising=False)
+    ticks = {"n": 0}
+
+    def sleep(_seconds: float) -> None:
+        ticks["n"] += 1
+        if ticks["n"] >= 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(board.time, "sleep", sleep)
+    data = sample()
+    result = board._loop(
+        lambda w, h: board.render_board(data, w, now=NOW, height=h), style.paint_board, True, 1, 8
+    )
+    assert result.ok
+    out = capsys.readouterr().out
+    assert out.startswith("\x1b[?1049h")  # the full-screen buffer, entered once
+    assert out.count("\x1b[?1049h") == 1 and out.rstrip().endswith("\x1b[?1049l")  # and left
+    assert "\x1b[2J" not in out  # never "clear the visible screen": that keeps scroll-back
+    frames = out.split("\x1b[H")[1:]
+    assert len(frames) == 3  # one per size the pane had
+    for frame, (cols, rows) in zip(frames, [(140, 42), (71, 42), (71, 12)], strict=True):
+        body = frame.split("\x1b[J")[0]
+        drawn = [style.plain(row) for row in body.split("\n")]
+        assert len(drawn) <= rows - 1, (len(drawn), rows)  # never scrolls the pane
+        assert max(len(row) for row in drawn) <= cols - 1
+        assert not body.endswith("\n")  # a newline on the last row would scroll
+        assert "\x1b[J" in frame  # what was below the new drawing is erased
+    assert style.plain(frames[2].split("\x1b[J")[0]).splitlines()[0].startswith(" FORGE  demo")

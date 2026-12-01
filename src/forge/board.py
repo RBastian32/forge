@@ -22,6 +22,7 @@ derived from what forge already records; ``gather`` reads, ``render`` is pure.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import shutil
 import sys
@@ -882,21 +883,40 @@ def render_seat(
 # ---- commands --------------------------------------------------------------------------
 
 
-def _draw(lines: list[str], watch: bool) -> None:
-    tty = sys.stdout.isatty()
-    lead_in = "\x1b[2J\x1b[H" if watch and tty else ""
-    sys.stdout.write(lead_in + "\n".join(lines) + "\n")
+ALT_ON, ALT_OFF = "\x1b[?1049h\x1b[?25l", "\x1b[?25h\x1b[?1049l"
+
+
+def _draw(lines: list[str], full_screen: bool, rows: int = 0) -> None:
+    """Write one drawing. On the full-screen buffer it replaces the last one
+    in place: from the top, each line cleared to its end, and whatever was
+    below erased. It never fills the last row, which would scroll the pane."""
+    if not full_screen:
+        sys.stdout.write("\n".join(lines) + "\n")
+        sys.stdout.flush()
+        return
+    if rows:
+        lines = lines[: max(1, rows - 1)]
+    sys.stdout.write("\x1b[H" + "\x1b[K\n".join(lines) + "\x1b[K\x1b[J")
     sys.stdout.flush()
 
 
 def _loop(make: Any, paint: Any, watch: bool, interval: float, frames: int = 2) -> Result:
     """Draw once, or again whenever what is shown has changed. On a real
     terminal the lines are framed and coloured (``style``); a pipe gets them
-    plain. ``frames``: the lines the frames add, kept free in the pane."""
+    plain. ``frames``: the lines the frames add, kept free in the pane.
+
+    A watching view on a terminal uses the terminal's own full-screen buffer,
+    as an editor does. That buffer keeps no scroll-back, so an earlier drawing
+    (made, say, before the pane was split and re-wrapped by the terminal)
+    cannot stay behind above the new one.
+    """
     from forge import style
 
-    previous: list[str] | None = None
+    previous: tuple[Any, list[str]] | None = None
     fancy = style.wanted()
+    full_screen = watch and sys.stdout.isatty()
+    if full_screen:
+        sys.stdout.write(ALT_ON)
     try:
         while True:
             size = shutil.get_terminal_size((100, 40))
@@ -910,14 +930,20 @@ def _loop(make: Any, paint: Any, watch: bool, interval: float, frames: int = 2) 
                     lines = make(cols, size.lines)
             except Exception as exc:  # noqa: BLE001 - a view must not die on one bad read
                 lines = [f" (could not read the project just now: {exc})"]
-            if lines != previous:
-                _draw(lines, watch)
-                previous = lines
+            shown = ((size.columns, size.lines), lines)
+            if shown != previous:  # also when only the pane's size changed
+                _draw(lines, full_screen, size.lines)
+                previous = shown
             if not watch:
                 return Result(True, "")
             time.sleep(max(0.5, interval))
     except (KeyboardInterrupt, BrokenPipeError):
         return Result(True, "")
+    finally:
+        if full_screen:
+            with contextlib.suppress(Exception):
+                sys.stdout.write(ALT_OFF)
+                sys.stdout.flush()
 
 
 class Fresh:
