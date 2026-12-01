@@ -415,6 +415,8 @@ def test_the_judge_has_a_seat_with_its_rulings(repo: Path, engines: FakeEngines)
     assert "blocks: The greeting is lost on an empty name" in text
     assert "does not block: Names longer than 100 characters" in text
     assert "AC4 asks for it." in text
-    # a short pane keeps the newest rulings and says how many more there are
-    short = "\n".join(board.render_seat(seat, 60, 9))
-    assert len(short.splitlines()) <= 9
+    # a short pane: the rulings matter more than the judge's last steps
+    short = board.render_seat(seat, 68, 12)
+    assert len(short) <= 12
+    assert " Rulings in this run" in short and " What it did then" not in short
+    assert "blocks: The greeting is lost" in " ".join("\n".join(short).split())

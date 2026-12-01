@@ -998,10 +998,20 @@ def render_seat(
         return fit(out + _seat_extra(data, width, height - len(out) - 1), width)
     for other in data.get("also") or []:
         out[3:3] = wrap(f"Also writing the tests for: {other}", width - 2, " ")
-    # What a tester wrote is worth more room than its last steps.
-    extra = _seat_extra(data, width, max(0, (height - len(out)) // 2))
+    # A seat with a list of its own (the tester's tests, the judge's rulings):
+    # while it works, the list and the steps share the room; while it is idle
+    # the list comes first, and the steps of its last job get what is left.
+    has_list = data.get("tests") is not None or data.get("rulings") is not None
+    share = (height - len(out)) // 2 if data["working"] else height - len(out) + 1
+    extra = _seat_extra(data, width, max(0, share)) if has_list else []
     height -= len(extra)
-    room = max(3, height - len(out) - 1)
+    room = height - len(out) - 1
+    if has_list and room < 2:
+        # No room for steps: the heading for them goes too.
+        while out and out[-1].strip() in ("", "What it has done, newest last", "What it did then"):
+            out.pop()
+        return fit(out + extra, width)
+    room = max(3, room)
     entries: list[list[str]] = []
     for item in data["steps"]:
         import textwrap
@@ -1032,18 +1042,32 @@ def _seat_extra(data: dict[str, Any], width: int, room: int) -> list[str]:
         out = ["", " Rulings in this run"]
         if not rulings:
             return [*out, "   None yet."]
-        for index, item in enumerate(rulings):
-            entry = wrap(
-                f"{clock(item['at'])} {item['bead']} {item['ruling']}: {item['title']}",
-                width - 2,
-                "   ",
-            )[:2]
-            entry.extend(wrap(item["reason"], width - 2, " " * 9)[:2])
-            if len(out) + len(entry) + 1 > room:
-                out.append(f"   … and {len(rulings) - index} more.")
+
+        def listed(title_lines: int, reason_lines: int) -> tuple[list[str], int]:
+            lines: list[str] = []
+            for index, item in enumerate(rulings):
+                entry = wrap(
+                    f"{clock(item['at'])} {item['bead']} {item['ruling']}: {item['title']}",
+                    width - 2,
+                    "   ",
+                )
+                if len(entry) > title_lines:
+                    entry = entry[:title_lines]
+                    entry[-1] = entry[-1][: width - 4].rstrip() + " …"
+                entry.extend(wrap(item["reason"], width - 2, " " * 9)[:reason_lines])
+                more = 1 if index + 1 < len(rulings) else 0
+                if len(out) + len(lines) + len(entry) + more > room:
+                    return [*lines, f"   … and {len(rulings) - index} more."], index
+                lines.extend(entry)
+            return lines, len(rulings)
+
+        # With little room: shorter entries, so that more rulings are seen.
+        best: list[str] = []
+        for shape in ((2, 2), (1, 1), (1, 0)):
+            best, shown = listed(*shape)
+            if shown == len(rulings):
                 break
-            out.extend(entry)
-        return out
+        return out + best
     tests = data.get("tests")
     if tests is None or room < 3:
         return []
