@@ -326,3 +326,57 @@ def test_the_tester_has_a_seat_and_the_coders_desk_says_who_it_waits_for(
     store.event("check", bead=first.id, what="tests-first", status="error", passed=False)
     again = "\n".join(board.render_seat(board.gather_seat(h.project, "tester"), 78, 30))
     assert "whether they failed first could not be checked" in " ".join(again.split())
+
+
+def test_the_review_pane_stays_the_reviewers_when_the_judge_rules(
+    repo: Path, engines: FakeEngines
+) -> None:
+    # Found by the person on a real run: "why is Alice gone?" The judge ruled
+    # on her findings for eight seconds, and the pane then showed the judge
+    # and nothing of her review.
+    h = harness_with(repo, engines, "")
+    bead = h.bead("core: add a greeting")
+    store = h.project.store
+    store.event(
+        "tool_call", session="s-r", bead=bead.id, role="reviewer", tool="Read", detail="a.py"
+    )
+    store.event("message", session="s-r", bead=bead.id, role="reviewer", text="Two findings.")
+    store.event(
+        "session_ended", session="s-r", bead=bead.id, role="reviewer", slot="review", outcome="ok"
+    )
+    store.event("tool_call", session="s-j", bead=bead.id, role="judge", tool="Read", detail="b.py")
+    store.event(
+        "session_ended", session="s-j", bead=bead.id, role="judge", slot="review", outcome="ok"
+    )
+    seat = board.gather_seat(h.project, "review")
+    assert seat["who"] == "Alice" and seat["doing"] == "reviewing"
+    text = " ".join("\n".join(board.render_seat(seat, 78, 24)).split())
+    assert "REVIEW · Alice idle" in text
+    assert "Last: Alice was reviewing Add a greeting" in text
+    assert "“Two findings.”" in text  # her steps, not the judge's
+    assert "Judge then ruled on the findings" in text
+    assert "b.py" not in text
+    # while the judge is ruling, the pane says so and is still Alice's
+    import json
+    import os
+    import time
+
+    now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    store.run_path.parent.mkdir(parents=True, exist_ok=True)
+    store.run_path.write_text(
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "running": True,
+                "started": now,
+                "sessions": [
+                    {"slot": "review", "session": "s-j2", "bead": bead.id, "role": "judge",
+                     "title": bead.title, "kind": "judge", "label": "codex", "started": now}
+                ],
+            }
+        )
+    )  # fmt: skip
+    live = board.gather_seat(h.project, "review")
+    said = " ".join("\n".join(board.render_seat(live, 78, 24)).split())
+    assert "REVIEW · Alice working" in said
+    assert "Judge is ruling on Alice's findings for: Add a greeting" in said

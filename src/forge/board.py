@@ -729,6 +729,32 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     if session is None:
         ended = [e for e in events if e.get("type") == "session_ended" and mine(e)]
         last = ended[-1] if ended else None
+    review: dict[str, Any] = {}
+    if seat == "review":
+        # The seat is the reviewer's. The judge sits down for a few seconds to
+        # rule on the reviewer's findings; that is a line here, not a take-over.
+        judge = cfg.agent_name("judge")
+        reviewers = [s for s in live if s.get("role") == "reviewer"]
+        session = (reviewers or live or [None])[0]
+        if session is not None and session.get("role") == "judge":
+            review["ruling"] = judge
+        if session is None:
+            closed = [
+                (i, e)
+                for i, e in enumerate(events)
+                if e.get("type") == "session_ended" and e.get("slot") == slot
+            ]
+            reviews = [(i, e) for i, e in closed if e.get("role") == "reviewer"]
+            if reviews:
+                at, last = reviews[-1]
+                task = last.get("bead")
+                rulings = [
+                    e
+                    for i, e in closed
+                    if i > at and e.get("role") == "judge" and e.get("bead") == task
+                ]
+                if rulings:
+                    review["ruled"] = {"who": judge, "at": str(rulings[-1].get("ts") or "")}
     sid = str((session or last or {}).get("session") or "")
     steps_of = [
         e for e in events if e.get("session") == sid and e.get("type") in ("tool_call", "message")
@@ -777,8 +803,11 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
                 "who": cfg.agent_name("tester"),
                 "task": f"{title_of(str(there[0].get('title') or ''))} ({there[0].get('bead')})",
             }
+    if seat == "review" and (session or last):
+        role = "reviewer"  # the pane is the reviewer's, whoever sat down last
     return {
         **extra,
+        **review,
         "seat": seat,
         "working": session is not None,
         "running": running,
@@ -899,7 +928,10 @@ def render_seat(
     task = f"{data['title']} ({data['bead']})" if data["bead"] else ""
     if data["working"]:
         since = parse_ts(data["since"])
-        out.extend(wrap(f"{data['who']} is {data['doing']}: {task}", width - 2, " "))
+        doing = f"{data['who']} is {data['doing']}: {task}"
+        if data.get("ruling"):
+            doing = f"{data['ruling']} is ruling on {data['who']}'s findings for: {task}"
+        out.extend(wrap(doing, width - 2, " "))
         took = f"{ago(now - since)} so far" if since else ""
         out.append(
             f" Started {clock(data['since'])} · {took} · {data['model']} · {data['count']} steps"
@@ -916,6 +948,15 @@ def render_seat(
                 " ",
             )
         )
+        ruled = data.get("ruled")
+        if ruled:
+            out.extend(
+                wrap(
+                    f"{ruled['who']} then ruled on the findings at {clock(ruled['at'])}.",
+                    width - 2,
+                    " ",
+                )
+            )
         if not data["running"]:
             out.append(" forge is not running.")
         out.append("")
