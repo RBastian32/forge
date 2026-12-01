@@ -455,7 +455,9 @@ def complete_follow_up(project: Project, bead: Bead) -> Bead:
     return project.tracker.update(bead.id, change)
 
 
-def decide_follow_up(project: Project, bead_id: str, *, fix: bool, why: str = "") -> Result:
+def decide_follow_up(
+    project: Project, bead_id: str, *, fix: bool, why: str = "", via: str = "app"
+) -> Result:
     """The human's call on a suggested follow-up: have it fixed, or close it.
 
     Either way the call is kept as a ruling, so the judge sees how the human
@@ -474,7 +476,7 @@ def decide_follow_up(project: Project, bead_id: str, *, fix: bool, why: str = ""
         project.store.wake()
         message = f"{cfg.agents.coder} will fix {bead_id} when a coder is free."
     else:
-        outcome = actions.drop(project, bead_id, why or "not worth fixing", via="app")
+        outcome = actions.drop(project, bead_id, why or "not worth fixing", via=via)
         if not outcome.ok:
             return outcome
         message = f"{bead_id} is closed. Nothing will be changed."

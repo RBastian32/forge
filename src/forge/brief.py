@@ -26,6 +26,7 @@ ROLE_FILES = {
     "classifier": "classifier.md",
     "planner": "planner.md",
     "tester": "tester.md",
+    "lead": "lead.md",
 }
 NOTES_TAIL = 8
 MAX_PROMPT_BYTES = 6 * 1024  # each role prompt stays under this; a test checks it
@@ -54,6 +55,7 @@ def _fill(text: str, project: Project, bead: Bead, base: str) -> str:
     cfg = project.cfg
     for key, value in {
         "{tester}": cfg.agents.tester,
+        "{lead}": cfg.agents.lead,
         "{coder}": cfg.agents.coder,
         "{reviewer}": cfg.agents.reviewer,
         "{human}": cfg.project.human,
@@ -458,6 +460,41 @@ def tester_brief(project: Project, bead: Bead, ctx: Context) -> str:
     return "\n".join(lines)
 
 
+def lead_brief(project: Project, bead: Bead, ctx: Context) -> str:
+    """For the lead: the stop, the bead, what was found and decided so far, and
+    where the project's plan is written."""
+    from forge import lead
+
+    cfg = project.cfg
+    bead_dir = project.store.bead_dir(bead.id)
+    saved = project.store.bead_state(bead.id)
+    lines = _header(project, bead, ctx)
+    stop = lead.stop_of(project, bead)
+    if stop is not None:
+        lines += lead.brief_lines(project, bead, stop)
+    last = findings.latest(bead_dir)
+    if last is not None and last.blocking():
+        lines += ["", f"## Confirmed findings of review round {last.round}", ""]
+        lines.append(findings.render(last.blocking()))
+    decisions = saved.get("decisions") or []
+    if decisions:
+        lines += ["", f"## Answers already given on this bead (by {cfg.project.human} or you)", ""]
+        for decision in decisions[-6:]:
+            lines += _answer(decision)
+    listed = ", ".join(f"`{path}`" for path in cfg.lead.read_first)
+    lines += [
+        "",
+        "## Where the plan is written",
+        "",
+        f"Read what bears on this stop in {listed or 'the repository'}, and the code where the "
+        "question is about the code. The working copy you are in is the main branch; a bead's "
+        "own work is on its branch (`git` is not available to you: read the files the bead's "
+        "notes and findings name).",
+    ]
+    lines += ["", "## The bead", "", bead.spec()]
+    return "\n".join(lines)
+
+
 def _tests_first(project: Project, bead: Bead) -> list[str]:
     """For the coder: the tests another session wrote before any code."""
     saved = project.store.bead_state(bead.id)
@@ -507,6 +544,7 @@ def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str
         "classifier": classifier_brief,
         "planner": planner_brief,
         "tester": tester_brief,
+        "lead": lead_brief,
     }[ctx.role]
     parts = [maker(project, bead, ctx)]
     if extra:

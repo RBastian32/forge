@@ -32,7 +32,7 @@ from forge.ratelimit import Limits, format_wait, provider_of
 from forge.records import read_json
 
 TIERED_ROLES = ("coder", "reviewer")
-SINGLE_ROLES = ("judge", "planner", "classifier", "integration", "tester")
+SINGLE_ROLES = ("judge", "planner", "classifier", "integration", "tester", "lead")
 LOCAL_RECHECK = 60.0  # seconds a local health result is trusted
 BALANCED_ROLES = ("coder", "reviewer", "judge", "integration", "tester")
 # A job that is given a provider to avoid stays off it while another has room:

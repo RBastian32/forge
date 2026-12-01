@@ -24,7 +24,15 @@ EngineName = Literal["claude", "claude-local", "fw", "codex", "agy"]
 ENGINES: tuple[str, ...] = ("claude", "claude-local", "fw", "codex", "agy")
 Effort = Literal["", "low", "medium", "high", "xhigh", "max"]
 ReviewMode = Literal["gate", "quick", "standard", "full"]
-ROLES: tuple[str, ...] = ("coder", "reviewer", "judge", "planner", "classifier", "tester")
+ROLES: tuple[str, ...] = (
+    "coder",
+    "reviewer",
+    "judge",
+    "planner",
+    "classifier",
+    "tester",
+    "lead",
+)
 
 
 class ConfigError(Exception):
@@ -119,6 +127,10 @@ class Routing:
     tester: Route = field(
         default_factory=lambda: Route(engine="claude", model="claude-sonnet-5-5", effort="medium")
     )
+    # Answers what would otherwise wait for the human ([lead]).
+    lead: Route = field(
+        default_factory=lambda: Route(engine="claude", model="claude-opus-5-5", effort="medium")
+    )
     integration: Route = field(
         default_factory=lambda: Route(
             engine="claude", model="claude-opus-5-5", effort="high", mode="full"
@@ -161,6 +173,7 @@ class Agents:
     judge: str = "Judge"
     planner: str = "Planner"
     tester: str = "Tess"
+    lead: str = "Lead"
 
 
 @dataclass(frozen=True)
@@ -217,6 +230,8 @@ class Tools:
     judge: list[str] = field(default_factory=list)
     classifier: list[str] = field(default_factory=list)
     tester: list[str] = field(default_factory=_edit_tools)
+    # The lead reads the project and the plan; forge applies what it decides.
+    lead: list[str] = field(default_factory=lambda: ["Read", "Glob", "Grep"])
     # The planning helper in the app: it reads the project and runs bd and
     # forge commands for the person; it does not edit files.
     helper: list[str] = field(default_factory=lambda: ["Bash", "Read", "Glob", "Grep"])
@@ -241,6 +256,7 @@ class Budgets:
     planner: Budget = field(default_factory=lambda: Budget(max_turns=60, max_usd=8.0))
     classifier: Budget = field(default_factory=lambda: Budget(max_turns=3, max_usd=0.05))
     tester: Budget = field(default_factory=lambda: Budget(max_turns=40, max_usd=3.0))
+    lead: Budget = field(default_factory=lambda: Budget(max_turns=30, max_usd=1.5))
 
     def role(self, role: str) -> Budget:
         return typing.cast(Budget, getattr(self, role))
@@ -472,6 +488,28 @@ class Lessons:
 
 
 @dataclass(frozen=True)
+class Lead:
+    """The lead: a session that answers what would otherwise wait for the human.
+
+    When a bead stops (an agent asks, a review is stuck, sessions failed) or a
+    follow-up is filed, forge starts a lead session with the question, the bead
+    and the project's plan. It answers what the plan settles and passes on what
+    is the person's to decide. Everything it decides is listed by
+    ``forge decisions`` and can be reversed with ``forge decide``.
+    """
+
+    enabled: bool = True
+    # After this many decisions on one bead the next stop goes to the human:
+    # a bead that keeps stopping needs a person.
+    max_per_bead: int = 4
+    follow_ups: bool = True
+    # May it allow a bead more money once, when it stops on its budget?
+    may_raise_budget: bool = True
+    # Where the plan and the intent are written down, for the lead to read first.
+    read_first: list[str] = field(default_factory=lambda: ["README.md", "docs"])
+
+
+@dataclass(frozen=True)
 class Config:
     project: Project = field(default_factory=Project)
     agents: Agents = field(default_factory=Agents)
@@ -488,6 +526,7 @@ class Config:
     sandbox: Sandbox = field(default_factory=Sandbox)
     tools: Tools = field(default_factory=Tools)
     schedule: Schedule = field(default_factory=Schedule)
+    lead: Lead = field(default_factory=Lead)
     telegram: Telegram = field(default_factory=Telegram)
     paths: Paths = field(default_factory=Paths)
     dispatch: Dispatch = field(default_factory=Dispatch)
@@ -790,7 +829,7 @@ def _all_routes(cfg: Config) -> list[tuple[str, Route]]:
         tiered = cfg.routing.tier(tier)
         routes.append((f"routing.{tier}.coder", tiered.coder))
         routes.append((f"routing.{tier}.reviewer", tiered.reviewer))
-    for role in ("judge", "planner", "classifier", "integration"):
+    for role in ("judge", "planner", "classifier", "integration", "tester", "lead"):
         routes.append((f"routing.{role}", getattr(cfg.routing, role)))
     for role in ROLES:
         for index, route in enumerate(cfg.rate_limits.fallback.role(role)):

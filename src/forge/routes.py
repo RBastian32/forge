@@ -48,6 +48,7 @@ DEFAULT_EFFORT = {
     "planner": "high",
     "classifier": "low",
     "integration": "high",
+    "lead": "medium",
 }
 SHORTCUTS: dict[str, tuple[str, str]] = {
     "claude": ("claude", ""),

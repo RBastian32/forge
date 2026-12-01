@@ -31,6 +31,7 @@ from forge import (
     engines,
     findings,
     gitops,
+    lead,
     mergequeue,
     planner,
     ratelimit,
@@ -905,6 +906,11 @@ class Dispatcher:
         state = state_of(bead)
         role = self.cfg.role_of(bead.assignee)
         tier = actions.tier_of(bead)
+        if self.cfg.lead.enabled and (state in ("parked", "escalated") or not bead.assignee):
+            # What would wait for the human goes to the lead first.
+            if lead.wanted(self.project, bead) is not None:
+                return Job("lead", "lead", bead, tier)
+            return None
         if bead.is_epic:
             # An epic is planned first. Once it is a single bead (no split) or
             # its children are merged, it moves through the same states as any
@@ -1290,6 +1296,7 @@ class Dispatcher:
             "judge": findings.RULINGS_SCHEMA,
             "classify": TIER_SCHEMA,
             "plan": planner.PLAN_SCHEMA,
+            "lead": lead.LEAD_SCHEMA,
         }.get(job.kind)
         spec = SessionSpec(
             session_id=job.session_id,
@@ -1447,6 +1454,11 @@ class Dispatcher:
             scratch.mkdir(parents=True, exist_ok=True)
             job.worktree = scratch
             return brief.Context(role="classifier", tier=job.tier, route=job.route)
+        if job.kind == "lead":
+            # The lead reads the main checkout, where the plan and the merged
+            # work are. It has no tool that changes anything.
+            job.worktree = self.cfg.primary
+            return brief.Context(role="lead", tier=job.tier, route=job.route)
         return self.prepare_review(job)
 
     def ensure_worktree(self, path: Path, ref: str) -> None:
@@ -1683,6 +1695,8 @@ class Dispatcher:
             self.after_plan(job, result, bead, limited=limit is not None)
         elif job.kind == "test":
             self.after_test(job, result, bead, limited=limit is not None)
+        elif job.kind == "lead":
+            self.after_lead(job, result, bead, limited=limit is not None)
 
     def after_test(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         """Record the tests the tester committed; the coder may not change them."""
@@ -1761,6 +1775,32 @@ class Dispatcher:
                 sound=True,
                 bead=bead.id,
             )
+
+    def after_lead(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
+        """Carry out what the lead decided. A lead session that gives no usable
+        answer is tried once more; after that the stop is the human's."""
+        if limited:
+            return
+        stop = lead.stop_of(self.project, bead)
+        if stop is None:
+            return  # somebody answered while the lead was reading
+        data = result.structured if isinstance(result.structured, dict) else None
+        if data is None:
+            misses = int(self.store.bead_state(bead.id).get("lead_misses", 0)) + 1
+            self.store.set_bead_state(bead.id, lead_misses=misses)
+            if misses < 2:
+                self.log(f"lead     {bead.id}: no usable decision; trying once more")
+                return
+            said = lead.escalate(self.project, bead, stop, "the lead gave no usable decision twice")
+        else:
+            self.store.set_bead_state(bead.id, lead_misses=0)
+            said = lead.apply(self.project, bead, stop, data)
+        self.log(f"lead     {bead.id}: {said}")
+        if said.startswith("passed to"):
+            self.notify(
+                f"{bead.id} waits for you: {stop.why[:200]} ({said})", sound=True, bead=bead.id
+            )
+        self.store.wake()
 
     def after_classify(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         """Write the suggested tier as a label and a note. A classifier that

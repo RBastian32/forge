@@ -353,6 +353,7 @@ def register(add: Any) -> None:
         evaljudge,
         eventscli,
         github,
+        lead,
         routes,
         service,
         skillcli,
@@ -369,6 +370,7 @@ def register(add: Any) -> None:
     bench.register(add)
     ui.register(add)
     github.register(add)
+    lead.register(add)
     routes.register(add)
     watch.register(add)  # "watch" and "queue"
     stats.register(add)

@@ -69,6 +69,9 @@ promote_after = 1
 balance = false
 cross_check = false
 
+[lead]
+enabled = false
+
 [sandbox]
 env_pass = ["FAKE_*"]
 """
