@@ -52,7 +52,7 @@ def _last_changes(project: Project) -> dict[str, str]:
     return out
 
 
-def collect(project: Project) -> list[Item]:
+def collect(project: Project, open_beads: list[Bead] | None = None) -> list[Item]:
     """Everything that waits for the human, most urgent first."""
     from forge import findings, questions
 
@@ -69,7 +69,8 @@ def collect(project: Project) -> list[Item]:
             Item(kind, bead.id, bead.title, why, command, changed.get(bead.id, ""), dict(extra))
         )
 
-    open_beads = tracker.list()
+    # A caller that has just listed the open beads passes them in.
+    open_beads = tracker.list() if open_beads is None else open_beads
     for bead in open_beads:
         if LABEL_BROKEN_MAIN in bead.labels:
             add(

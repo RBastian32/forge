@@ -217,6 +217,24 @@ def agy_shared_path() -> Path:
     return Path.home() / ".forge" / "usage-agy.json"
 
 
+def peek_agy_shared(now: float | None = None, *, max_age: float | None = None) -> Quota:
+    """Gemini's usage as the shared reading has it, if it is recent enough.
+    Never starts ``agy``: for a caller that only shows the figure."""
+    now = time.time() if now is None else now
+    saved = read_json(agy_shared_path(), {})
+    limit = 2 * AGY_CACHE_SECONDS if max_age is None else max_age
+    if not isinstance(saved, dict) or now - float(saved.get("at") or 0) >= limit:
+        return Quota("agy")
+    return Quota(
+        "agy",
+        five_hour=_pct(saved.get("five_hour")),
+        five_hour_resets_at=epoch(saved.get("five_hour_resets_at")),
+        weekly=_pct(saved.get("weekly")),
+        weekly_resets_at=epoch(saved.get("weekly_resets_at")),
+        source=str(saved.get("source") or ""),
+    )
+
+
 def read_agy_shared(binary: str = "agy", *, now: float | None = None) -> Quota:
     """Gemini's usage, asked for at most once per ``AGY_CACHE_SECONDS`` on this
     machine, whatever the number of forge processes and projects.

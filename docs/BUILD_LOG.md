@@ -592,3 +592,33 @@ Fixing these showed one more thing, fixed with tests: with the lead on, every st
 
 **Left after two review rounds:** nothing known and unfixed in the code. Known and accepted: an agent session is kept from the person's commands by its environment only (in the README); an outage is recognised only for Claude sessions (in the README); the stops forge makes with no answer on offer ("could not start a session", a failed spec check) always go to the person, although the first of these the lead could arguably retry.
 
+## A terminal that says what forge is doing (2026-11-30, during the first run with the lead)
+
+**Why.** The person opened the terminal layout on the live run and said it was not clear what forge was doing: the panes printed tool calls and state names. They asked for clearer messages, for tabs so that each view has room (an agents tab and a project status tab), and then for a more modern look.
+
+**What was built.**
+
+1. `forge board` (`src/forge/board.py`): the project's status in plain words, fitted to the pane: progress of this run, what needs the person (with what to type for that kind of stop), who is working on which task, what waits its turn and for what, what was finished, what the lead decided, and each subscription's usage as a bar.
+2. `forge agent <seat>`: one seat (a coder, the reviewer, the lead): its task, since when, on which model, and what it did as sentences; steps of the same kind become one line; an idle seat says what it did last.
+3. `forge layout` builds two tabs: status (board; the lead's decisions; forge run) and agents (one pane per seat). A run started elsewhere gets no second run pane.
+4. `src/forge/style.py` paints the plain lines on a real terminal: a rounded frame per section, colour for state, dimmed ids and times. Pipes, logs and tests get the plain lines; `NO_COLOR` turns it off.
+
+**What the tests cover.** The sentences for the commands agents really run; grouping; the board's counts and wording from made-up data and from a project run with stand-in agents; the pane's height; the frames' widths; the layout's steps against a stand-in Herdr, including the earlier single-tab layout.
+
+**What the review found** (one round; a fresh session with the request and the diff): ten faults, each with a failing test, now in `tests/test_board_review.py`, `tests/test_board_cost.py` and `tests/test_setup_layout.py`, all fixed:
+
+1. The board went blank for as long as forge itself merged or checked main (its own jobs have no agent name). The app's page had the same fault and is fixed with it.
+2. A step was recognised by words it mentioned: reading the gate script read as "ran the full check", `forge handoff --help` as a handoff, and with forge's default commands every `uv run` as proving a finding. A command now counts when it starts a step of the line.
+3. A seat said "working" for ever after forge run had died.
+4. The summary miscounted a task the lead was deciding, and told the person to answer a plan with a command that does not work for plans. The hint now comes from the inbox, per kind of stop.
+5. A finished task lost its title when eight newer beads had been closed.
+6. Gemini's usage was never shown, and showing the board started the `agy` program. A view now only reads what forge run has written down.
+7. The board was not fitted to its pane, so its top scrolled away.
+8. Two files of the same name were counted as one, and my own test asserted the wrong count.
+9. With the earlier single-tab layout present, the advice to close that tab would have ended forge run, and `--restart` put the run pane in the old tab.
+10. The lead's seat showed the classifier.
+
+It also measured, on the real project, a board refresh of up to 25 seconds against a 3-second interval: five listings of the beads per refresh, and one lookup per idle seat every two seconds, in the same database the run works in. A refresh now lists the open beads and the merged ones once each, keeps what cannot change, and gathers again only when the project or the set of sessions changed (measured after: 1 to 3 seconds for the board, none for a seat).
+
+**What could not be tested here:** how it looks. The colours and frames were checked by printing them, not by a person at the screen; that judgment is the person's.
+

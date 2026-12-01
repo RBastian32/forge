@@ -371,3 +371,68 @@ def test_a_run_pane_is_left_alone_while_forge_run_holds_the_project(
         assert result.ok and "Nothing to do" in result.message
         assert "no forge run holds" not in result.message
         assert len(do_calls(herdr)) == before
+
+
+# ---- found by an independent review of the two-tab layout (2026-11-30) ----
+
+
+def earlier_layout() -> dict:
+    """The space the previous `forge layout` made: one tab `forge`, four panes."""
+    kinds = ("run", "watch", "queue", "lead")
+    return {
+        "n": 20,
+        "spaces": [
+            {
+                "id": "sp1",
+                "name": "demo",
+                "folder": "/x",
+                "tabs": [
+                    {
+                        "id": "tb1",
+                        "name": "forge",
+                        "terminals": [
+                            {
+                                "terminal": f"t{i}",
+                                "pane": f"p{i}",
+                                "status": "idle",
+                                "app": None,
+                                "name": f"forge-{kind}:demo",
+                                "argv": [],
+                                "folder": "/x",
+                                "sub_agents": [],
+                            }
+                            for i, kind in enumerate(kinds, 1)
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def tabs(herdr: Path) -> dict[str, list[str]]:
+    return {
+        t["name"]: [x["name"] for x in t["terminals"]] for t in state(herdr)["spaces"][0]["tabs"]
+    }
+
+
+def test_the_advice_to_close_the_old_tab_names_what_still_runs_in_it(
+    cfg: Config, herdr: Path
+) -> None:
+    fakeherdr.save(earlier_layout())
+    steps, notes = layout.plan_with_notes(cfg, layout.read_layout(), run_held=True)
+    # forge run goes in the old tab's run pane, and the layout keeps using it
+    assert any("forge-run:demo: already running, left alone" in n for n in notes), notes
+    assert not any(s.save == "run" for s in steps)
+    (advice,) = [n for n in notes if "close it" in n]
+    assert "forge-run:demo" in advice, advice
+
+
+def test_restart_puts_forge_run_in_the_status_tab(cfg: Config, herdr: Path) -> None:
+    fakeherdr.save(earlier_layout())
+    # no forge run holds the project; the note of a plain run says: use --restart
+    result = layout.layout(cfg, restart=True)
+    assert result.ok, result.message
+    assert "pane.close" in [c["command"] for c in do_calls(herdr)]  # the old run pane is closed
+    now = tabs(herdr)
+    assert "forge-run:demo" in now["status"], now

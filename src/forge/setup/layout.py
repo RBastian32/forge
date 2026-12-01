@@ -314,7 +314,10 @@ def plan_with_notes(
                 )
                 continue
             ref = f"@{kind}"
-            if have and have.ended:
+            # --restart of a pane that sits in another tab (the earlier layout's):
+            # it is made anew in this tab, and the old one is closed after.
+            moved = have if have and have.ended and name not in in_tab else None
+            if have and have.ended and moved is None:
                 # --restart: start the new pane beside the old one, then close the old.
                 steps.append(
                     Step(
@@ -381,13 +384,36 @@ def plan_with_notes(
                     )
                 )
             steps.append(Step("pane.rename", {"pane": ref, "name": name}, f"name the pane {name}"))
+            if moved is not None:
+                steps.append(
+                    Step("pane.close", {"pane": moved.pane}, f"close the ended {name} it replaces")
+                )
             refs[kind] = ref
-    old = [name for name in named if name.startswith(("forge-watch:", "forge-queue:"))]
-    if old:
-        notes.append(
-            f"the tab `{OLD_TAB}` with {', '.join(sorted(old))} is from the earlier layout; "
-            "close it when you no longer want it"
+    earlier = next((t for t in found.tabs if t.name == OLD_TAB), None) if found else None
+    old = sorted(
+        p.name
+        for p in (earlier.panes if earlier else ())
+        if p.name.startswith(("forge-watch:", "forge-queue:"))
+    )
+    if earlier is not None and old:
+        closing = {s.args.get("pane") for s in steps if s.command == "pane.close"}
+        kept = sorted(
+            p.name
+            for p in earlier.panes
+            if p.name not in old and p.name.startswith("forge-") and p.pane not in closing
         )
+        note = (
+            f"the tab `{OLD_TAB}` is from the earlier layout; its panes {', '.join(old)} "
+            "are no longer used. "
+        )
+        if kept:
+            note += (
+                f"Do not close it as a whole: it still holds {', '.join(kept)}, which this "
+                "layout keeps using. Close only the panes that are no longer used."
+            )
+        else:
+            note += "You can close it."
+        notes.append(note)
     return steps, notes
 
 

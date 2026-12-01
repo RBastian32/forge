@@ -107,12 +107,43 @@ def wrap(text: str, width: int, indent: str) -> list[str]:
 
 # ---- one step of an agent, as a sentence ---------------------------------------------
 
+FORGE_VERBS = (
+    (r"handoff\b", "Handed the work off for review"),
+    (r"park\b", "Stopped to ask a question"),
+    (r"block\b", "Reported that the main branch itself is broken"),
+    (r"dispute\b", "Disputed a finding of the review"),
+    (r"discovered\b", "Filed something it found for later"),
+    (r"findings submit\b", "Submitted the review"),
+    (r"rulings submit\b", "Submitted its rulings on the review"),
+    (r"plan submit\b", "Submitted the plan"),
+    (r"note\b", "Left a note on the task"),
+)
+
+
+def _segments(command: str) -> list[str]:
+    """The commands of a shell line, each without leading ``VAR=value``."""
+    from forge.watch import _ENV_PREFIX, _SPLIT
+
+    flat = " ".join(command.split())
+    return [_ENV_PREFIX.sub("", part.strip()) for part in _SPLIT.split(flat) if part.strip()]
+
+
+def _runs(segments: list[str], command: str) -> bool:
+    """Whether the shell line runs ``command`` (a project's own gate, test or
+    proving command): each of that command's steps starts one of the line's
+    steps. Reading the script (``cat scripts/gate.sh``) is not running it."""
+    template = command.split("{")[0].strip()
+    wanted = _segments(template)
+    if not wanted:
+        return False
+    return all(any(seg == w or seg.startswith(w + " ") for seg in segments) for w in wanted)
+
 
 def step(
     event: dict[str, Any], *, gate: str = "", tests: str = "", prove: str = "", cwd: str = ""
 ) -> str:
     """What one recorded step of a session was, as a short sentence."""
-    from forge.watch import classify_tool
+    from forge.watch import SHELL_TOOLS, classify_tool
 
     if event.get("type") == "message":
         said = " ".join(str(event.get("text") or "").split())
@@ -126,9 +157,6 @@ def step(
         '{"decision"'
     ):
         return "Gave its answer to forge"
-    first_prove = prove.split()[0] if prove.split() else ""
-    if first_prove and first_prove in detail:
-        return "Ran a test that proves (or fails to prove) a finding"
     wrapper = re.match(r"""^\S*(?:zsh|bash|sh) -l?c (['"])(.*)\1$""", detail, re.DOTALL)
     if wrapper:  # Codex runs every command through a login shell
         tool, detail = "Bash", wrapper.group(2)
@@ -136,30 +164,28 @@ def step(
         cut = re.match(r"""^\S*(?:zsh|bash|sh) -l?c ['"]?(.*)$""", detail, re.DOTALL)
         if cut:
             tool, detail = "Bash", cut.group(1)
-    flat = " ".join(detail.split())
-    if re.match(r"^(?:python3?|node|perl|ruby) (?:- ?<<|-c\b|-e\b)", flat):
-        return "Ran a short script of its own"
-    first_gate = gate.split()[0] if gate.split() else ""
-    first_tests = tests.split()[0] if tests.split() else ""
-    if first_gate and first_gate in flat and "FAST=1" not in flat:
-        return "Ran the project's full check"
-    if (first_tests and first_tests in flat) or (first_gate and first_gate in flat):
-        return "Ran the tests"
-    forge_call = re.search(
-        r"\bforge (handoff|park|block|dispute|discovered|findings|rulings|plan|note)\b", flat
-    )
-    if forge_call:
-        return {
-            "handoff": "Handed the work off for review",
-            "park": "Stopped to ask a question",
-            "block": "Reported that the main branch itself is broken",
-            "dispute": "Disputed a finding of the review",
-            "discovered": "Filed something it found for later",
-            "findings": "Submitted the review",
-            "rulings": "Submitted its rulings on the review",
-            "plan": "Submitted the plan",
-            "note": "Left a note on the task",
-        }[forge_call.group(1)]
+    if tool in SHELL_TOOLS or tool == "":
+        flat = " ".join(detail.split())
+        segments = _segments(flat)
+        if any(
+            re.match(r"^(?:python3?|node|perl|ruby) (?:- ?<<|-c\b|-e\b)", seg)
+            for seg in segments[:1]
+        ):
+            return "Ran a short script of its own"
+        # The project's own commands, most specific first. A command is run
+        # when it starts a step of the line, not when its name is mentioned.
+        if prove and _runs(segments, prove):
+            return "Ran a test that proves (or fails to prove) a finding"
+        if gate and _runs(segments, gate) and not flat.startswith("FAST=1"):
+            return "Ran the project's full check"
+        if (tests and _runs(segments, tests)) or (gate and _runs(segments, gate)):
+            return "Ran the tests"
+        for seg in segments:
+            call = re.match(r"^(?:uv run )?forge (.+)$", seg)
+            if call and "--help" not in seg and not re.search(r"\s-h\b", seg):
+                for pattern, sentence in FORGE_VERBS:
+                    if re.match(pattern, call.group(1)):
+                        return sentence
     kind, label, what = classify_tool(tool, detail, cwd)
     what = what.replace(cwd.rstrip("/") + "/", "") if cwd else what
     if kind == "read":
@@ -183,7 +209,7 @@ def step(
     if kind == "bead":
         return "Looked the task up" if label == "bead info" else "Updated the task's record"
     if kind == "state":
-        return "Told forge how far it is"
+        return "Used a forge command"
     if kind == "agent":
         return f"Started a helper: {clip(what, 90)}"
     return f"Ran a command: {clip(what, 100)}"
@@ -191,86 +217,157 @@ def step(
 
 # ---- gathering ------------------------------------------------------------------------
 
+# What does not change is asked of bd once: a closed bead's title and rounds,
+# a bead's title, and which beads a bead waits for. A view is redrawn every few
+# seconds, and bd is the same database the run itself works in.
+_KEPT: dict[tuple[str, str, str], Any] = {}
+
+
+def _kept(project: Project, what: str, bead_id: str) -> Any:
+    key = (str(project.cfg.primary), what, bead_id)
+    if key not in _KEPT:
+        try:
+            bead = project.tracker.show(bead_id)
+        except Exception:  # noqa: BLE001 - a title is a nicety; ask again next time
+            return None
+        for name, value in (
+            ("title", bead.title),
+            ("round", int(bead.round or 0)),
+            ("deps", [d.id for d in bead.dependencies if d.dep_type == "blocks" and d.id]),
+        ):
+            _KEPT[(key[0], name, bead_id)] = value
+    return _KEPT.get(key)
+
+
+def run_of(project: Project) -> tuple[dict[str, Any], bool]:
+    """``run.json`` and whether that forge run is really going (its process lives)."""
+    from forge.ui import _alive
+
+    run = read_json(project.store.run_path, {}) or {}
+    return run, bool(run.get("running")) and _alive(run.get("pid"))
+
+
+def usage_rows(cfg: Any, now: float) -> list[dict[str, Any]]:
+    """How full the subscriptions are, from what is already written down. A
+    view never starts a program to find out: Gemini's figure is the reading
+    forge run keeps for every process on this machine."""
+    from forge import usage as usage_mod
+
+    meter = _METERS.setdefault(str(cfg.primary), usage_mod.Usage(cfg))
+    rows = []
+    for provider in ("claude", "codex", "agy"):
+        quota = usage_mod.peek_agy_shared(now) if provider == "agy" else meter.quota(provider)
+        rows.append(
+            {
+                "provider": provider,
+                "five_hour": quota.active_five_hour(now),
+                "weekly": quota.active_weekly(now),
+                "hot": quota.hot_reason(
+                    now, cfg.rate_limits.five_hour_threshold, cfg.rate_limits.weekly_threshold
+                ),
+            }
+        )
+    return rows
+
+
+_METERS: dict[str, Any] = {}
+FORGE_JOBS = {
+    "merge": "merging",
+    "maingate": "checking the main branch after",
+    "mutation": "testing the tests of",
+}
+
 
 def gather(project: Project) -> dict[str, Any]:
-    """Everything the board shows. Reads only."""
-    from forge import lead, spend, ui
-    from forge.queueview import blockers_of
+    """Everything the board shows. Reads only, and asks bd for the open beads
+    and the merged ones once each."""
+    from forge import actions, inbox, lead, spend
+    from forge.states import state_of
     from forge.watch import parse_ts
 
     cfg, store = project.cfg, project.store
-    snap = ui.snapshot(project)
-    run = read_json(store.dir / "run.json") or {}
+    now = time.time()
+    run, running = run_of(project)
     started = parse_ts(run.get("started")) or 0.0
-    running = bool(snap.get("running"))
     events = store.events_so_far()
     since = [e for e in events if (parse_ts(e.get("ts")) or 0.0) >= started] if started else []
     merged_at = {str(e.get("bead")): str(e.get("ts")) for e in since if e.get("type") == "merge"}
-    open_beads = {b.id: b for b in project.tracker.list()}
-    cards = {c["id"]: c for lane in snap["board"] for c in lane["beads"]}
-    live = {str(s.get("bead")): s for s in run.get("sessions") or [] if running}
-
-    working: list[dict[str, Any]] = []
-    waiting: list[dict[str, Any]] = []
-    idle: list[dict[str, Any]] = []
-    for bead_id, bead in open_beads.items():
-        card = cards.get(bead_id, {})
-        session = live.get(bead_id)
-        item: dict[str, Any] = {
-            "id": bead_id,
-            "title": title_of(bead.title),
-            "tier": card.get("tier") or "",
-            "round": int(card.get("round") or 0),
-            "state": str(card.get("state") or ""),
-        }
-        if session:
-            role = str(session.get("role") or "")
-            item.update(
-                who=cfg.agent_name(role) if role in SEAT_ROLES else role,
-                doing="fixing what the review found in"
-                if role == "coder" and item["state"] == "returned"
-                else SEAT_ROLES.get(role, role),
-                since=str(session.get("started") or ""),
-                model=model_name(str(session.get("label") or "")),
-            )
-            working.append(item)
-        elif not bead.assignee:
-            idle.append(item)
-        elif item["state"] in ("new", "blocked", "planned") and bead.open_blockers:
-            # `bd list` names no blockers; ask for this bead's own.
-            ids = blockers_of(project, bead_id)
-            item["after"] = [title_of(open_beads[i].title) if i in open_beads else i for i in ids]
-            waiting.append(item)
-        else:
-            item["note"] = _between(str(item["state"]), cfg)
-            waiting.append(item)
+    open_list = project.tracker.list()
+    open_beads = {b.id: b for b in open_list}
+    live: dict[str, dict[str, Any]] = {}
+    for session in run.get("sessions") or [] if running else []:
+        live.setdefault(str(session.get("bead")), session)
 
     on = lead.is_on(cfg)
     needs: list[dict[str, Any]] = []
     with_lead: list[dict[str, Any]] = []
-    for row in snap.get("inbox") or []:
-        if row.get("kind") not in WAITING_KINDS:
+    later = {"follow-up": 0, "merged": 0}
+    for row in inbox.collect(project, open_list):
+        if row.kind not in WAITING_KINDS:
+            later[row.kind] = later.get(row.kind, 0) + 1
             continue
-        asked = open_beads.get(str(row.get("bead")))
+        asked = open_beads.get(row.bead)
         mine = False
         if on and asked is not None:
             stop, why = lead.triage(project, asked)
             mine = stop is not None and not why
         entry = {
-            "id": row.get("bead"),
-            "title": title_of(str(row.get("title") or "")),
-            "why": str(row.get("why") or ""),
-            "kind": row.get("kind"),
+            "id": row.bead,
+            "title": title_of(row.title),
+            "why": row.why,
+            "kind": row.kind,
+            "command": row.command,
         }
         (with_lead if mine else needs).append(entry)
-    later = sum(1 for row in snap.get("inbox") or [] if row.get("kind") in ("follow-up", "merged"))
+    stopped = {n["id"] for n in needs} | {n["id"] for n in with_lead}
+
+    working: list[dict[str, Any]] = []
+    waiting: list[dict[str, Any]] = []
+    idle: list[dict[str, Any]] = []
+    for bead_id, bead in open_beads.items():
+        state = state_of(bead)
+        item: dict[str, Any] = {
+            "id": bead_id,
+            "title": title_of(bead.title),
+            "tier": actions.tier_of(bead) if bead.tier else "",
+            "round": int(bead.round or 0),
+            "state": state,
+        }
+        session = live.get(bead_id)
+        if session:
+            item.update(_who(cfg, session, state))
+            working.append(item)
+        elif bead_id in stopped:
+            continue  # shown under what needs the person, or with the lead
+        elif not bead.assignee:
+            idle.append(item)
+        else:
+            deps = _kept(project, "deps", bead_id) if bead.open_blockers else []
+            after = [d for d in deps or [] if d in open_beads]
+            if state in ("new", "blocked", "planned") and after:
+                item["after"] = [title_of(open_beads[d].title) for d in after]
+            else:
+                item["note"] = _between(state, cfg)
+            waiting.append(item)
+    for bead_id, session in live.items():  # forge's own work on the main branch
+        if bead_id not in open_beads and session.get("role") == "forge":
+            own: dict[str, Any] = {
+                "id": bead_id,
+                "title": "The main branch",
+                "tier": "",
+                "round": 0,
+                "state": "",
+                "task": False,
+            }
+            own.update(_who(cfg, session, ""))
+            working.append(own)
 
     done: list[dict[str, Any]] = [
         {
             "id": bead_id,
-            "title": title_of(str(cards.get(bead_id, {}).get("title") or bead_id)),
+            "title": title_of(str(_kept(project, "title", bead_id) or bead_id)),
             "at": ts,
-            "round": int(cards.get(bead_id, {}).get("round") or 0),
+            "round": int(_kept(project, "round", bead_id) or 0),
         }
         for bead_id, ts in merged_at.items()
     ]
@@ -294,7 +391,26 @@ def gather(project: Project) -> dict[str, Any]:
         "decided": decided,
         "spent_today": float(today.get("all", 0.0)),
         "cap_today": float(cfg.spend.per_day_usd),
-        "usage": snap.get("usage") or [],
+        "usage": usage_rows(cfg, now),
+    }
+
+
+def _who(cfg: Any, session: dict[str, Any], state: str) -> dict[str, Any]:
+    """Who works on a task and what they do there, from a row of ``run.json``."""
+    role = str(session.get("role") or "")
+    if role == "forge":
+        who, doing = "forge", FORGE_JOBS.get(str(session.get("kind")), "working on")
+    else:
+        who = cfg.agent_name(role) if role in SEAT_ROLES else role or "somebody"
+        doing = SEAT_ROLES.get(role, "working on")
+        if role == "coder" and state == "returned":
+            doing = "fixing what the review found in"
+    label = str(session.get("label") or "")
+    return {
+        "who": who,
+        "doing": doing,
+        "since": str(session.get("started") or ""),
+        "model": model_name(label) if label else "",
     }
 
 
@@ -313,13 +429,53 @@ def _between(state: str, cfg: Any) -> str:
         "escalated": "stopped with a question about the specification",
         "plan-review": "its plan waits for approval",
         "planning": "being planned",
-    }.get(state, state)
+        "planned": "its pieces are being built",
+        "blocked": "waits until the main branch is repaired",
+    }.get(state, "waits its turn")
 
 
 # ---- the board ------------------------------------------------------------------------
 
 
-def render_board(data: dict[str, Any], width: int = 100, now: float | None = None) -> list[str]:
+QUESTIONS = ("parked", "spec-question")
+# How a board that is too tall for its pane is shortened, step by step: the
+# lists at the bottom first. The top (progress, what needs you, who works on
+# what) is what must stay on the screen.
+SHRINK: tuple[tuple[str, int], ...] = (
+    ("done", 4),
+    ("decided_lines", 1),
+    ("decided", 2),
+    ("waiting", 6),
+    ("done", 2),
+    ("usage", 0),
+    ("waiting", 3),
+    ("decided", 1),
+    ("done", 0),
+    ("waiting", 1),
+    ("decided", 0),
+    ("waiting", 0),
+)
+
+
+def render_board(
+    data: dict[str, Any], width: int = 100, now: float | None = None, height: int = 0
+) -> list[str]:
+    """The board as plain lines. With ``height`` (the pane's lines) the lower
+    lists are shortened until it fits."""
+    limits = {"done": 8, "decided": 4, "decided_lines": 3, "waiting": 12, "usage": 1}
+    out = _board(data, width, now, limits)
+    for name, value in SHRINK:
+        if not height or len(out) <= height:
+            break
+        if limits[name] > value:
+            limits[name] = value
+            out = _board(data, width, now, limits)
+    return out
+
+
+def _board(
+    data: dict[str, Any], width: int, now: float | None, limits: dict[str, int]
+) -> list[str]:
     from forge.watch import parse_ts
 
     now = time.time() if now is None else now
@@ -337,19 +493,25 @@ def render_board(data: dict[str, Any], width: int = 100, now: float | None = Non
     out.append(f" FORGE  {data['project']}   {state}   {lead_text}")
     out.append(" " + "─" * (width - 2))
 
-    done, working, waiting = len(data["done"]), len(data["working"]), len(data["waiting"])
-    asked = len(data["needs"]) + len(data["with_lead"])
-    total = done + working + waiting
+    tasks = [w for w in data["working"] if w.get("task", True)]
+    busy = {w["id"] for w in tasks}
+    asked = [n for n in [*data["needs"], *data["with_lead"]] if n["id"] not in busy]
+    questions = [n for n in asked if n["kind"] in QUESTIONS]
+    others = [n for n in asked if n["kind"] not in QUESTIONS]
+    done, working, waiting = len(data["done"]), len(tasks), len(data["waiting"])
+    total = done + working + waiting + len(asked)
     filled = round(BAR * done / total) if total else 0
     bar = "█" * filled + "░" * (BAR - filled)
     out.append(f" This run  {bar}  {done} of {total} tasks done")
     parts = []
     if working:
         parts.append(f"{working} being worked on")
-    if waiting - asked > 0:
-        parts.append(f"{waiting - asked} waiting their turn")
-    if asked:
-        parts.append(f"{asked} stopped with a question")
+    if waiting:
+        parts.append(f"{waiting} waiting their turn")
+    if questions:
+        parts.append(f"{len(questions)} stopped with a question")
+    if others:
+        parts.append(f"{len(others)} waiting for you")
     if parts:
         out.append(" " * 11 + " · ".join(parts))
     began = parse_ts(data["started"])
@@ -365,12 +527,19 @@ def render_board(data: dict[str, Any], width: int = 100, now: float | None = Non
         out.append("   Nothing." + tail)
     for item in data["needs"]:
         out.append(f"   {clip(item['title'], inner - 12)}  ({item['id']})")
-        out.extend(wrap(_plain_why(item["why"]), inner - 4, "       "))
-        out.append(f'       Answer it with: forge inbox   or   forge decide {item["id"]} "..."')
-    if data["later"]:
-        out.append(
-            f"   Not urgent: {data['later']} item(s) to look over when you have time (forge inbox)."
-        )
+        out.extend(wrap(_plain_why(item["why"]), inner - 4, "       ")[:6])
+        todo = " ".join(str(item.get("command") or "forge inbox").split())
+        out.extend(wrap(f"What to do: {todo}", inner - 4, "       ")[:2])
+    later = data["later"] if isinstance(data["later"], dict) else {"other": int(data["later"])}
+    quiet = []
+    if later.get("follow-up"):
+        quiet.append(f"{later['follow-up']} suggestion(s) to fix or close")
+    if later.get("merged"):
+        quiet.append(f"{later['merged']} merged task(s) to look over")
+    if later.get("other"):
+        quiet.append(f"{later['other']} item(s) to look over")
+    if quiet:
+        out.append(f"   Not urgent: {' and '.join(quiet)} (forge inbox).")
 
     head("BEING WORKED ON")
     if not data["working"] and not data["with_lead"]:
@@ -379,31 +548,33 @@ def render_board(data: dict[str, Any], width: int = 100, now: float | None = Non
         since = parse_ts(item.get("since"))
         took = f" · {ago(now - since)}" if since else ""
         rnd = f" (round {item['round']})" if item["round"] > 1 else ""
-        out.append(f"   {clip(item['title'], inner - 12)}  ({item['id']})")
-        out.append(
-            f"       {item['who']} is {item['doing']} it{rnd}{took} · {item.get('model', '')}"
-        )
+        on_model = f" · {item['model']}" if item.get("model") else ""
+        name = f"({item['id']})" if item.get("task", True) else ""
+        out.append(f"   {clip(item['title'], inner - 12)}  {name}".rstrip())
+        out.append(f"       {item['who']} is {item['doing']} it{rnd}{took}{on_model}")
     for item in data["with_lead"]:
-        if any(w["id"] == item["id"] for w in data["working"]):
+        if item["id"] in busy:
             continue
         out.append(f"   {clip(item['title'], inner - 12)}  ({item['id']})")
         out.append(f"       stopped with a question; {data['lead_name']} takes it next")
 
-    rest = [w for w in data["waiting"] if not any(n["id"] == w["id"] for n in data["needs"])]
-    rest = [w for w in rest if not any(n["id"] == w["id"] for n in data["with_lead"])]
     head("WAITING THEIR TURN")
-    if not rest:
+    if not data["waiting"]:
         out.append("   Nothing.")
-    for item in rest:
+    for item in data["waiting"][: limits["waiting"]]:
         out.append(f"   {clip(item['title'], inner - 12)}  ({item['id']})")
         if item.get("after"):
             out.extend(
                 wrap(
                     "starts when these are done: " + "; ".join(item["after"]), inner - 4, "       "
-                )
+                )[:2]
             )
         else:
             out.append(f"       {item.get('note', '')}")
+    hidden = len(data["waiting"]) - limits["waiting"]
+    if hidden > 0:
+        shown = "… and" if limits["waiting"] else "  "
+        out.append(f"   {shown} {hidden} more (forge status lists them).".replace("    ", "   "))
     if data["idle"]:
         ids = ", ".join(i["id"] for i in data["idle"][:6])
         out.append(f"   Not handed to the team: {len(data['idle'])} ({ids}); see forge inbox.")
@@ -411,17 +582,20 @@ def render_board(data: dict[str, Any], width: int = 100, now: float | None = Non
     head("DONE IN THIS RUN")
     if not data["done"]:
         out.append("   Nothing yet.")
-    for item in data["done"][:8]:
+    for item in data["done"][: limits["done"]]:
         how = "passed review first time" if item["round"] <= 1 else f"{item['round']} review rounds"
         out.append(f"   ✓ {clock(item['at'])}  {clip(item['title'], inner - 40)}  · {how}")
-    if len(data["done"]) > 8:
-        out.append(f"   … and {len(data['done']) - 8} more.")
+    hidden = len(data["done"]) - limits["done"]
+    if hidden > 0:
+        out.append(f"   … and {hidden} more." if limits["done"] else f"   {hidden} task(s).")
 
     if data["lead_on"] or data["decided"]:
         head(f"WHAT {data['lead_name'].upper()} DECIDED FOR YOU   (all of it: forge decisions)")
         if not data["decided"]:
             out.append("   Nothing yet: nothing has stopped.")
-        for row in data["decided"][-4:]:
+        elif not limits["decided"]:
+            out.append(f"   {len(data['decided'])} decision(s).")
+        for row in data["decided"][-limits["decided"] :] if limits["decided"] else []:
             passed = row.get("decision") == "escalate"
             verb = {
                 "pick": "chose",
@@ -438,23 +612,24 @@ def render_board(data: dict[str, Any], width: int = 100, now: float | None = Non
             )
             name = title_of(str(row.get("title") or "")) or str(row.get("bead"))
             out.append(f"   {clock(row.get('ts'))}  {clip(name, inner - 22)}  ({row.get('bead')})")
-            out.extend(wrap(what, inner - 4, "       ")[:3])
+            out.extend(wrap(what, inner - 4, "       ")[: limits["decided_lines"]])
 
-    head("USAGE OF YOUR SUBSCRIPTIONS")
-    names = {"claude": "Claude", "codex": "Codex", "agy": "Gemini"}
-    if not data["usage"]:
-        out.append("   not known")
-    for row in data["usage"]:
-        five, week = row.get("five_hour"), row.get("weekly")
-        name = names.get(str(row.get("provider")), str(row.get("provider")))
-        if five is None and week is None:
-            out.append(f"   {name:<7} not known")
-        else:
-            hot = "   FULL, waiting" if row.get("hot") else ""
-            out.append(
-                f"   {name:<7} {_bar(five)} {_pct(five):>4} of 5 hours   "
-                f"{_bar(week)} {_pct(week):>4} of the week{hot}"
-            )
+    if limits["usage"]:
+        head("USAGE OF YOUR SUBSCRIPTIONS")
+        names = {"claude": "Claude", "codex": "Codex", "agy": "Gemini"}
+        if not data["usage"]:
+            out.append("   not known")
+        for row in data["usage"]:
+            five, week = row.get("five_hour"), row.get("weekly")
+            name = names.get(str(row.get("provider")), str(row.get("provider")))
+            if five is None and week is None:
+                out.append(f"   {name:<7} not known")
+            else:
+                hot = "   FULL, waiting" if row.get("hot") else ""
+                out.append(
+                    f"   {name:<7} {_bar(five)} {_pct(five):>4} of 5 hours   "
+                    f"{_bar(week)} {_pct(week):>4} of the week{hot}"
+                )
     return [line[:width] for line in out]
 
 
@@ -482,24 +657,40 @@ def seats(cfg: Any) -> list[str]:
     return [*(f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees()))), "review", "lead"]
 
 
+SEAT_OF_ROLE = {
+    "lead": ("lead",),
+    "review": ("reviewer", "judge"),
+}
+
+
 def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]:
-    """What one seat is doing now, or did last."""
+    """What one seat is doing now, or did last. Asks bd for a task's title at
+    most once."""
     cfg, store = project.cfg, project.store
     slot = "aux" if seat == "lead" else seat
-    run = read_json(store.dir / "run.json") or {}
-    live = [s for s in run.get("sessions") or [] if s.get("slot") == slot and run.get("running")]
+    roles = SEAT_OF_ROLE.get(seat, ("coder", "tester", "planner"))
+
+    def mine(row: dict[str, Any]) -> bool:
+        return row.get("slot") == slot and row.get("role") in roles
+
+    run, running = run_of(project)
+    live = [s for s in run.get("sessions") or [] if mine(s)] if running else []
     session = live[0] if live else None
     events = store.events_so_far()
     last = None
     if session is None:
-        ended = [e for e in events if e.get("type") == "session_ended" and e.get("slot") == slot]
+        ended = [e for e in events if e.get("type") == "session_ended" and mine(e)]
         last = ended[-1] if ended else None
     sid = str((session or last or {}).get("session") or "")
-    mine = [
+    steps_of = [
         e for e in events if e.get("session") == sid and e.get("type") in ("tool_call", "message")
     ]
     tests = cfg.tests.command.split("{")[0].strip() if cfg.tests.command else ""
+    # Paths are shown from the seat's own work folder, also once it is idle.
     cwd = str((session or {}).get("worktree") or "")
+    if not cwd:
+        folders = {f"coder-{i + 1}": str(w) for i, w in enumerate(cfg.coder_worktrees())}
+        cwd = folders.get(seat) or str(cfg.worktree_root / slot)
     steps = grouped(
         [
             {
@@ -510,23 +701,20 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
                     tests=tests,
                     prove=cfg.review.repro_command,
                     cwd=cwd,
-                ),
+                ).replace(str(cfg.primary) + "/", ""),
             }
-            for e in mine[-lines:]
+            for e in steps_of[-lines:]
         ]
     )
     row = session or last or {}
     role = str(row.get("role") or "")
     title = str(row.get("title") or "")
     if not title and row.get("bead"):
-        try:
-            title = project.tracker.show(str(row["bead"])).title
-        except Exception:  # noqa: BLE001 - a title is a nicety
-            title = ""
+        title = str(_kept(project, "title", str(row["bead"])) or "")
     return {
         "seat": seat,
         "working": session is not None,
-        "running": bool(run.get("running")),
+        "running": running,
         "who": cfg.agent_name(role) if role in SEAT_ROLES else "",
         "doing": SEAT_ROLES.get(role, role),
         "bead": str(row.get("bead") or ""),
@@ -536,7 +724,7 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
         "outcome": str((last or {}).get("outcome") or ""),
         "model": model_name(str(row.get("label") or "")),
         "steps": steps,
-        "count": len(mine),
+        "count": len(steps_of),
     }
 
 
@@ -549,9 +737,9 @@ def grouped(steps: list[dict[str, str]]) -> list[dict[str, str]]:
         files = _files(text) if text.startswith("Read ") else []
         last = out[-1] if out else None
         if last is not None and files and last.get("files") is not None:
-            for name in files:
-                if name not in last["files"]:
-                    last["files"].append(name)
+            for path in files:
+                if path not in last["files"]:
+                    last["files"].append(path)
             continue
         if last is not None and not files and last["text"] == text and last.get("files") is None:
             last["times"] = int(last.get("times") or 1) + 1
@@ -561,9 +749,10 @@ def grouped(steps: list[dict[str, str]]) -> list[dict[str, str]]:
     for item in out:
         text = item["text"]
         if item.get("files"):
-            names = item["files"]
+            paths = item["files"]  # every different path is one file, whatever its name
+            names = [path.rsplit("/", 1)[-1] for path in paths]
             shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
-            text = f"Read {len(names)} file{'s' if len(names) != 1 else ''}: {shown}"
+            text = f"Read {len(paths)} file{'s' if len(paths) != 1 else ''}: {shown}"
         elif int(item.get("times") or 1) > 1:
             text = f"{text} ({item['times']} times)"
         done.append({"at": item["at"], "text": text})
@@ -571,15 +760,16 @@ def grouped(steps: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def _files(read_sentence: str) -> list[str]:
-    names = []
+    """The paths a "Read ..." sentence names, without line ranges."""
+    paths = []
     for part in read_sentence[5:].split(","):
         part = part.strip()
         if part.endswith(("…", "...")):
             continue  # a name that was cut short says nothing
-        name = part.split(":")[0].rsplit("/", 1)[-1]
-        if name and name not in names:
-            names.append(name)
-    return names
+        path = part.split(":")[0]
+        if path and path not in paths:
+            paths.append(path)
+    return paths
 
 
 SEAT_TITLES = {"review": "REVIEW", "lead": "LEAD"}
@@ -664,9 +854,10 @@ def _draw(lines: list[str], watch: bool) -> None:
     sys.stdout.flush()
 
 
-def _loop(make: Any, paint: Any, watch: bool, interval: float) -> Result:
+def _loop(make: Any, paint: Any, watch: bool, interval: float, frames: int = 2) -> Result:
     """Draw once, or again whenever what is shown has changed. On a real
-    terminal the lines are framed and coloured (``style``); a pipe gets them plain."""
+    terminal the lines are framed and coloured (``style``); a pipe gets them
+    plain. ``frames``: the lines the frames add, kept free in the pane."""
     from forge import style
 
     previous: list[str] | None = None
@@ -674,11 +865,11 @@ def _loop(make: Any, paint: Any, watch: bool, interval: float) -> Result:
     try:
         while True:
             size = shutil.get_terminal_size((100, 40))
-            edge = 2 if fancy else 0
             try:
-                lines = make(size.columns - edge, size.lines - edge)
                 if fancy:
-                    lines = paint(lines, size.columns)
+                    lines = paint(make(size.columns - 2, size.lines - frames), size.columns)
+                else:
+                    lines = make(size.columns, size.lines)
             except Exception as exc:  # noqa: BLE001 - a view must not die on one bad read
                 lines = [f" (could not read the project just now: {exc})"]
             if lines != previous:
@@ -691,6 +882,38 @@ def _loop(make: Any, paint: Any, watch: bool, interval: float) -> Result:
         return Result(True, "")
 
 
+class Fresh:
+    """The board's data, gathered again only when the project changed (a forge
+    command or bd wrote something) or it has grown old. Between those the same
+    data is drawn again, so that "3 min" becomes "4 min" without asking bd."""
+
+    def __init__(self, project: Project, max_age: float = 30.0) -> None:
+        self.project = project
+        self.max_age = max_age
+        self.data: dict[str, Any] | None = None
+        self.token: Any = None
+        self.at = 0.0
+
+    def get(self) -> dict[str, Any]:
+        try:
+            run, running = run_of(self.project)
+            # run.json is rewritten on every pass of forge run; what matters
+            # here is which sessions it lists.
+            token: Any = (
+                self.project.store.wake_token(),
+                self.project.tracker.change_token(),
+                running,
+                tuple(str(s.get("session") or s.get("kind")) for s in run.get("sessions") or []),
+            )
+        except Exception:  # noqa: BLE001 - when in doubt, look again
+            token = time.time()
+        now = time.time()
+        if self.data is None or token != self.token or now - self.at >= self.max_age:
+            self.data = gather(self.project)
+            self.token, self.at = token, now
+        return self.data
+
+
 def register(add: Any) -> None:
     from forge import style
 
@@ -700,11 +923,14 @@ def register(add: Any) -> None:
         project = cli._project(args)
         if args.json:
             return Result(True, "", data=gather(project))
+        fresh = Fresh(project)
+        # Each framed section takes one line more than its plain heading.
         return _loop(
-            lambda w, _h: render_board(gather(project), w),
+            lambda w, h: render_board(fresh.get(), w, height=h),
             style.paint_board,
             args.watch,
             args.interval,
+            frames=8,
         )
 
     p = add(

@@ -79,6 +79,8 @@ ROLE_WORDS = {
     "judge": "ruling on findings",
     "planner": "planning",
     "classifier": "sizing the bead",
+    "lead": "deciding a question",
+    "forge": "merging and checking",
 }
 # Board lanes, in order, and the states that fall in each. A bead that waits
 # for the human stays in the lane of the work it was in, marked as waiting:
@@ -256,6 +258,16 @@ def agents(
     return panels
 
 
+def _name(cfg: Any, role: str) -> str:
+    """Who a row of run.json is: an agent's name, or "forge" for forge's own
+    jobs (a merge, a check of main), which have no agent. The page once went
+    blank for as long as a merge ran, because that role has no name."""
+    try:
+        return str(cfg.agent_name(role))
+    except AttributeError:
+        return "forge" if role == "forge" else role
+
+
 def _card(
     bead: Bead | dict[str, Any], working: dict[str, dict[str, Any]], costs: Any
 ) -> dict[str, Any]:
@@ -288,7 +300,7 @@ def board(
     cfg = project.cfg
     working = {
         str(s.get("bead")): {
-            "who": cfg.agent_name(str(s.get("role") or "coder")),
+            "who": _name(cfg, str(s.get("role") or "coder")),
             "doing": ROLE_WORDS.get(str(s.get("role")), str(s.get("role"))),
         }
         for s in live

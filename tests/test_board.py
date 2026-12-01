@@ -75,9 +75,8 @@ def test_steps_of_the_same_kind_become_one_line() -> None:
         {"at": "t6", "text": "Read src/c.cpp"},
     ]
     assert board.grouped(steps) == [
-        {"at": "t1", "text": "Read 3 files: a.cpp, b.hpp, a.cpp"}
-        if False
-        else {"at": "t1", "text": "Read 2 files: a.cpp, b.hpp"},
+        # two files of the same name in different folders are two files
+        {"at": "t1", "text": "Read 3 files: a.cpp, b.hpp, a.cpp"},
         {"at": "t3", "text": "Ran the tests (2 times)"},
         {"at": "t5", "text": "Edited src/a.cpp"},
         {"at": "t6", "text": "Read 1 file: c.cpp"},
@@ -114,14 +113,6 @@ def sample() -> dict:
                 "state": "new",
                 "after": ["The Bluetooth link", "The pairing page"],
             },
-            {
-                "id": "tst-7",
-                "title": "The pairing page",
-                "tier": "",
-                "round": 0,
-                "state": "parked",
-                "note": "stopped with a question",
-            },
         ],
         "idle": [{"id": "tst-9", "title": "Later", "tier": "", "round": 0, "state": "new"}],
         "needs": [
@@ -130,6 +121,7 @@ def sample() -> dict:
                 "title": "The pairing page",
                 "kind": "parked",
                 "why": "Parked by Tess: Which planet should it greet?",
+                "command": 'forge decide tst-7 "<what to do>"',
             }
         ],
         "with_lead": [],
@@ -183,8 +175,12 @@ def test_the_board_reads_as_sentences_not_states() -> None:
     # what waits for the person comes first, with the question and what to type
     assert text.index("NEEDS YOU") < text.index("BEING WORKED ON") < text.index("DONE IN THIS RUN")
     assert "Tess asks: Which planet should it greet?" in text
-    assert 'forge decide tst-7 "..."' in text
-    assert "Not urgent: 2 item(s)" in text
+    assert 'What to do: forge decide tst-7 "<what to do>"' in text
+    assert "Not urgent: 2 item(s) to look over (forge inbox)." in text
+    counted = {**sample(), "later": {"follow-up": 1, "merged": 41}}
+    assert "Not urgent: 1 suggestion(s) to fix or close and 41 merged task(s) to look over" in (
+        "\n".join(board.render_board(counted, width=110, now=NOW))
+    )
     assert "Alice is reviewing it (round 2)" in text and "· Codex" in text
     assert "starts when these are done: The Bluetooth link; The pairing page" in text
     assert "Not handed to the team: 1 (tst-9)" in text
