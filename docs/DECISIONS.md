@@ -192,6 +192,14 @@ Each entry says what was decided, why, and what it replaces. Entries are numbere
 
 **D85. The coder is the smallest part of a bead's cost.** The same measurement: of $0.27 for a standard bead on Sonnet, the tester is $0.11, the reviewer $0.08 and the coder $0.08. With Haiku coding, the tester and the reviewer are 94% of the cost. The next saving is in those two, not in the coder. The assumed costs in `forecast.py`, which the page shows for a project with no history, were about ten times too high and now hold the measured means.
 
+**D86. A project says how its proving tests are named and run.** The first project that was not Python (ESP-IDF firmware in C++) showed two fixed assumptions: the reviewer was told to name a proving test `test_review_*.py`, and a work folder was set up with `uv sync`. `[review] repro_name` is now a template, and `forge init --no-uv` writes an empty set-up command. Everything else the project needed was already a setting (`[tests] command`, `[review] repro_command`, `[sandbox] extra_write`).
+
+**D87. A proving test that cannot be run proves nothing.** A reviewer's test for C++ built only while the defect was there; no fix could make it pass, forge's kept copy "failed" every round, and the bead circled until it asked the human. Round 2 is settled by the kept tests only when every one of them runs on the new commit. Otherwise a reviewer session decides, and is told which tests could not run.
+
+**D88. Gemini is asked for its usage once per machine, at most every 30 minutes.** Every start of `agy` signs in, and the user got a stream of sign-in notices: each forge process and each project asked on its own, and the app's setup check started every tool every five minutes per project. The reading is shared through `~/.forge/usage-agy.json`, a failed probe is remembered as long, the app's setup check runs once per project and on demand, and it never starts `agy`.
+
+**D89. More money for a bead resumes it where it stopped.** The per-bead cap was reached between a handoff and its review; "allow more" would have sent finished work to a coder. A bead that was waiting for review goes back to the reviewer.
+
 ## Ready for an app
 
 **D34. The CLI is a thin front end on a library.** Every command is a function that takes a `Project` and returns a dataclass; `forge.cli` parses arguments and prints the result as text or, with `--json`, as JSON. The brief's later goal is a desktop or web app, which then imports the same functions or runs the same commands. A test checks that every subcommand accepts `--json` and prints valid JSON.

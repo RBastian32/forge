@@ -526,3 +526,24 @@ What it does not show: how a cheap try fails (none did), anything about beads in
 
 The setup drawer also showed "Checking" for about thirteen seconds each time; it now shows a result from the last five minutes if there is one.
 
+## The first real project: the smart backpack firmware (2026-11-30)
+
+The user's senior-design project, built in its own folder (`~/projects/smart-backpack-forge`, a private repository) so that their learning lab is not touched: ESP-IDF 5.5 firmware in C++ for an ESP32-S3, with drivers written from the datasheets, a screen of panels, a security state machine and power tracking. It was forge's first project that is not Python and not designed by me to be easy.
+
+**Setup** (by the assistant, about an hour): a skeleton that splits all logic and register-level driver code into a plain C++ component tested on the Mac with fake buses, and a thin ESP-IDF layer; a gate of host tests plus `pio run`; nine datasheet digests written by research agents, each fact with its source and a second source; specs for 33 beads with dependencies.
+
+**The run:** 33 planned beads and 3 follow-ups merged in about 4 hours 45 minutes of wall time (14:01 to 18:46, with pauses). 166 sessions: $32.52 estimated on Claude, 65 Codex and Gemini sessions without a price. 24 beads passed their first review, 10 the second, 2 the third. Result: 53 host test programs with 520 test cases, 41 source files that build for the board from clean (flash 395 kB, RAM 73 kB), 15 pictures of the screen, a 56-step bench checklist.
+
+**What needed a person** (the assistant answered for the user, who was studying and asked for that): eleven questions from agents, eight follow-ups, one bead stuck after three review rounds, one per-bead budget stop, three sessions lost to an API outage, and two raises of the day's cap.
+
+**What it showed about forge**, each fixed with a test unless marked:
+
+1. Two Python-only assumptions (D86).
+2. A proving test that cannot run on the fix (D87).
+3. forge started the Gemini tool about once a minute (D88).
+4. "Allow more money" would have gone to the wrong role (D89).
+5. The gate's firmware build skipped source files added after the first build in a folder; a project-side fix (the gate now rebuilds from clean when the file list changes).
+6. Not fixed, in ROADMAP: questions with an obvious pick still wait for a person; the day's cap is shared by all projects; nobody is told when a run is finished.
+
+**Not shown:** anything on the board. Nothing was flashed. The checklist in the project's `docs/BENCH.md` is the next step, with the user.
+
