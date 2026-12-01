@@ -534,7 +534,7 @@ The user's senior-design project, built in its own folder (`~/projects/smart-bac
 
 **The run:** 33 planned beads and 3 follow-ups merged in about 4 hours 45 minutes of wall time (14:01 to 18:46, with pauses). 166 sessions: $32.52 estimated on Claude, 65 Codex and Gemini sessions without a price. 24 beads passed their first review, 10 the second, 2 the third. Result: 53 host test programs with 520 test cases, 41 source files that build for the board from clean (flash 395 kB, RAM 73 kB), 15 pictures of the screen, a 56-step bench checklist.
 
-**What needed a person** (the assistant answered for the user, who was studying and asked for that): eleven questions from agents, eight follow-ups, one bead stuck after three review rounds, one per-bead budget stop, three sessions lost to an API outage, and two raises of the day's cap.
+**What needed a person** (the assistant answered for the user, who was studying and asked for that): eleven questions from agents (five of them errors in the specs that a tester caught), nine follow-ups, one bead stuck after three review rounds, one per-bead budget stop, three sessions lost to an API outage, and two raises of the day's cap.
 
 **What it showed about forge**, each fixed with a test unless marked:
 
