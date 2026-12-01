@@ -44,6 +44,7 @@ def names(herdr: Path) -> list[str]:
 ALL = [
     "forge-agent-coder-1:demo",
     "forge-agent-coder-2:demo",
+    "forge-agent-judge:demo",
     "forge-agent-lead:demo",
     "forge-agent-review:demo",
     "forge-agent-tester:demo",
@@ -72,6 +73,7 @@ def test_an_empty_desktop_gets_the_full_layout(cfg: Config, herdr: Path) -> None
         "forge-board:demo",
         "forge-lead:demo",
         "forge-agent-lead:demo",
+        "forge-agent-judge:demo",
     ]
     assert sorted(panes_of(herdr, "agents")) == [
         "forge-agent-coder-1:demo",
@@ -108,7 +110,7 @@ def test_a_closed_pane_is_the_only_one_recreated(cfg: Config, herdr: Path) -> No
     assert [c["command"] for c in calls] == ["pane.split", "pane.rename"]
     assert calls[1]["args"]["name"] == "forge-lead:demo"
     assert calls[0]["args"]["argv"][:3] == ["forge", "decisions", "--watch"]
-    assert len(names(herdr)) == 8
+    assert len(names(herdr)) == 9
 
 
 def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) -> None:
@@ -132,7 +134,7 @@ def test_an_ended_pane_is_restarted_only_with_restart(cfg: Config, herdr: Path) 
     assert restarted.ok
     assert [c["command"] for c in do_calls(herdr)] == ["pane.split", "pane.close", "pane.rename"]
     assert names(herdr).count("forge-board:demo") == 1
-    assert len(names(herdr)) == 8
+    assert len(names(herdr)) == 9
 
 
 def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
@@ -140,7 +142,7 @@ def test_dry_run_runs_nothing(cfg: Config, herdr: Path) -> None:
     assert result.ok and "nothing was run" in result.message
     assert do_calls(herdr) == []
     assert not (herdr / "state.json").exists()
-    assert len(result.data["planned"]) == 16  # space.new, 2 tab.new, 5 splits, 8 renames
+    assert len(result.data["planned"]) == 18  # space.new, 2 tab.new, 6 splits, 9 renames
 
 
 def test_without_herdr_app_the_command_fails_clearly(
@@ -234,7 +236,7 @@ def test_a_run_started_elsewhere_gets_no_second_run_pane(cfg: Config) -> None:
     assert ["forge", "run", "--project"] not in started
     assert started[:2] == [["forge", "board", "--watch"], ["forge", "decisions", "--watch"]]
     renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
-    assert "forge-run:demo" not in renamed and len(renamed) == 7
+    assert "forge-run:demo" not in renamed and len(renamed) == 8
     assert not any(s.args.get("name") == "run" for s in steps)  # and no empty run tab
     assert any("forge run is already going" in note for note in notes), notes
     # with no run going (or unknown), forge run gets its own tab
@@ -252,6 +254,7 @@ def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
         "forge-board:demo",
         "forge-lead:demo",
         "forge-agent-lead:demo",
+        "forge-agent-judge:demo",
         "forge-agent-coder-1:demo",
         "forge-agent-coder-2:demo",
         "forge-agent-review:demo",
@@ -320,7 +323,7 @@ def test_pane_names_come_from_the_saved_layout_not_the_listing(cfg: Config, herd
         subprocess.run(["herdr-app", "ls"], capture_output=True, text=True, check=True).stdout
     )
     terminals = [t for s in listed["spaces"] for tab in s["tabs"] for t in tab["terminals"]]
-    assert len(terminals) == 8 and all(t["name"] is None for t in terminals)
+    assert len(terminals) == 9 and all(t["name"] is None for t in terminals)
     found = [p.name for s in layout.read_layout() for tab in s.tabs for p in tab.panes]
     assert sorted(found) == ALL
     # with the saved layout gone the names are unknown: say so instead of guessing
@@ -356,7 +359,7 @@ def test_the_first_pane_of_a_new_space_is_found_through_its_terminal(
     assert first["command"] == "space.new" and "pane" not in first["reply"]
     assert first["reply"]["terminal"]
     renames = [c for c in do_calls(herdr) if c["command"] == "pane.rename"]
-    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 8
+    assert all(c["args"]["pane"].startswith("p") for c in renames) and len(renames) == 9
 
 
 def test_a_run_pane_without_a_running_forge_is_reported_and_restarted(

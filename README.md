@@ -118,13 +118,13 @@ To see what it is doing, in other terminals, or all at once with `forge layout` 
 | Command | Shows |
 |---|---|
 | `forge board --watch` | the project's status in plain words: how far the run is, what needs you, who is working on what, what waits its turn, what was finished, what the lead decided, and how full your subscriptions are |
-| `forge agent coder-1 --watch` | one seat of the team (`coder-1`, `coder-2`, `review`, `tester`, `lead`): which task it is on and what it has done, step by step, as sentences |
+| `forge agent coder-1 --watch` | one seat of the team (`coder-1`, `coder-2`, `review`, `tester`, `lead`, `judge`): which task it is on and what it has done, step by step, as sentences |
 | `forge decisions --watch` | what the lead decided, newest first: what was asked, what it chose and why (`--follow` prints them as a plain stream) |
 | `forge watch`, `forge queue --watch` | the raw view: every tool call, and the queue by state |
 
 `forge layout` builds one Herdr space for the project with three tabs:
 
-- **status**: the board on the left; on the right the lead's decisions, with the lead's own seat under them (it is idle most of the time).
+- **status**: the board on the left; on the right the lead's decisions, with the lead's own seat and the judge's under them (both are idle most of the time). The judge's pane lists its rulings in the run.
 - **agents**: one pane per working seat: the coders side by side, the reviewer and the tester under them. The tester writes a task's tests at a coder's desk before the coder starts; its pane follows it there and lists the tests written in this run, and the coder's pane says when it is waiting for them.
 - **run**: `forge run` itself. If `forge run` is already going somewhere else, this tab is left out.
 

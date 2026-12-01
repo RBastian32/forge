@@ -149,7 +149,7 @@ def step(
     if event.get("type") == "message":
         said = " ".join(str(event.get("text") or "").split())
         if said.startswith(("{", "```json")) and re.search(
-            r'"(rulings|findings|decision|tier|problems|verdict)"', said
+            r'"(rulings|findings|decision|tier|problems|verdict|summary)"', said
         ):
             return "Gave its answer to forge"
         return f"“{clip(said, 300)}”"
@@ -691,13 +691,14 @@ def _plain_why(why: str) -> str:
 
 def seats(cfg: Any) -> list[str]:
     coders = [f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees()))]
-    return [*coders, "review", "tester", "lead"]
+    return [*coders, "review", "tester", "lead", "judge"]
 
 
 SEAT_OF_ROLE = {
     "lead": ("lead",),
     "review": ("reviewer", "judge"),
     "tester": ("tester",),
+    "judge": ("judge",),
 }
 TESTS_FIRST = {
     "proved": "they failed before the code existed, as they should",
@@ -717,8 +718,8 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     def mine(row: dict[str, Any]) -> bool:
         # The tester has no desk of its own: it writes a task's tests at the
         # coder's desk before the coder starts. Its seat follows it there.
-        if seat == "tester":
-            return row.get("role") == "tester"
+        if seat in ("tester", "judge"):  # the judge rules at the reviewer's desk
+            return row.get("role") == seat
         return row.get("slot") == slot and row.get("role") in roles
 
     run, running = run_of(project)
@@ -791,6 +792,8 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
             f"{title_of(str(s.get('title') or ''))} ({s.get('bead')})" for s in live[1:]
         ]
         extra["tests"] = _tests_written(project, events, run)
+    elif seat == "judge":
+        extra["rulings"] = _rulings(project, events, run)
     elif seat.startswith("coder-") and session is None:
         # Somebody else is at this desk: the tester, writing the task's tests.
         there = [
@@ -857,6 +860,28 @@ def _tests_written(
     return out[::-1]
 
 
+def _rulings(
+    project: Project, events: list[dict[str, Any]], run: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The judge's rulings in this run, newest first."""
+    from forge.watch import parse_ts
+
+    started = parse_ts(run.get("started")) or 0.0
+    since = [e for e in events if (parse_ts(e.get("ts")) or 0.0) >= started] if started else events
+    return [
+        {
+            "bead": str(e.get("bead")),
+            "at": str(e.get("ts") or ""),
+            "id": str(e.get("id") or ""),
+            "ruling": str(e.get("ruling") or "").replace("_", " "),
+            "title": " ".join(str(e.get("title") or "").split()),
+            "reason": " ".join(str(e.get("reason") or "").split()),
+        }
+        for e in since
+        if e.get("type") == "ruling"
+    ][::-1]
+
+
 def grouped(steps: list[dict[str, str]]) -> list[dict[str, str]]:
     """Steps in a row that are the same kind become one line: six reads are
     "Read 9 files: a.cpp, b.hpp, ...", three test runs are "Ran the tests (3 times)"."""
@@ -901,7 +926,7 @@ def _files(read_sentence: str) -> list[str]:
     return paths
 
 
-SEAT_TITLES = {"review": "REVIEW", "lead": "LEAD", "tester": "TESTER"}
+SEAT_TITLES = {"review": "REVIEW", "lead": "LEAD", "tester": "TESTER", "judge": "JUDGE"}
 OUTCOMES = {
     "ok": "finished",
     "crash": "the session failed",
@@ -998,7 +1023,27 @@ def render_seat(
 
 
 def _seat_extra(data: dict[str, Any], width: int, room: int) -> list[str]:
-    """For the tester: the tests written in this run, as many as there is room for."""
+    """For the tester: the tests written in this run; for the judge: its
+    rulings. As many as there is room for, the newest first."""
+    rulings = data.get("rulings")
+    if rulings is not None:
+        if room < 3:
+            return []
+        out = ["", " Rulings in this run"]
+        if not rulings:
+            return [*out, "   None yet."]
+        for index, item in enumerate(rulings):
+            entry = wrap(
+                f"{clock(item['at'])} {item['bead']} {item['ruling']}: {item['title']}",
+                width - 2,
+                "   ",
+            )[:2]
+            entry.extend(wrap(item["reason"], width - 2, " " * 9)[:2])
+            if len(out) + len(entry) + 1 > room:
+                out.append(f"   … and {len(rulings) - index} more.")
+                break
+            out.extend(entry)
+        return out
     tests = data.get("tests")
     if tests is None or room < 3:
         return []

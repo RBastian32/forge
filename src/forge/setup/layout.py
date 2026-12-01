@@ -5,7 +5,7 @@ view has room:
 
 * ``status``: the project's board (``forge board --watch``) on the left; on the
   right the lead's decisions (``forge decisions --watch``) and, under them, the
-  lead's own seat (it is idle most of the time).
+  lead's own seat and the judge's (both are idle most of the time).
 * ``agents``: one pane per working seat (``forge agent <seat> --watch``): the
   coders side by side, the reviewer and the tester under them.
 * ``run``: ``forge run`` itself, the engine's own log.
@@ -224,7 +224,12 @@ def tabs_of(cfg: Config) -> list[tuple[str, list[tuple[str, str, str]]]]:
     else:
         agents.append(("agent-tester", "agent-review", "right"))
     # The lead is idle most of the time: its seat sits under its decisions.
-    status = [("board", "", ""), ("lead", "board", "right"), ("agent-lead", "lead", "down")]
+    status = [
+        ("board", "", ""),
+        ("lead", "board", "right"),
+        ("agent-lead", "lead", "down"),
+        ("agent-judge", "agent-lead", "down"),
+    ]
     return [(STATUS_TAB, status), (AGENTS_TAB, agents), (RUN_TAB, [("run", "", "")])]
 
 

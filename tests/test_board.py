@@ -264,7 +264,14 @@ def test_the_board_is_gathered_from_a_real_project(repo: Path, engines: FakeEngi
     assert "Ralph asks: Which planet?" in text and "1 of 2 tasks done" in text
     seat = board.gather_seat(h.project, "coder-1")
     assert seat["who"] == "Ralph" and not seat["working"] and seat["bead"] in (first.id, second.id)
-    assert board.seats(h.project.cfg) == ["coder-1", "coder-2", "review", "tester", "lead"]
+    assert board.seats(h.project.cfg) == [
+        "coder-1",
+        "coder-2",
+        "review",
+        "tester",
+        "lead",
+        "judge",
+    ]
     assert actions and board.render_seat(seat, 80, 20)[0].startswith(" CODER 1 · Ralph")
 
 
@@ -380,3 +387,34 @@ def test_the_review_pane_stays_the_reviewers_when_the_judge_rules(
     said = " ".join("\n".join(board.render_seat(live, 78, 24)).split())
     assert "REVIEW · Alice working" in said
     assert "Judge is ruling on Alice's findings for: Add a greeting" in said
+
+
+def test_the_judge_has_a_seat_with_its_rulings(repo: Path, engines: FakeEngines) -> None:
+    h = harness_with(repo, engines, "")
+    bead = h.bead("core: add a greeting")
+    store = h.project.store
+    store.event("tool_call", session="s-j", bead=bead.id, role="judge", tool="Read", detail="b.py")
+    store.event(
+        "ruling", session="s-j", bead=bead.id, round=1, id="r1-2", ruling="blocks",
+        reason="AC4 asks for it.", title="The greeting is lost on an empty name",
+    )  # fmt: skip
+    store.event(
+        "ruling", session="s-j", bead=bead.id, round=1, id="r1-3", ruling="does_not_block",
+        reason="Outside the supported range.", title="Names longer than 100 characters",
+    )  # fmt: skip
+    store.event(
+        "session_ended", session="s-j", bead=bead.id, role="judge", slot="review", outcome="ok"
+    )
+    assert "judge" in board.seats(h.project.cfg)
+    seat = board.gather_seat(h.project, "judge")
+    assert seat["who"] == "Judge" and not seat["working"] and len(seat["rulings"]) == 2
+    text = " ".join("\n".join(board.render_seat(seat, 78, 30)).split())
+    assert "JUDGE · Judge idle" in text
+    assert "Last: Judge was ruling on the review of Add a greeting" in text
+    assert "Rulings in this run" in text
+    assert "blocks: The greeting is lost on an empty name" in text
+    assert "does not block: Names longer than 100 characters" in text
+    assert "AC4 asks for it." in text
+    # a short pane keeps the newest rulings and says how many more there are
+    short = "\n".join(board.render_seat(seat, 60, 9))
+    assert len(short.splitlines()) <= 9
