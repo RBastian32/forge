@@ -40,7 +40,7 @@ Show the person only the Decisions, the Defaults taken and Not included, and ask
 ## 6. Write the tasks to `.forge/plan/<name>.json`
 
 ```json
-{"spec": "docs/spec/<name>.md", "tasks": [{"key": "steps", "title": "core: count steps",
+{"name": "<name>", "spec": "docs/spec/<name>.md", "tasks": [{"key": "steps", "title": "core: count steps",
   "description": "What to build and why, the files and interfaces. Supported: ...",
   "acceptance": ["step_count() is 10 after 10 peaks", "LOOK: the page reads well"],
   "tier": "standard", "depends_on": []}]}
@@ -53,6 +53,7 @@ Show the person only the Decisions, the Defaults taken and Not included, and ask
 
 ## 7. Create and check
 
-1. `forge plan apply <file> --dry-run`, fix what it lists, then `forge plan apply <file>`.
-2. `forge lead check` reads the tasks against the spec. Fix each problem in the bead (`bd update`) and in the file.
-3. Show the person the list of tasks. On their word: `forge assign <id>` for each. Then tell them `forge run --dry-run` shows the cost forecast.
+1. Commit the spec, any digest and the plan file: the agents work in their own checkouts and see only what is committed.
+2. `forge plan apply <file> --dry-run`, fix what it lists, then `forge plan apply <file>`.
+3. `forge lead check` reads the tasks against the spec. Fix each problem in the bead (`bd update`) and in the file.
+4. Show the person the list of tasks. On their word: `forge assign <id>` for each. Then tell them `forge run --dry-run` shows the cost forecast.

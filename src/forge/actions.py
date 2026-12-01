@@ -579,6 +579,8 @@ def tests_first(
         return Result.fail(
             f"{bead.id} was not handed off. {text} {why}", 2, bead=bead.id, tests_first=proof.status
         ), ""
+    if proof.status == "error":
+        return None, f" {text}"  # the reason, where the person and the reviewer read it
     return None, f" Tests first: {proof.status}."
 
 

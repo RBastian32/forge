@@ -232,3 +232,16 @@ def test_bd_refusals_are_not_retried(fake_bd: Path, tmp_path: Path) -> None:
     with pytest.raises(NotFound):
         tracker.add_dep("tst-missing", b.id)
     assert slept == []
+
+
+def test_a_listing_carries_the_metadata_and_the_criteria_of_open_and_closed_beads(tracker) -> None:
+    """`forge plan apply` finds what it created by the metadata of listed beads,
+    and `forge inbox` reads the criteria of closed ones."""
+    one = tracker.create("Listed open", acceptance="1. a\n2. LOOK: b", metadata={"forge.plan": "p"})
+    two = tracker.create("Listed closed", acceptance="1. c", metadata={"forge.plan": "p"})
+    tracker.update(two.id, Update(status="closed"))
+    listed = {b.id: b for b in tracker.list(statuses=("open", "in_progress", "closed"))}
+    assert listed[one.id].metadata.get("forge.plan") == "p"
+    assert listed[two.id].metadata.get("forge.plan") == "p"
+    assert listed[one.id].acceptance == "1. a\n2. LOOK: b"
+    assert listed[two.id].status == "closed"

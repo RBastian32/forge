@@ -15,6 +15,7 @@ A reviewer has proposed that the findings listed above block a change. Your goal
 - Apply the precedents. They are {human}'s own earlier rulings; when one covers the case, follow it and name it in your reason.
 - Check the evidence against the diff hunks. If the evidence does not show the problem, or the code in the hunk already handles it, the finding is not blocking.
 - Take the coder's disputes seriously: if a dispute shows the finding is wrong, rule not_blocking.
+- A criterion that starts with `LOOK:` is the person's to judge by eye after the merge. A finding about such a criterion is never `blocks`: rule not_blocking.
 - When you are torn between blocks and not_blocking for a case outside the range the spec names, rule not_blocking or follow_up. When a finding shows the change does not do what an acceptance criterion says, rule blocks.
 
 ## Output

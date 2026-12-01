@@ -64,6 +64,7 @@ def test_criteria_that_are_numbered_already_stay_as_written(
     ("tasks", "words"),
     [
         ([task("a"), task("b", acceptance=[])], "b: acceptance"),
+        ([task("a"), task("b", acceptance="b works")], "b: acceptance: no numbered criteria"),
         ([task("a"), task("b", depends_on=["zz"])], "'zz'"),
         ([task("a", depends_on=["b"]), task("b", depends_on=["a"])], "circle"),
         ([task("a"), task("a")], "used twice"),
@@ -118,13 +119,22 @@ def test_a_second_run_creates_nothing_twice_and_adds_only_what_is_new(
     assert [d.id for d in page.open_blockers] == [first.data["created"]["count"]]
 
 
-def test_two_files_do_not_share_their_keys(project: Project, tmp_path: Path) -> None:
-    one = write(tmp_path, task("count"))
+def test_a_plan_is_known_by_its_name_not_by_where_its_file_is(
+    project: Project, tmp_path: Path
+) -> None:
+    """Two plans may use the same key; one plan moved to another folder is
+    still the same plan (review: a moved file created every task again)."""
+    one = write(tmp_path, task("count"), name="activity")
     (tmp_path / "other").mkdir()
-    two = write(tmp_path / "other", task("count"))
+    two = write(tmp_path / "other", task("count"), name="compass")
     assert planfile.apply(project, one).data["created"]
     assert planfile.apply(project, two).data["created"]
     assert len(project.tracker.list()) == 2
+    moved = write(tmp_path / "other", task("count"), name="activity")
+    assert planfile.apply(project, moved).data["created"] == {}
+    assert len(project.tracker.list()) == 2
+    made = project.tracker.list()[0]
+    assert made.metadata["forge.plan"] == "activity" and made.metadata["forge.plan_key"] == "count"
 
 
 def test_a_dry_run_says_what_it_would_create_and_creates_nothing(
@@ -170,10 +180,22 @@ def test_the_spec_file_is_named_in_each_task_and_must_exist(
     missing = planfile.apply(project, write(tmp_path, task("count"), spec="docs/spec/nope.md"))
     assert not missing.ok and "docs/spec/nope.md" in missing.message
     assert project.tracker.list() == []
-    spec = project.cfg.primary / "docs" / "spec" / "count.md"
-    spec.parent.mkdir(parents=True)
-    spec.write_text("# Counting\n")
-    assert planfile.apply(project, write(tmp_path, task("count"), spec="docs/spec/count.md")).ok
+    from conftest import commit_file
+
+    primary = project.cfg.primary
+    path = write(tmp_path, task("count"), spec="docs/spec/count.md")
+    (primary / "docs" / "spec").mkdir(parents=True)
+    (primary / "docs" / "spec" / "count.md").write_text("# Counting\n")
+    # written but not committed: the agents' checkouts would not have it
+    not_yet = planfile.apply(project, path)
+    assert not not_yet.ok and "not committed" in not_yet.message
+    commit_file(primary, "docs/spec/count.md", "# Counting\n", "spec")
+    (primary / "docs" / "spec" / "count.md").write_text("# Counting, changed\n")
+    changed = planfile.apply(project, path)
+    assert not changed.ok and "changes that are not committed" in changed.message
+    assert project.tracker.list() == []
+    commit_file(primary, "docs/spec/count.md", "# Counting, changed\n", "spec again")
+    assert planfile.apply(project, path).ok
     (made,) = project.tracker.list()
     assert "docs/spec/count.md" in made.description
 

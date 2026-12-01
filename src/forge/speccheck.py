@@ -28,7 +28,7 @@ TIERS = ("trivial", "standard", "hard")
 # A criterion that starts with this is the person's to check by eye after the
 # merge: the tester writes no test for it and a review cannot block on it.
 LOOK = "LOOK:"
-_NUMBERED = re.compile(r"^\s*(\d+)[.)]\s+(.*\S)\s*$", re.MULTILINE)
+_START = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
 _MARK = re.compile(r"^look:\s*", re.IGNORECASE)
 # Words that nearly always mean a judgment no test can make. Deliberately few:
 # `forge lead check` reads the criteria with a model and finds the rest.
@@ -47,15 +47,54 @@ class SpecReport:
     warnings: list[str] = field(default_factory=list)
 
 
+def criteria(acceptance: str) -> list[tuple[str, str]]:
+    """Each numbered criterion as (number, text). A criterion runs until the
+    next numbered line, so one written over several lines is kept whole."""
+    found: list[tuple[str, list[str]]] = []
+    for line in (acceptance or "").splitlines():
+        start = _START.match(line)
+        if start:
+            found.append((start.group(1), [start.group(2).strip()]))
+        elif found and line.strip():
+            found[-1][1].append(line.strip())
+    return [(number, " ".join(part for part in parts if part)) for number, parts in found]
+
+
 def count_criteria(acceptance: str) -> int:
-    return len(_NUMBERED.findall(acceptance or ""))
+    return len(criteria(acceptance))
+
+
+_CITED = re.compile(
+    r"\b(?:acceptance(?:\s+criteri(?:on|a))?|criteri(?:on|a)|ac)\s*#?\s*(\d+)", re.I
+)
+
+
+def cites_look(spec: str, acceptance: str) -> bool:
+    """True when ``spec``, the criterion a review finding says is broken, is one
+    marked for the person. Such a finding cannot block."""
+    marked = {
+        number: " ".join(_MARK.sub("", text).lower().split())
+        for number, text in criteria(acceptance)
+        if _MARK.match(text)
+    }
+    if not marked:
+        return False
+    said = " ".join((spec or "").lower().split())
+    cited = set(_CITED.findall(said))
+    if cited:
+        return cited <= set(marked)  # every criterion it names is the person's
+    if "look:" in said:
+        return True
+    return any(
+        text and (text in said or (len(said) > 15 and said in text)) for text in marked.values()
+    )
 
 
 def look_items(acceptance: str) -> list[str]:
     """The criteria marked for the person, as "<number>. <what to look at>"."""
     return [
         f"{number}. {_MARK.sub('', text)}"
-        for number, text in _NUMBERED.findall(acceptance or "")
+        for number, text in criteria(acceptance)
         if _MARK.match(text)
     ]
 
@@ -63,7 +102,7 @@ def look_items(acceptance: str) -> list[str]:
 def by_eye(acceptance: str) -> list[str]:
     """A warning for each unmarked criterion that reads like a judgment by eye,
     and one when every criterion is marked."""
-    found = _NUMBERED.findall(acceptance or "")
+    found = criteria(acceptance)
     warnings = []
     for number, text in found:
         word = None if _MARK.match(text) else _BY_EYE.search(text)

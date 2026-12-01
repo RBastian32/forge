@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from forge import actions, findings, gitops, precedents
+from forge import actions, findings, gitops, precedents, speccheck
 from forge.api import Project, Result
 from forge.beads import LABEL_FOLLOW_UP, Bead, Update
 from forge.findings import Finding, FindingsError, Review
@@ -50,6 +50,11 @@ def submit_findings(
         except gitops.GitError:
             changed = None
     findings.apply_policy(review, previous, changed)
+    for f in review.findings:
+        if f.proposed and speccheck.cites_look(f.spec, bead.acceptance):
+            # The criterion is the person's to judge after the merge.
+            f.proposed, f.severity = False, "P1"
+            f.demoted = "the criterion is marked LOOK: it is the person's to judge, not a test's"
     findings.save(bead_dir, review)
     for f in review.findings:
         store.event(

@@ -3,12 +3,14 @@
 The step from an idea to a spec (the forge-spec skill) ends with a file that
 lists the tasks. This command turns it into beads. The whole file is checked
 first, with the same spec check ``forge assign`` uses, so a mistake creates
-nothing; and what was created is remembered, so a second run creates nothing
-twice and a task added later is the only new one.
+nothing. Each bead carries the plan's name and its task's key, so a second run
+creates nothing twice, a task added later is the only new one, and moving the
+file changes nothing.
 
 The file::
 
     {
+      "name": "activity",
       "spec": "docs/spec/activity.md",
       "tasks": [
         {
@@ -22,8 +24,9 @@ The file::
       ]
     }
 
-``acceptance`` and ``description`` may be one text or a list. A list of
-criteria is numbered, unless its items are numbered already.
+``name`` is what the plan is known by; without it, the file's name without
+its ending. ``acceptance`` and ``description`` may be one text or a list. A
+list of criteria is numbered, unless every item is numbered already.
 """
 
 from __future__ import annotations
@@ -32,14 +35,17 @@ import re
 from pathlib import Path
 from typing import Any
 
-from forge import speccheck
+from forge import gitops, speccheck
 from forge.api import Project, Result
-from forge.beads import Bead, NotFound
+from forge.beads import OPEN_STATUSES, Bead
 from forge.config import TIERS
 from forge.planner import PlanError, _check_order
-from forge.records import read_json, write_json_atomic
+from forge.states import NEW, state_of
 
-_NUMBER = re.compile(r"^\s*\d+[.)]\s")
+_NUMBER = re.compile(r"^\s*\d+[.)]\s+")
+# On each bead: which plan it came from, and which of its tasks it is.
+META_PLAN = "forge.plan"
+META_KEY = "forge.plan_key"
 
 
 def _text(value: Any, *, numbered: bool = False) -> str:
@@ -51,20 +57,24 @@ def _text(value: Any, *, numbered: bool = False) -> str:
     items = [str(item).strip() for item in value if str(item).strip()]
     if not numbered:
         return "\n\n".join(items)
-    if any(_NUMBER.match(item) for item in items):
+    if all(_NUMBER.match(item) for item in items):
         return "\n".join(items)
-    return "\n".join(f"{n}. {item}" for n, item in enumerate(items, 1))
+    # Some or none are numbered: number them all, so that none is lost as the
+    # continuation of the one before it.
+    return "\n".join(f"{n}. {_NUMBER.sub('', item)}" for n, item in enumerate(items, 1))
 
 
-def read(path: Path) -> tuple[list[dict[str, Any]], str] | str:
-    """The file's tasks in a tidy form and the spec file it names, or what is
-    wrong with the file."""
+def read(path: Path) -> tuple[list[dict[str, Any]], str, str] | str:
+    """The file's tasks in a tidy form, the spec file it names and the plan's
+    name; or what is wrong with the file."""
     from forge.engines.base import extract_json
 
     try:
         data = extract_json(path.read_text())
     except OSError as exc:
         return f"{path} cannot be read: {exc.strerror or exc}"
+    except ValueError:  # not text in UTF-8
+        return f"{path.name} cannot be read as text (it must be UTF-8)."
     if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
         return f'{path.name} is not a plan: expected a JSON object with a list "tasks".'
     tasks = []
@@ -85,7 +95,8 @@ def read(path: Path) -> tuple[list[dict[str, Any]], str] | str:
                 "depends_on": [str(d) for d in depends],
             }
         )
-    return tasks, str(data.get("spec") or "").strip()
+    name = str(data.get("name") or "").strip() or path.stem
+    return tasks, str(data.get("spec") or "").strip(), name
 
 
 def problems_of(tasks: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
@@ -121,9 +132,40 @@ def problems_of(tasks: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
         return [str(exc)], []
     for task in tasks:
         report = speccheck.check(_as_bead(task))
-        problems += [f"{task['key']}: {p}" for p in report.problems]
+        found = report.problems
+        if not speccheck.count_criteria(task["acceptance"]):
+            # The spec check would send the person to `bd update` for a bead
+            # that does not exist yet: the remedy here is in the file.
+            found = [p for p in found if "numbered acceptance criteria" not in p]
+            found.insert(
+                0,
+                "acceptance: no numbered criteria. Give a list with one checkable statement "
+                'per item, or number them in the text ("1. ...\\n2. ...").',
+            )
+        problems += [f"{task['key']}: {p}" for p in found]
         warnings += [f"{task['key']}: {w}" for w in report.warnings]
     return problems, warnings
+
+
+def spec_problem(project: Project, spec: str) -> str:
+    """Why the spec file cannot be named in the tasks, or "". The agents work
+    in their own checkouts of the base branch: a file that is only in the
+    person's folder is not there."""
+    cfg = project.cfg
+    base = cfg.project.base
+    if not (cfg.primary / spec).is_file():
+        return f"spec: {spec} is not a file in this project"
+    if not gitops.ok(cfg.primary, "cat-file", "-e", f"{base}:{spec}"):
+        return (
+            f"spec: {spec} is not committed on {base}. The agents work in their own checkouts "
+            "and would not see it: commit it first."
+        )
+    if not gitops.ok(cfg.primary, "diff", "--quiet", base, "--", spec):
+        return (
+            f"spec: {spec} has changes that are not committed on {base}. The agents would read "
+            "the old text: commit it first."
+        )
+    return ""
 
 
 def _as_bead(task: dict[str, Any]) -> Bead:
@@ -137,38 +179,13 @@ def _as_bead(task: dict[str, Any]) -> Bead:
     )
 
 
-def _ledger(project: Project) -> Path:
-    return project.cfg.state_dir / "applied-plans.json"
-
-
-def _name(project: Project, path: Path) -> str:
-    """What a file is remembered by: its place in the project, else its full path."""
-    full = path.resolve()
-    try:
-        return str(full.relative_to(project.cfg.primary.resolve()))
-    except ValueError:
-        return str(full)
-
-
-def _existing(project: Project, name: str) -> dict[str, str]:
-    """The tasks of this file that were created before and are still there."""
-    saved = read_json(_ledger(project))
-    made = (saved or {}).get(name) if isinstance(saved, dict) else None
-    found: dict[str, str] = {}
-    for key, bead_id in (made or {}).items():
-        try:
-            project.tracker.show(str(bead_id))
-        except NotFound:
-            continue
-        found[str(key)] = str(bead_id)
+def _existing(project: Project, name: str) -> dict[str, Bead]:
+    """The tasks of this plan that exist already, open or closed, by key."""
+    found: dict[str, Bead] = {}
+    for bead in project.tracker.list(statuses=(*OPEN_STATUSES, "closed")):
+        if bead.metadata.get(META_PLAN) == name and bead.metadata.get(META_KEY):
+            found.setdefault(bead.metadata[META_KEY], bead)
     return found
-
-
-def _remember(project: Project, name: str, made: dict[str, str]) -> None:
-    saved = read_json(_ledger(project))
-    data = saved if isinstance(saved, dict) else {}
-    data[name] = made
-    write_json_atomic(_ledger(project), data)
 
 
 def _line(task: dict[str, Any]) -> str:
@@ -187,10 +204,12 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
     found = read(path)
     if isinstance(found, str):
         return Result.fail(found, 2)
-    tasks, spec = found
+    tasks, spec, name = found
     problems, warnings = problems_of(tasks)
-    if spec and not (cfg.primary / spec).is_file():
-        problems.append(f"spec: {spec} is not a file in this project")
+    if spec:
+        wrong = spec_problem(project, spec)
+        if wrong:
+            problems.append(wrong)
     if problems:
         listing = "\n".join(f"  - {p}" for p in problems)
         return Result.fail(
@@ -200,8 +219,8 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
             problems=problems,
         )
     ordered = _check_order(tasks)
-    name = _name(project, path)
-    existing = _existing(project, name)
+    beads = _existing(project, name)
+    existing = {key: bead.id for key, bead in beads.items()}
     todo = [t for t in ordered if t["key"] not in existing]
     noted = "\nFor you to check:\n" + "\n".join(f"  - {w}" for w in warnings) if warnings else ""
     if dry_run:
@@ -227,34 +246,61 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
             acceptance=task["acceptance"],
             labels=[f"tier:{task['tier']}"],
             blocked_by=[made[d] for d in task["depends_on"]],
+            metadata={META_PLAN: name, META_KEY: task["key"]},
         )
         made[task["key"]] = created[task["key"]] = bead.id
-        _remember(project, name, made)  # at once: an interrupted run goes on from here
     assigned: list[str] = []
+    failed: list[str] = []
     if assign:
-        for bead_id in created.values():
-            if speccheck.assign(project, bead_id).ok:
+        # Every task of the plan that nobody has yet: the ones created now, and
+        # the ones an earlier run (without --assign, or interrupted) left.
+        waiting = [
+            bead_id
+            for key, bead_id in made.items()
+            if key in created
+            or (
+                beads[key].status in OPEN_STATUSES
+                and not beads[key].assignee
+                and state_of(beads[key]) == NEW
+            )
+        ]
+        for bead_id in waiting:
+            out = speccheck.assign(project, bead_id)
+            if out.ok:
                 assigned.append(bead_id)
-    if not created:
-        text = (
-            f"{path.name}: nothing new. All {len(existing)} task(s) exist already and are left "
-            "as they are (a change to a task in the file is not carried over)."
-        )
-    else:
+            else:
+                failed.append(f"{bead_id}: {' '.join(out.message.split())}")
+    if created:
         ids = ", ".join(f"{bead_id} ({key})" for key, bead_id in created.items())
         text = f"Created {len(created)} task(s) from {path.name}: {ids}."
         if existing:
             text += f" {len(existing)} existed already."
-        if assigned:
-            text += f" Assigned {len(assigned)} to {cfg.agents.coder}."
-            text += " Read them against the plan before a long run: forge lead check"
-        else:
-            text += (
-                " Next: forge lead check (reads them against the plan), then forge assign <id> "
-                "for each, or this command again with --assign."
-            )
+    else:
+        text = (
+            f"{path.name}: nothing new. All {len(existing)} task(s) exist already and are left "
+            "as they are (a change to a task in the file is not carried over)."
+        )
+    if assigned:
+        text += f" Assigned {len(assigned)} to {cfg.agents.coder}: {', '.join(assigned)}."
+    if failed:
+        text += "\nNot assigned:\n" + "\n".join(f"  - {line}" for line in failed)
+        text += "\nPut that right, then: forge assign <id>"
+    if created and not assign:
+        text += (
+            " Next: forge lead check (reads them against the plan), then forge assign <id> "
+            "for each, or this command again with --assign."
+        )
+    elif assigned:
+        text += " Read them against the plan before a long run: forge lead check"
     return Result(
-        True,
+        bool(not failed),
         text + noted,
-        data={"created": created, "existing": existing, "warnings": warnings},
+        code=0 if not failed else 1,
+        data={
+            "created": created,
+            "existing": existing,
+            "assigned": assigned,
+            "not_assigned": failed,
+            "warnings": warnings,
+        },
     )

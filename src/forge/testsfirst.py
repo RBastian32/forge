@@ -106,9 +106,8 @@ def prove(
                 return Proof(
                     "error",
                     files,
-                    f"The setup command failed in the base checkout.\n{prepared.tail}"[
-                        -DETAIL_CHARS:
-                    ],
+                    "The setup command failed in the base checkout.\n"
+                    + prepared.tail[-(DETAIL_CHARS - 60) :],
                     prepared.seconds,
                 )
         for rel in files:
@@ -147,10 +146,12 @@ def describe(proof: Proof) -> str:
 
 
 def _reason(detail: str) -> str:
-    """The line of an error that says why: git's ``fatal:`` line when there is
-    one (its first line only says what it was doing), else the first line."""
+    """The line of an error that says why. When git failed that is its
+    ``fatal:`` line (its first line only says what it was doing). Any other
+    error (a timeout, a failed setup) is named by its own first line."""
     lines = [line.strip() for line in detail.strip().splitlines() if line.strip()]
-    for line in lines:
-        if line.startswith(("fatal:", "error:")):
-            return line
+    if lines and lines[0].startswith("git failed:"):
+        for line in lines:
+            if line.startswith(("fatal:", "error:")):
+                return line
     return lines[0] if lines else "unknown error"
