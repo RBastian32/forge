@@ -6,9 +6,9 @@ It is built for one person (or a family) who has subscriptions to Claude, and op
 
 ## How it works
 
-A task is called a **bead**. It has a description and numbered acceptance criteria. Each bead goes through the same steps:
+A task is called a **bead**. It has a description and numbered acceptance criteria. A bead goes through these steps:
 
-1. **Tests first.** A tester agent writes tests from the bead's criteria and checks that they fail.
+1. **Tests first.** For a standard or hard bead, a tester agent writes tests from the bead's criteria and checks that they fail. A trivial bead goes straight to the coder.
 2. **Code.** A coder agent makes the tests pass, on its own branch.
 3. **The gate.** Your project's own check (tests, lint, a build) must pass before the work is handed on.
 4. **Review.** A reviewer, on a different model when one is available, reads the change. A finding only blocks when the reviewer proves it with a test that fails.
@@ -124,7 +124,7 @@ In other terminals, or all at once with `forge layout` if you use Herdr:
 
 `forge layout` builds one Herdr space for the project with four panes: `forge run` with the lead's decisions below it, and `forge watch` with the queue below it. `forge layout --dry-run` prints the steps without running them.
 
-forge tells you when it needs you and when it is finished: a macOS notification, and Telegram if you set it up (`forge telegram`). Set `[notices] desktop = false` to turn the macOS notification off.
+forge tells you when it needs you and when it is finished: a macOS notification, and Telegram if you set it up (`forge telegram check` tests the connection). Set `[notices] desktop = false` to turn the macOS notification off.
 
 To stop: `forge pause` starts nothing new, `forge stop` ends the run after the sessions that are running, `forge stop --force` ends it now. Nothing is lost; `forge run` picks up where it stopped.
 
@@ -143,7 +143,11 @@ What the lead does when it is on:
 - answers an agent's question from the bead, your plan and the code;
 - decides whether a follow-up found during a review is worth fixing now or can be closed;
 - restarts a bead that stopped for a passing reason, and allows a bead more money once;
-- passes on to you what is not its call: a choice about the product, anything that acts on real hardware or the outside world, a possible secret in the code, dropping work you planned, or a bead that keeps stopping.
+- passes on to you what is not its call: a choice about the product, anything that acts on real hardware or the outside world, a possible secret in the code, dropping work you planned, an epic and its plan, or a bead that keeps stopping.
+
+Some of that is enforced by forge itself, whatever the model says: it cannot drop a bead, raise a bead's budget twice, decide on a possible secret or an epic, or decide more than four times on one bead. The rest (what counts as a product choice) is the lead's judgment, so read `forge decisions` after a long run.
+
+The switch keeps honest agents out, not hostile ones: an agent's session is refused `forge lead on|off` and `forge decide`, but the check rests on the session's environment, as it does for every command that is yours.
 
 Everything is on record:
 
@@ -181,7 +185,7 @@ forge route menu               # the choices
 forge route set coder opus     # switch without editing forge.toml
 ```
 
-forge spreads work over your providers by how full their usage windows are, and waits when one is at its limit. If a provider cannot be reached at all, forge waits and tries again (5 minutes, then longer); this does not count as a failed attempt.
+forge spreads work over your providers by how full their usage windows are, and waits when one is at its limit. If Claude cannot be reached at all (a network or server outage), forge waits and tries again (5 minutes, then longer), and this does not count as a failed attempt. For Codex and Gemini an outage still counts as a failed session.
 
 ## Other things it can do
 

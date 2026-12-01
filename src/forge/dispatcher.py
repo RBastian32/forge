@@ -102,6 +102,7 @@ class Job:
     pgid: int = 0
     state_before: str = ""
     tier_before: str = ""
+    stop_key: str = ""  # a lead job: the stop the lead was shown
 
     @property
     def route(self) -> Route:
@@ -430,6 +431,8 @@ class Dispatcher:
         if not self.stop.is_set():
             did += self.start_checks(beads) or self.start_merge(beads)
         held = self.held_back()
+        if not self.stop.is_set():
+            self.pass_on(beads)
         if allow_start and not self.stop.is_set() and not held:
             did += self.schedule(beads, ready)
         self.write_run_state()
@@ -453,10 +456,11 @@ class Dispatcher:
             self._idle_seen = True
             self._next_wake = self.clock() + IDLE_CONFIRM
             return
-        self._worked = self._idle_seen = False
         from forge import inbox
 
         name = self.cfg.project.name
+        # If bd is busy just now this raises, and the next pass tries again:
+        # the notice is only counted as given once it was.
         needs = [i for i in inbox.collect(self.project) if i.kind != "merged"]
         if not needs:
             rest = [b for b in beads if not b.is_epic]
@@ -473,6 +477,7 @@ class Dispatcher:
                 f"forge has stopped in {name}: {len(needs)} thing(s) wait for you ({ids}{more}). "
                 "Nothing else can go on until then. See them with: forge inbox"
             )
+        self._worked = self._idle_seen = False
         self.log(f"idle     {text}")
         self.notify(text, sound=True)
 
@@ -568,7 +573,7 @@ class Dispatcher:
             )
             self.notify(
                 f"{bead.id} parked: a possible secret is in its diff; nothing was pushed",
-                sound=True,
+                sound=self.rings(),
                 bead=bead.id,
             )
             return 1
@@ -637,7 +642,9 @@ class Dispatcher:
             if missing:
                 self.park(bead, "a piece of the plan is missing: " + "; ".join(missing))
                 self.notify(
-                    f"{bead.id} parked: a piece of its plan is missing", sound=True, bead=bead.id
+                    f"{bead.id} parked: a piece of its plan is missing",
+                    sound=self.rings(),
+                    bead=bead.id,
                 )
                 return 1
             if planner.ready_to_integrate(self.project, bead):
@@ -931,7 +938,7 @@ class Dispatcher:
                 )
                 self.notify(
                     f"{bead.id} parked: the merge keeps failing ({outcome})",
-                    sound=True,
+                    sound=self.rings(),
                     bead=bead.id,
                 )
             return
@@ -942,7 +949,9 @@ class Dispatcher:
                 self._tested_main = outcome.sha  # gated as part of the merge
         elif outcome.status == "parked":
             self.notify(
-                f"{bead.id} parked: cannot merge ({outcome.detail})", sound=True, bead=bead.id
+                f"{bead.id} parked: cannot merge ({outcome.detail})",
+                sound=self.rings(),
+                bead=bead.id,
             )
         elif outcome.status in ("busy", "retry"):
             # Try again in a while, not on the very next pass: the thing in the
@@ -1153,7 +1162,9 @@ class Dispatcher:
                 )
                 if parked:
                     self.notify(
-                        f"{job.bead.id} parked: {verdict.reason}", sound=True, bead=job.bead.id
+                        f"{job.bead.id} parked: {verdict.reason}",
+                        sound=self.rings(),
+                        bead=job.bead.id,
                     )
                 elif self.say_once(
                     f"budget-held:{job.bead.id}",
@@ -1475,7 +1486,7 @@ class Dispatcher:
             )
             self.notify(
                 f"{bead.id} parked: forge could not start a session ({why})",
-                sound=True,
+                sound=self.rings(),
                 bead=bead.id,
             )
 
@@ -1517,6 +1528,8 @@ class Dispatcher:
             # The lead reads the main checkout, where the plan and the merged
             # work are. It has no tool that changes anything.
             job.worktree = self.cfg.primary
+            shown = lead.stop_of(self.project, job.bead)
+            job.stop_key = shown.key() if shown is not None else ""
             return brief.Context(role="lead", tier=job.tier, route=job.route)
         return self.prepare_review(job)
 
@@ -1710,11 +1723,18 @@ class Dispatcher:
         provider = provider_of(job.route.engine)
         limit = ratelimit.detect(totals, self.clock())
         down = False
+        same_outage: dict[str, Any] | None = None
         if limit is None and ratelimit.outage(totals):
             # The provider's API could not be reached. Wait and try again; this
             # is not a failed attempt at the bead.
             seen = self._outages.get(provider, 0)
-            if seen < len(ratelimit.OUTAGE_WAITS):
+            held = self.limits.active(provider, self.clock())
+            if held and held.get("window") == ratelimit.OUTAGE:
+                # Another session was cut by the same outage: one step of the
+                # waits, not one per session.
+                down, same_outage = True, held
+                limit = ratelimit.Limit(None, ratelimit.OUTAGE, str(held.get("message") or ""))
+            elif seen < len(ratelimit.OUTAGE_WAITS):
                 self._outages[provider] = seen + 1
                 down = True
                 limit = ratelimit.Limit(
@@ -1725,7 +1745,11 @@ class Dispatcher:
         elif limit is None and totals.finished and not totals.is_error:
             self._outages.pop(provider, None)
         if limit is not None:
-            entry = self.limits.mark(provider, limit, self.clock())
+            entry = (
+                {**same_outage, "new": False}
+                if same_outage is not None
+                else self.limits.mark(provider, limit, self.clock())
+            )
             until = float(entry["until"])
             self.store.event(
                 "rate_limit",
@@ -1863,9 +1887,13 @@ class Dispatcher:
         answer is tried once more; after that the stop is the human's."""
         if limited:
             return
-        stop = lead.stop_of(self.project, bead)
-        if stop is None:
-            return  # somebody answered while the lead was reading
+        # Only for the stop the lead was shown, and only if it is still the
+        # lead's: while it was reading, the person may have answered, stopped
+        # the bead by hand, or turned the lead off.
+        stop = lead.wanted(self.project, bead)
+        if stop is None or stop.key() != job.stop_key:
+            self.log(f"lead     {bead.id}: the stop changed while the lead read; nothing applied")
+            return
         data = result.structured if isinstance(result.structured, dict) else None
         if data is None:
             misses = int(self.store.bead_state(bead.id).get("lead_misses", 0)) + 1
@@ -1873,16 +1901,56 @@ class Dispatcher:
             if misses < 2:
                 self.log(f"lead     {bead.id}: no usable decision; trying once more")
                 return
+            self.store.set_bead_state(bead.id, lead_misses=0)
             said = lead.escalate(self.project, bead, stop, "the lead gave no usable decision twice")
         else:
             self.store.set_bead_state(bead.id, lead_misses=0)
             said = lead.apply(self.project, bead, stop, data)
         self.log(f"lead     {bead.id}: {said}")
         if said.startswith("passed to"):
-            self.notify(
-                f"{bead.id} waits for you: {stop.why[:200]} ({said})", sound=True, bead=bead.id
-            )
+            self.tell_person(bead, stop, said)
         self.store.wake()
+
+    def tell_person(self, bead: Bead, stop: lead.Stop, said: str) -> None:
+        """A stop is the person's after all: now they are told, with a sound."""
+        self.notify(f"{bead.id} waits for you: {stop.why[:200]} ({said})", sound=True, bead=bead.id)
+        if self._report is not None and stop.kind != "follow-up":
+            with contextlib.suppress(Exception):
+                self._report(
+                    {
+                        "type": "state_changed",
+                        "bead": bead.id,
+                        "target": state_of(bead),
+                        "reason": stop.why,
+                        "passed": True,
+                    }
+                )
+
+    def pass_on(self, beads: list[Bead]) -> int:
+        """Stops that are the person's whatever a model would say (an epic, a
+        possible secret, a bead forge stopped with no answer on offer, a bead
+        that keeps stopping) go to them without a lead session."""
+        if not lead.is_on(self.cfg):
+            return 0
+        busy = {job.bead.id for job in self.running.values()}
+        passed = 0
+        for bead in beads:
+            if bead.id in busy or (state_of(bead) not in ("parked", "escalated") and bead.assignee):
+                continue
+            stop, why = lead.triage(self.project, bead)
+            if stop is None or not why:
+                continue
+            said = lead.escalate(self.project, bead, stop, why)
+            self.log(f"lead     {bead.id}: {said}")
+            self.tell_person(bead, stop, said)
+            passed += 1
+        return passed
+
+    def rings(self) -> bool:
+        """Whether a bead that stops should ring for the person at once. With
+        the lead on it first goes to the lead; the person hears of it only if
+        it is passed on."""
+        return not lead.is_on(self.cfg)
 
     def after_classify(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         """Write the suggested tier as a label and a note. A classifier that
@@ -2008,7 +2076,9 @@ class Dispatcher:
                 reason = f"{crashes} sessions in a row failed ({why})"
                 self.park(bead, reason)
                 self.notify(
-                    f"{bead.id}: {reason}; parked for {cfg.project.human}", sound=True, bead=bead.id
+                    f"{bead.id}: {reason}; parked for {cfg.project.human}",
+                    sound=self.rings(),
+                    bead=bead.id,
                 )
             return
         stalled = int(state.get("no_progress", 0)) + 1
@@ -2023,7 +2093,9 @@ class Dispatcher:
                 return
         self.park(bead, f"{stalled} sessions ended without finishing the {job.kind} step ({why})")
         self.notify(
-            f"{bead.id} parked: no progress after {stalled} sessions", sound=True, bead=bead.id
+            f"{bead.id} parked: no progress after {stalled} sessions",
+            sound=self.rings(),
+            bead=bead.id,
         )
 
     def park(self, bead: Bead, reason: str) -> bool:
@@ -2179,7 +2251,7 @@ class Dispatcher:
             job.kind, "Judge did not rule"
         )
         self.park(bead, f"{label}: {why} (session {job.session_id})")
-        self.notify(f"{bead.id} parked: {label.lower()} ({why})", sound=True, bead=bead.id)
+        self.notify(f"{bead.id} parked: {label.lower()} ({why})", sound=self.rings(), bead=bead.id)
 
     # ---- run.json ------------------------------------------------------------------------
     def write_run_state(self, *, stopped: bool = False) -> None:

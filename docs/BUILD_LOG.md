@@ -547,3 +547,18 @@ The user's senior-design project, built in its own folder (`~/projects/smart-bac
 
 **Not shown:** anything on the board. Nothing was flashed. The checklist in the project's `docs/BENCH.md` is the next step, with the user.
 
+## The lead, and a run that can be left alone (2026-11-30)
+
+**Why.** After the backpack run the person and the assistant went over what forge is for. The conclusion: it is a personal tool for large jobs that run while nobody watches, not a product, and what kept it from being that was the stops. About twenty times in one afternoon the run waited for somebody, and each time the answer was in the project already. The person chose to stop work on the browser app, build the answering into forge itself, and run it in a terminal layout.
+
+**What was built** (D90 to D95):
+
+1. **The lead** (`src/forge/lead.py`, `prompts/lead.md`): a session started for each stop, which returns one decision that forge applies. What it may not decide is refused in code. `forge decisions` lists everything, `forge decisions --follow` is a pane.
+2. **`forge lead on|off`**, asked for by the person while it was being built: the lead is a switch that works on a running run, so the same project can be steered by hand or left alone. A bead the person stops by hand is theirs.
+3. **`forge lead check`**: one session reads every waiting bead against the plan and lists what would make an agent stop. This replaces the per-bead check that was proposed: with the lead answering, a question costs one short session, so a second session on every bead would cost more than the stops it prevents.
+4. **Outages are waited out**, found from the real session logs of the backpack run (`terminal_reason: "api_error"`).
+5. **"Nothing left to do"** is said once, also as a macOS notification.
+6. **`forge layout`** builds four panes; the README says how to install forge and work with it.
+
+**What the tests cover** (`tests/test_lead.py`, `tests/test_unattended.py`, with stand-in engines; no test calls a model): a question answered and the work going on to review; an answer in the lead's own words; a product question passed on once and then answered by the person as before; forge's own stops (try again is the lead's, dropping is not); one budget raise and no second; follow-ups fixed and closed with a ruling recorded; the limit per bead; a lead that gives no answer twice; decisions that do not fit; the lead off; the switch during a run; the switch refused to an agent session; a bead stopped by hand left to the person; an over-budget bead reaching the lead; the spec check; what counts as an outage; an outage waited out, recorded, and not counted; an outage that never ends; the two "nothing left" notices, once each, and none while waiting on a limit; the desktop notice carrying its text as an argument.
+

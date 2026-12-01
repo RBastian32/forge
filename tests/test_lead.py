@@ -176,11 +176,68 @@ def test_a_bead_that_keeps_stopping_goes_to_the_person(hl: Harness) -> None:
     hl.project.store.set_bead_state(bead.id, lead={"count": hl.project.cfg.lead.max_per_bead})
     actions.park(hl.project, bead.id, "Again?", role="coder", options=["Yes", "No"])
     assert lead.wanted(hl.project, hl.show(bead.id)) is None
-    (row,) = lead.decisions(hl.project)
+    assert lead.decisions(hl.project) == []  # asking is not deciding: nothing is written yet
+    hl.run()
+    hl.run()
+    assert roles(hl) == []  # no lead session
+    (row,) = lead.decisions(hl.project)  # passed on once, by the run
     assert row["decision"] == "escalate" and "keeps stopping" in row["reason"]
-    assert (
-        lead.wanted(hl.project, hl.show(bead.id)) is None and len(lead.decisions(hl.project)) == 1
+    (note,) = [(t, sound) for t, sound in hl.notes if "waits for you" in t]
+    assert note[1] is True and bead.id in note[0]
+
+
+def test_a_stop_rings_for_the_person_only_when_it_is_theirs(hl: Harness) -> None:
+    # With the lead on, a bead that stops goes to the lead first. A sound for
+    # every stop would call the person to things that are answered a minute later.
+    bead = hl.bead()
+    hl.engines.plan(
+        {"match": {"role": "coder", "n": 1}, "steps": [{"say": "Thinking."}]},
+        {"match": {"role": "coder", "n": 2}, "steps": [{"say": "Still thinking."}]},
+        {"match": {"role": "coder", "n": 3}, "steps": [{"say": "Hm."}]},
+        {"match": {"role": "coder", "n": 4}, "steps": [{"say": "Hm."}]},
+        {"match": {"role": "lead"}, "steps": decide(decision="pick", choice=1)},
+        {"match": {"role": "coder"}, "steps": code()},
+        {"match": {"role": "reviewer"}, "steps": review_with()},
     )
+    hl.run()
+    assert "lead" in roles(hl), hl.log()
+    parked = [(t, sound) for t, sound in hl.notes if "parked" in t]
+    assert parked and not any(sound for _, sound in parked), parked
+    assert hl.show(bead.id).loop == "merge-wait", hl.log()
+
+
+def test_with_the_lead_off_a_stop_rings_at_once(repo: Path, engines: FakeEngines) -> None:
+    h = harness_with(repo, engines, "")
+    h.bead()
+    h.engines.plan({"match": {"role": "coder"}, "steps": [{"say": "Thinking."}]})
+    h.run()
+    parked = [(t, sound) for t, sound in h.notes if "parked" in t]
+    assert parked and all(sound for _, sound in parked), parked
+
+
+def test_a_follow_up_the_person_asked_for_is_theirs(hl: Harness) -> None:
+    # `forge followup` files the same kind of bead as a reviewer does; the lead
+    # must neither start it nor close it.
+    made = hl.project.tracker.create("Tidy the names", description="x", labels=[LABEL_FOLLOW_UP])
+    assert lead.wanted(hl.project, hl.show(made.id)) is not None
+    lead.leave_to_human(hl.project, made.id)  # what `forge followup` does for its bead
+    assert lead.wanted(hl.project, hl.show(made.id)) is None
+    hl.run()
+    assert roles(hl) == [] and hl.show(made.id).status == "open"
+    assert lead.decisions(hl.project) == []
+
+
+def test_telegram_waits_for_the_lead_before_asking_the_person(hl: Harness) -> None:
+    from forge.telegram.notify import Notifier
+
+    sent: list[str] = []
+    notifier = Notifier(hl.project.cfg, env={})
+    notifier._decision = lambda *a, **kw: sent.append("asked") or True  # type: ignore[method-assign]
+    stopped = {"type": "state_changed", "bead": "tst-001", "target": "parked", "reason": "Which?"}
+    assert notifier.report(stopped) is False and sent == []  # the lead looks first
+    assert notifier.report({**stopped, "passed": True}) is True and sent == ["asked"]
+    lead.switch(hl.project, False)
+    assert notifier.report(stopped) is True and sent == ["asked", "asked"]  # lead off: as before
 
 
 def test_a_lead_that_gives_no_decision_twice_leaves_it_to_the_person(hl: Harness) -> None:

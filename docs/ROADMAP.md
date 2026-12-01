@@ -44,9 +44,10 @@ Ideas that came up while building forge and were not part of the brief. None is 
 
 ## From the first real project (the backpack firmware, 2026-11-30)
 
-- **A first answerer for questions about the spec.** Agents stopped to ask eleven times. Four times the asker's own pick was taken as it stood. The other seven needed the spec's author: five were mistakes or contradictions in the spec that a tester caught (a wrong byte count, a threshold that contradicted the reference, a wrong comment), and two needed a better answer than any offered. None was a decision about the product. A session with the planner's context could answer this kind first and pass on only what is a product decision; a plain "take the pick after ten minutes" would have covered four of the eleven.
+- **Done (D90 to D92): a first answerer for questions about the spec.** Built as the lead. Still open: a measurement of how often its answers are the ones the person would have given, and what a lead session really costs.
 - **A spending cap per project.** `[spend] per_day_usd` counts every forge project on the machine, so the first project of the day used up the second one's allowance.
-- **Say when a run is finished.** The run sat idle for forty minutes after its last merge before anyone was told. The app and Telegram should say "everything assigned is merged".
+- **Done (D94): say when a run is finished.**
+- **Done (D93): wait out an outage.** Three sessions that could not reach the API parked a bead; forge now waits and tries again.
 - **Beads that no test can prove go round more often.** The ESP-IDF glue beads (no host test possible) took up to three review rounds, each with a new finding; the tested beads mostly passed in one or two. A reviewer of such a bead might be limited to one round of blocking findings, the rest listed.
 - **The assumed costs do not know the hard tier on a real project.** The two largest beads cost $4 to $5 each (an Opus session of 114 turns), against an assumed $0.35 for a hard coder session.
 - **Restarting the person's own app.** The assistant could not restart a `forge app` the person had started (the permission system refused), so a fix to the app waited for the person. The app could restart itself when its code changes and nothing is being typed.

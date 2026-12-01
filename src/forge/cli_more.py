@@ -204,7 +204,15 @@ def cmd_followup(args: argparse.Namespace) -> Result:
     from forge import cli, review
 
     cli._human_only(args, "followup")
-    return review.follow_up(cli._project(args), args.bead, args.finding)
+    project = cli._project(args)
+    result = review.follow_up(project, args.bead, args.finding)
+    created = str(result.data.get("created") or "") if result.ok else ""
+    if created:
+        # Asked for by the person: the lead neither starts nor closes it.
+        from forge import lead
+
+        lead.leave_to_human(project, created)
+    return result
 
 
 def cmd_prompt(args: argparse.Namespace) -> Result:

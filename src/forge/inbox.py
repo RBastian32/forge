@@ -54,7 +54,7 @@ def _last_changes(project: Project) -> dict[str, str]:
 
 def collect(project: Project) -> list[Item]:
     """Everything that waits for the human, most urgent first."""
-    from forge import findings
+    from forge import findings, questions
 
     tracker, store = project.tracker, project.store
     changed = _last_changes(project)
@@ -86,7 +86,7 @@ def collect(project: Project) -> list[Item]:
         why = _last_line(bead.notes, "Escalated to") or "A question about the spec."
         add("spec-question", bead, why, f'forge decide {bead.id} "<answer>"')
     for bead in by_state("parked"):
-        why = _last_line(bead.notes, "Parked by") or "Parked."
+        why = questions.parked_why(project, bead)
         if "not specified well enough" in why:
             # `forge decide` would start it without the spec check.
             command = f"forge spec {bead.id}  (fix what it lists, then: forge assign {bead.id})"

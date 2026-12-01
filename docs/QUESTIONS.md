@@ -138,3 +138,14 @@ After the measurement (D84), a standard bead whose tests were written first is c
 
 **Assumed:** a quarter less cost per bead is worth coding sessions that take about four times as long (about 70 seconds against 17 per bead here). **The cost:** thin evidence (six beads, none failed). **If not:** `ladder = ""` under `[routing]` in `forge.toml` turns it off; `ladder = "haiku-med"` tries a lower effort, which may be faster.
 
+## 23. The lead decides for you unless you turn it off
+
+A new project has the lead on (D90 to D92): it answers agents' questions and decides follow-ups from what is written in the project, and passes on only what is yours.
+
+**Assumed:** you want the work done while you are away more often than you want to make every call, and a wrong answer from the lead is cheap to catch because the tests and the review still run on the result. **The cost:** one Opus session per stop (assumed $0.20; not yet measured), and a decision you would have made differently may be built before you see it. **If not:** `forge lead off` for now, or `enabled = false` under `[lead]` in `forge.toml` for good. `max_per_bead`, `follow_ups` and `may_raise_budget` narrow what it does; `[routing] lead` chooses its model.
+
+## 24. forge puts notifications on your Mac's screen
+
+`forge run` shows a macOS notification, with a sound, when a bead waits for you and when it has nothing left to do (D94).
+
+**Assumed:** you run forge in a terminal you are not looking at. **If not:** `desktop = false` under `[notices]`.

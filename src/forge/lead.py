@@ -102,7 +102,7 @@ def stop_of(project: Project, bead: Bead) -> Stop | None:
 
     state = state_of(bead)
     if state == "parked":
-        why = _last_line(bead.notes, "Parked by") or "Parked."
+        why = questions.parked_why(project, bead)
         found = questions.for_bead(project, bead, "parked", why)
         kind = "stopped" if found["by_forge"] else "question"
         return Stop(kind, why, found["options"], found["pick"], found["because"])
@@ -120,28 +120,50 @@ def stop_of(project: Project, bead: Bead) -> Stop | None:
     return None
 
 
-def wanted(project: Project, bead: Bead) -> Stop | None:
-    """The stop the lead should look at now, or None (nothing waits, the lead is
-    off, it already passed this stop on, or the bead has had its share)."""
+def must_pass(project: Project, bead: Bead, stop: Stop) -> str:
+    """Why this stop goes to the person whatever a model says ("" when the lead
+    may decide it). These are checked before a lead session is started and
+    again before its decision is applied."""
+    cfg = project.cfg
+    low = stop.why.lower()
+    if bead.is_epic:
+        return "an epic and its plan are yours to steer"
+    if stop.kind == "stopped" and "possible secret" in low:
+        return "a possible secret in the change is yours to look at"
+    if stop.kind == "stopped" and not stop.options:
+        # forge stopped it for a reason that `forge decide` is not the remedy
+        # for (a spec that fails its check, a plan that was not made).
+        return "forge stopped this bead and no answer is on offer: " + stop.why[:160]
+    count = int((project.store.bead_state(bead.id).get("lead") or {}).get("count") or 0)
+    if count >= cfg.lead.max_per_bead:
+        return (
+            f"{cfg.agents.lead} has already decided {count} times on this bead; "
+            "a bead that keeps stopping needs a person."
+        )
+    return ""
+
+
+def triage(project: Project, bead: Bead) -> tuple[Stop | None, str]:
+    """What to do about ``bead`` now. ``(None, "")``: nothing for the lead (it is
+    off, nothing waits, or this stop was already passed on). ``(stop, "")``: a
+    lead session should decide it. ``(stop, why)``: it goes to the person
+    without a session. Reads only; nothing is written here."""
     cfg = project.cfg
     if not is_on(cfg):
-        return None
+        return None, ""
     stop = stop_of(project, bead)
     if stop is None or (stop.kind == "follow-up" and not cfg.lead.follow_ups):
-        return None
+        return None, ""
     saved = project.store.bead_state(bead.id).get("lead") or {}
     if saved.get("passed") == stop.key():
-        return None
-    if int(saved.get("count") or 0) >= cfg.lead.max_per_bead:
-        escalate(
-            project,
-            bead,
-            stop,
-            f"{cfg.agents.lead} has already decided {saved.get('count')} times on this bead; "
-            "a bead that keeps stopping needs a person.",
-        )
-        return None
-    return stop
+        return None, ""
+    return stop, must_pass(project, bead, stop)
+
+
+def wanted(project: Project, bead: Bead) -> Stop | None:
+    """The stop a lead session should decide now, or None."""
+    stop, why = triage(project, bead)
+    return stop if stop is not None and not why else None
 
 
 def _log(project: Project, bead: Bead, stop: Stop, decision: str, text: str, reason: str) -> None:
@@ -204,6 +226,9 @@ def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str
     decision = str(data.get("decision") or "")
     text = " ".join(str(data.get("text") or "").split())
     reason = " ".join(str(data.get("reason") or "").split())
+    refused = must_pass(project, bead, stop)
+    if refused:
+        return escalate(project, bead, stop, refused)
     if decision == "escalate" or decision not in DECISIONS:
         return escalate(project, bead, stop, reason or "the lead gave no usable decision")
 
@@ -221,7 +246,9 @@ def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str
 
     if decision == "pick":
         choice = data.get("choice")
-        if not isinstance(choice, int) or not 1 <= choice <= len(stop.options):
+        if isinstance(choice, bool) or not isinstance(choice, int):
+            return escalate(project, bead, stop, "the lead's pick is not a number")
+        if not 1 <= choice <= len(stop.options):
             return escalate(project, bead, stop, "the lead picked an answer that is not offered")
         picked = stop.options[choice - 1]
         if picked.get("outcome") == "drop":
@@ -399,7 +426,11 @@ def check_specs(project: Project) -> tuple[list[dict[str, Any]], int, float | No
     if not isinstance(found, list):
         raise RuntimeError("the lead session gave no usable answer")
     known = {bead.id for bead in waiting}
-    problems = [p for p in found if isinstance(p, dict) and p.get("bead") in known]
+    problems = [
+        p
+        for p in found
+        if isinstance(p, dict) and isinstance(p.get("bead"), str) and p["bead"] in known
+    ]
     return problems, len(waiting), cost
 
 
@@ -488,6 +519,12 @@ def register(add: Any) -> None:
         try:
             while True:
                 rows = decisions(project)
+                if args.bead:
+                    rows = [r for r in rows if r.get("bead") == args.bead]
+                if not seen and args.last:
+                    seen = max(0, len(rows) - args.last)
+                    print(render(rows[seen:], human), flush=True) if rows[seen:] else None
+                    seen = len(rows)
                 if len(rows) > seen:
                     print(render(rows[seen:], human), flush=True)
                     seen = len(rows)
