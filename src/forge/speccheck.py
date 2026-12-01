@@ -47,6 +47,10 @@ class SpecReport:
     warnings: list[str] = field(default_factory=list)
 
 
+def count_criteria(acceptance: str) -> int:
+    return len(_NUMBERED.findall(acceptance or ""))
+
+
 def look_items(acceptance: str) -> list[str]:
     """The criteria marked for the person, as "<number>. <what to look at>"."""
     return [

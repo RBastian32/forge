@@ -228,7 +228,7 @@ def cmd_prompt(args: argparse.Namespace) -> Result:
     return Result(True, text.rstrip(), data={"prompt": text, "bytes": len(text.encode())})
 
 
-PLAN_ACTIONS = ("show", "approve", "reject", "submit")
+PLAN_ACTIONS = ("show", "approve", "reject", "submit", "apply")
 
 
 def cmd_plan(args: argparse.Namespace) -> Result:
@@ -250,6 +250,13 @@ def cmd_plan(args: argparse.Namespace) -> Result:
         except (OSError, ValueError) as exc:
             return Result.fail(f"Cannot read the plan: {exc}", 2)
         return planner.submit(project, args.bead or ctx.bead, data, session=ctx.session)
+    if action == "apply":
+        from forge import planfile
+
+        cli._human_only(args, "plan apply")
+        if not args.second:
+            raise cli.UsageError("forge plan apply <file> [--dry-run] [--assign]")
+        return planfile.apply(project, Path(args.second), dry_run=args.dry_run, assign=args.assign)
     if not args.second:
         raise cli.UsageError(f"forge plan {action} <epic>")
     if action == "show":
@@ -338,14 +345,17 @@ def register(add: Any) -> None:
     p = add(
         "plan",
         cmd_plan,
-        "Plan an epic: `forge plan <epic>`, then `forge plan show|approve|reject <epic>`.",
+        "Plan an epic: `forge plan <epic>`, then `forge plan show|approve|reject <epic>`. "
+        "Create the tasks of a spec from a file: `forge plan apply <file>`.",
     )
     p.add_argument(
-        "first", metavar="epic-or-action", help="an epic id, or show/approve/reject/submit"
+        "first", metavar="epic-or-action", help="an epic id, or show/approve/reject/submit/apply"
     )
     p.add_argument("second", nargs="?", metavar="epic-or-file")
     p.add_argument("text", nargs="?", help="reject: what to change")
     p.add_argument("--bead")
+    p.add_argument("--dry-run", action="store_true", help="apply: say what would be created")
+    p.add_argument("--assign", action="store_true", help="apply: hand the new tasks to the coder")
 
     p = add(
         "precedents",

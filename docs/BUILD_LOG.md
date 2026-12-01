@@ -654,3 +654,14 @@ It also measured, on the real project, a board refresh of up to 25 seconds again
 
 **Not shown:** anything on the board or on a phone. The Bluetooth digest found no promise from Apple or Google that a phone connects, or comes back, to a paired device like this without an app; that is the first thing for the bench.
 
+## From an idea to a spec, and three leaks from the first lead-steered run (2026-12-01)
+
+Planned from two sources: the saved records of the backpack project, and a reading of how five other tools do the step from an idea to tasks (their own repositories and documents).
+
+- **The "tests failed first" proof** (D96). The cause was confirmed from the records before anything was changed: 39 of 39 saved errors were the same refused `git worktree add`. The base checkout is now a shared clone. A test makes the project's `.git` read-only and still gets "proved".
+- **`LOOK:` criteria and the lead's `look`** (D97): `speccheck.look_items`, `by_eye` and warnings in `SpecReport`; one sentence each in the tester's, reviewer's and coder's instructions; the merged group of `forge inbox`; `LEAD_SCHEMA`, `lead.md`, the decisions view, the board and the closing notice; one more thing `forge lead check` reports.
+- **`forge plan apply <file>`** (`planfile.py`) and the **forge-spec** skill (D98).
+- **Found and not changed:** a budget raise restarts the count of review rounds (in the roadmap).
+
+**Not verified yet.** Whether the proof now runs inside a real session's sandbox (the test stands in for the sandbox with a read-only `.git`), and whether the skill leads to a run without questions: both need a real run.
+

@@ -11,7 +11,7 @@ If the person asks "what is this?" or seems unsure, explain forge in about five 
 
 Then offer the human's jobs as questions:
 
-1. "Shall we refine the next bead?"
+1. "Do you have a new idea?" (the forge-spec skill: a one-page spec, then checked tasks) or "Shall we refine the next bead?"
 2. "Shall I check what is running?" (`forge status`)
 3. "Is anything waiting for you?" Escalated or parked beads: `forge decide`. Plans: `forge plan show`, `forge plan approve`. Merged work: `forge findings list`, `forge done`.
 

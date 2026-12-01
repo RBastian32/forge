@@ -10,7 +10,7 @@ import pytest
 
 from forge import cli, skillcli
 
-SKILLS = ("forge-init", "forge-layout", "forge-refine", "forge-status")
+SKILLS = ("forge-init", "forge-layout", "forge-refine", "forge-spec", "forge-status")
 
 
 def skill_text(name: str) -> str:
@@ -57,6 +57,32 @@ def test_the_refine_skill_asks_for_what_review_needs_and_never_implements() -> N
         assert needle in text, needle
 
 
+def test_the_spec_skill_goes_from_an_idea_to_checked_tasks_and_never_implements() -> None:
+    text = skill_text("forge-spec")
+    for needle in (
+        "at most 5 questions",  # the limit that keeps the step short
+        "one at a time",
+        "recommended",
+        "docs/spec/",
+        "Not included",
+        "Supported",
+        "Defaults taken",
+        "LOOK:",
+        "docs/reference/",  # outside facts: forge's agents have no web access
+        "one page",
+        "forge plan apply",
+        "--dry-run",
+        "forge lead check",
+        "forge assign",
+        "forge-refine",  # a single task goes there, with no spec file
+        "You do not implement",
+        "forge run",
+    ):
+        assert needle in text, needle
+    # the person starts a run; this skill never does
+    assert "never start `forge run`" in " ".join(text.split())
+
+
 def test_the_layout_skill_says_what_it_builds_and_how_to_build_it_again() -> None:
     text = skill_text("forge-layout")
     for needle in (
@@ -96,7 +122,12 @@ def test_a_folder_of_the_same_name_is_never_replaced_or_removed(tmp_path: Path) 
     assert (target / "forge-refine").is_symlink()  # the others were still installed
     assert skillcli.status(target).data["skills"]["forge-init"] == "another skill has this name"
     removed = skillcli.uninstall(target)
-    assert sorted(removed.data["removed"]) == ["forge-layout", "forge-refine", "forge-status"]
+    assert sorted(removed.data["removed"]) == [
+        "forge-layout",
+        "forge-refine",
+        "forge-spec",
+        "forge-status",
+    ]
     assert removed.data["kept"] == ["forge-init"] and mine.is_dir()
 
 

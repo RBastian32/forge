@@ -76,6 +76,16 @@ The lead decides from what is written. Put the plan, the reference facts and the
 
 ## Give it work
 
+**From an idea.** In Claude Code, describe what you want ("I want a page that shows steps and distance"). The forge-spec skill asks you at most five questions, writes a one-page spec to `docs/spec/`, writes the tasks to a file, and creates and checks them:
+
+```sh
+forge plan apply .forge/plan/activity.json --dry-run   # what it would create; a mistake creates nothing
+forge plan apply .forge/plan/activity.json             # creates the beads, in order
+forge lead check                                       # reads them against your plan
+```
+
+**By hand**, one bead at a time:
+
 1. Write a bead.
 
    ```sh
@@ -87,6 +97,8 @@ The lead decides from what is written. Put the plan, the reference facts and the
    ```
 
    Number the criteria and say what is supported. A tester writes tests from exactly this text.
+
+   Some things only you can judge: how a page reads, anything on real hardware. Start such a criterion with `LOOK:` (`4. LOOK: the greeting reads friendly`). No test is written for it, a review cannot block on it, and `forge inbox` lists it for you after the merge. `forge spec` warns when a criterion reads like a judgment by eye and is not marked.
 
 2. Give it a difficulty, check it, and assign it. The id is printed by `bd create`.
 
@@ -104,7 +116,7 @@ The lead decides from what is written. Put the plan, the reference facts and the
    forge lead check
    ```
 
-In Claude Code, `forge skill install` adds four skills: forge-init (set a project up), forge-refine (write and refine beads with you in conversation), forge-status (what is running and what waits for you) and forge-layout (set up or restore the Herdr windows).
+In Claude Code, `forge skill install` adds five skills: forge-init (set a project up), forge-spec (from an idea to a spec and checked tasks), forge-refine (write and refine one bead with you in conversation), forge-status (what is running and what waits for you) and forge-layout (set up or restore the Herdr windows).
 
 ## Run it
 
@@ -151,7 +163,7 @@ What the lead does when it is on:
 - restarts a bead that stopped for a passing reason, and allows a bead more money once;
 - passes on to you what is not its call: a choice about the product, anything that acts on real hardware or the outside world, a possible secret in the code, dropping work you planned, an epic and its plan, or a bead that keeps stopping.
 
-Some of that is enforced by forge itself, whatever the model says: it cannot drop a bead, raise a bead's budget twice, decide on a possible secret or an epic, or decide more than four times on one bead. The rest (what counts as a product choice) is the lead's judgment, so read `forge decisions` after a long run.
+Some of that is enforced by forge itself, whatever the model says: it cannot drop a bead, raise a bead's budget twice, decide on a possible secret or an epic, or decide more than four times on one bead. The rest (what counts as a product choice) is the lead's judgment, so read `forge decisions` after a long run. When the lead decides something that changes what you see and no test checks it (a layout, a wording), it marks the decision "Look at this"; the closing notice counts these.
 
 The switch keeps honest agents out, not hostile ones: an agent's session is refused `forge lead on|off` and `forge decide`, but the check rests on the session's environment, as it does for every command that is yours.
 
