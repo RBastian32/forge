@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from forge.api import Project, Result
@@ -25,12 +25,57 @@ _SCOPE_WORDS = (
     "not required",
 )
 TIERS = ("trivial", "standard", "hard")
+# A criterion that starts with this is the person's to check by eye after the
+# merge: the tester writes no test for it and a review cannot block on it.
+LOOK = "LOOK:"
+_NUMBERED = re.compile(r"^\s*(\d+)[.)]\s+(.*\S)\s*$", re.MULTILINE)
+_MARK = re.compile(r"^look:\s*", re.IGNORECASE)
+# Words that nearly always mean a judgment no test can make. Deliberately few:
+# `forge lead check` reads the criteria with a model and finds the rest.
+_BY_EYE = re.compile(
+    r"\b(looks?|readable|legible|neat|tidy|visually|by eye|feels?|easy to read|pleasant|"
+    r"intuitive|user-friendly)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
 class SpecReport:
     ok: bool
     problems: list[str]
+    # Worth putting right, but never a reason to refuse an assignment.
+    warnings: list[str] = field(default_factory=list)
+
+
+def look_items(acceptance: str) -> list[str]:
+    """The criteria marked for the person, as "<number>. <what to look at>"."""
+    return [
+        f"{number}. {_MARK.sub('', text)}"
+        for number, text in _NUMBERED.findall(acceptance or "")
+        if _MARK.match(text)
+    ]
+
+
+def by_eye(acceptance: str) -> list[str]:
+    """A warning for each unmarked criterion that reads like a judgment by eye,
+    and one when every criterion is marked."""
+    found = _NUMBERED.findall(acceptance or "")
+    warnings = []
+    for number, text in found:
+        word = None if _MARK.match(text) else _BY_EYE.search(text)
+        if word:
+            warnings.append(
+                f'Criterion {number} reads like a judgment by eye ("{word.group(0)}"), which no '
+                "test can decide. Make it measurable (a size, a count, a comparison a test can "
+                f"make), or start it with `{LOOK}` and it is listed for you to check after the "
+                "merge."
+            )
+    if found and all(_MARK.match(text) for _, text in found):
+        warnings.append(
+            f"Every criterion is marked `{LOOK}`, so no test will check this bead. Add at least "
+            "one criterion a test can decide."
+        )
+    return warnings
 
 
 def has_criteria(bead: Bead) -> bool:
@@ -66,7 +111,8 @@ def check(bead: Bead, *, require_tier: bool = True) -> SpecReport:
                 'review. For example: "Supported: files up to 10 MB; larger files do not '
                 'need to work."'
             )
-    return SpecReport(not problems, problems)
+    warnings = [] if bead.is_epic else by_eye(bead.acceptance)
+    return SpecReport(not problems, problems, warnings)
 
 
 def assign(project: Project, bead_id: str, *, to: str = "coder", force: bool = False) -> Result:
@@ -113,8 +159,17 @@ def assign(project: Project, bead_id: str, *, to: str = "coder", force: bool = F
     message = f"Assigned {bead_id} to {name}."
     if report.problems and mode == "warn":
         message += f"\nSpec warnings:\n{listing}"
+    if report.warnings:
+        message += "\nFor you to check:\n" + "\n".join(f"  - {w}" for w in report.warnings)
     return Result(
-        True, message, data={"bead": bead_id, "assignee": name, "problems": report.problems}
+        True,
+        message,
+        data={
+            "bead": bead_id,
+            "assignee": name,
+            "problems": report.problems,
+            "warnings": report.warnings,
+        },
     )
 
 
@@ -130,10 +185,16 @@ def cmd_spec(args: Any) -> Result:
 
     project = cli._project(args)
     report = check(project.tracker.show(args.bead))
+    noted = "\n".join(f"- {w}" for w in report.warnings)
     if report.ok:
-        return Result(True, f"{args.bead} has a complete spec.", data={"problems": []})
+        text = f"{args.bead} has a complete spec."
+        if noted:
+            text += f"\nFor you to check:\n{noted}"
+        return Result(True, text, data={"problems": [], "warnings": report.warnings})
     text = "\n".join(f"- {p}" for p in report.problems)
-    return Result.fail(text, 1, problems=report.problems)
+    if noted:
+        text += f"\nAlso:\n{noted}"
+    return Result.fail(text, 1, problems=report.problems, warnings=report.warnings)
 
 
 def register(add: Any) -> None:

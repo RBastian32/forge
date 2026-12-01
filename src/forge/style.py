@@ -61,6 +61,8 @@ def _body(line: str) -> str:
     stripped = line.strip()
     if stripped.startswith("Nothing"):
         return _c(GREY, line)
+    if stripped.startswith("Look at this:"):
+        return _c(YELLOW, line)
     if quote:
         start = text.index("“")
         return text[:start] + _c(ITALIC + CYAN, text[start:])
@@ -207,7 +209,7 @@ def paint_decisions(lines: list[str], width: int) -> list[str]:
         text = raw.strip()
         if not text:
             yours = False
-        elif text.startswith("Passed to you:") or yours:
+        elif text.startswith(("Passed to you:", "Look at this:")) or yours:
             yours = True
             line = line.replace(text, _c(YELLOW, text))
         elif re.match(r"^\d\d:\d\d  ", text):

@@ -54,6 +54,12 @@ LEAD_SCHEMA: dict[str, Any] = {
             "description": "for answer: the instruction to the agent; for close: why",
         },
         "reason": {"type": "string", "description": "one or two sentences: why this decision"},
+        "look": {
+            "type": "string",
+            "description": "one sentence: what the person should look at afterwards, when the "
+            "decision changes what they see or how the product behaves and no test checks it; "
+            "leave it out otherwise",
+        },
     },
 }
 
@@ -174,8 +180,16 @@ def wanted(project: Project, bead: Bead) -> Stop | None:
     return stop if stop is not None and not why else None
 
 
-def _log(project: Project, bead: Bead, stop: Stop, decision: str, text: str, reason: str) -> None:
-    row = {
+def _log(
+    project: Project,
+    bead: Bead,
+    stop: Stop,
+    decision: str,
+    text: str,
+    reason: str,
+    look: str = "",
+) -> None:
+    row: dict[str, Any] = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "bead": bead.id,
         "title": bead.title,
@@ -185,9 +199,17 @@ def _log(project: Project, bead: Bead, stop: Stop, decision: str, text: str, rea
         "text": text,
         "reason": reason,
     }
+    if look:
+        row["look"] = look  # what the person should look at: no test checks this decision
     append_jsonl(project.cfg.state_dir / "lead.jsonl", row)
     project.store.event(
-        "lead", bead=bead.id, kind=stop.kind, decision=decision, text=text or None, reason=reason
+        "lead",
+        bead=bead.id,
+        kind=stop.kind,
+        decision=decision,
+        text=text or None,
+        reason=reason,
+        look=look or None,
     )
 
 
@@ -241,6 +263,8 @@ def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str
     decision = str(data.get("decision") or "")
     text = " ".join(str(data.get("text") or "").split())
     reason = " ".join(str(data.get("reason") or "").split())
+    said = data.get("look")
+    look = " ".join(said.split()) if isinstance(said, str) else ""
     refused = must_pass(project, bead, stop)
     if refused:
         return escalate(project, bead, stop, refused)
@@ -255,7 +279,7 @@ def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str
         )
         if not out.ok:
             return escalate(project, bead, stop, out.message)
-        _log(project, bead, stop, decision, text, reason)
+        _log(project, bead, stop, decision, text, reason, look)
         _count(project, bead)
         return f"follow-up: {decision} ({reason})"
 
@@ -274,7 +298,7 @@ def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str
                 return escalate(project, bead, stop, "more money for this bead a second time")
             out = questions.answer(project, bead.id, choice, via=via)
             if out.ok:
-                _log(project, bead, stop, "pick", str(picked.get("label")), reason)
+                _log(project, bead, stop, "pick", str(picked.get("label")), reason, look)
                 _count(project, bead, raised=True)
                 return f"picked: {picked.get('label')}"
             return escalate(project, bead, stop, out.message)
@@ -292,7 +316,7 @@ def apply(project: Project, bead: Bead, stop: Stop, data: dict[str, Any]) -> str
         return escalate(project, bead, stop, f"'{decision}' is not a decision on a stopped bead")
     if not out.ok:
         return escalate(project, bead, stop, out.message)
-    _log(project, bead, stop, decision, shown, reason)
+    _log(project, bead, stop, decision, shown, reason, look)
     _count(project, bead)
     return f"{decision}: {shown[:120]}"
 
@@ -360,6 +384,8 @@ def render(rows: list[dict[str, Any]], human: str) -> str:
             what = r.get("text") or ""
             lines.append(f"    decided: {r.get('decision')}" + (f": {what}" if what else ""))
             lines.append(f"    why:     {r.get('reason')}")
+            if r.get("look"):
+                lines.append(f"    look at: {r.get('look')}")
     return "\n".join(lines)
 
 
@@ -409,9 +435,11 @@ def render_decisions(
             "Turn it on with: forge lead on"
         )
         return board.fit([*head, *board.wrap(said, width - 2, " ")], width)
-    head.extend(
-        board.wrap(f"{len(rows) - passed} decided · {passed} passed to you", width - 2, " ")
-    )
+    marked = sum(1 for r in rows if r.get("look") and r.get("decision") != "escalate")
+    counts = f"{len(rows) - passed} decided · {passed} passed to you"
+    if marked:
+        counts += f" · {marked} to look at"
+    head.extend(board.wrap(counts, width - 2, " "))
     if not on:
         head.extend(board.wrap(f"{lead_name} is off now: questions come to you.", width - 2, " "))
 
@@ -437,6 +465,8 @@ def render_decisions(
         out.extend(some(f"{lead_name} {verb}" + (f": {what}" if what else "."), most))
         if row.get("reason"):
             out.extend(some(f"Why: {row.get('reason')}", most))
+        if row.get("look"):
+            out.extend(some(f"Look at this: {row.get('look')}", most))
         return out
 
     foot = board.wrap(
@@ -510,7 +540,10 @@ report only what would make a careful tester stop and ask, or build the wrong th
 - arithmetic that does not add up;
 - two acceptance criteria that cannot both hold;
 - a criterion whose scope is unclear ("each example", "all cases") where the readings differ;
-- something the bead needs that no bead or file provides.
+- something the bead needs that no bead or file provides;
+- a criterion that no automated test can decide (how something looks or feels, what only real \
+hardware shows) and that does not start with `LOOK:`. Give a wording a test can decide, or say \
+that it should start with `LOOK:`, which leaves it to the person to check after the merge.
 
 Do not report style, missing nice-to-haves, or things a competent engineer would settle without \
 asking. For each problem give the bead, what is wrong (with where you found the contradicting \

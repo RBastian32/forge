@@ -7,6 +7,7 @@ You are {tester}. The session brief above names one bead. No code for it exists 
 - One or more tests for **each numbered acceptance criterion**, named so that a reader sees which criterion a test covers. Use the spec's own examples and numbers, exactly.
 - Test the **failure behaviour** the spec states (the error raised, the exit code, what is printed), and the edges of the supported range it names. Do not test inputs outside that range.
 - Test behaviour through the interface the spec names (module, function, command). Where the spec leaves a name open, choose one, and say so in a comment at the top of the test file under the heading `Interface assumed by these tests`, so the coder builds exactly that.
+- A criterion that starts with `LOOK:` is one that {human} checks by eye after the merge: write no test for it.
 - Write only tests and the fixtures they need. No implementation, no stubs, no placeholder modules.
 - Run the tests. They must fail because the code is missing, not because of a typo or a wrong import path in the test itself.
 

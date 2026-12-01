@@ -54,7 +54,7 @@ def _last_changes(project: Project) -> dict[str, str]:
 
 def collect(project: Project, open_beads: list[Bead] | None = None) -> list[Item]:
     """Everything that waits for the human, most urgent first."""
-    from forge import findings, questions
+    from forge import findings, questions, speccheck
 
     tracker, store = project.tracker, project.store
     changed = _last_changes(project)
@@ -109,12 +109,16 @@ def collect(project: Project, open_beads: list[Bead] | None = None) -> list[Item
             if waiting
             else "Merged. No findings wait."
         )
+        look = speccheck.look_items(bead.acceptance)
+        if look:
+            why += " Look at: " + "; ".join(look)
         add(
             "merged",
             bead,
             why,
             f"forge findings list {bead.id}; forge done {bead.id}",
             findings=len(waiting),
+            look=look,
         )
     for bead in open_beads:
         if (

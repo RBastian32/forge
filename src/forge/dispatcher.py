@@ -466,7 +466,8 @@ class Dispatcher:
         name = self.cfg.project.name
         # If bd is busy just now this raises, and the next pass tries again:
         # the notice is only counted as given once it was.
-        needs = [i for i in inbox.collect(self.project) if i.kind != "merged"]
+        waiting = inbox.collect(self.project)
+        needs = [i for i in waiting if i.kind != "merged"]
         if not needs:
             rest = [b for b in beads if not b.is_epic]
             text = (
@@ -475,6 +476,7 @@ class Dispatcher:
                 else f"forge has nothing more to start in {name}: {len(rest)} bead(s) are open "
                 "but not assigned or not ready (`forge status`)."
             )
+            text += self._to_look_at(waiting)
         else:
             ids = ", ".join(dict.fromkeys(i.bead for i in needs[:6]))
             more = f" and {len(needs) - 6} more" if len(needs) > 6 else ""
@@ -485,6 +487,28 @@ class Dispatcher:
         self._worked = self._idle_seen = False
         self.log(f"idle     {text}")
         self.notify(text, sound=True)
+
+    def _to_look_at(self, waiting: list[Any]) -> str:
+        """What no test checked in this run, for the closing notice: merged
+        work with a criterion marked for the person, and decisions the lead
+        marked. Empty when there is neither."""
+        from forge import lead
+        from forge.watch import parse_ts
+
+        parts = []
+        merged = sum(1 for i in waiting if i.kind == "merged" and i.extra.get("look"))
+        if merged:
+            parts.append(f"{merged} merged task(s) with something only you can check (forge inbox)")
+        marked = sum(
+            1
+            for row in lead.decisions(self.project)
+            if row.get("look")
+            and row.get("decision") != "escalate"
+            and (parse_ts(row.get("ts")) or 0.0) >= self.started_at
+        )
+        if marked:
+            parts.append(f"{marked} decision(s) of the lead (forge decisions)")
+        return f" To look at: {', '.join(parts)}." if parts else ""
 
     def held_back(self) -> bool:
         """True when no new session may start now: `forge pause`, `forge drain`,

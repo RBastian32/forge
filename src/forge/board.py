@@ -618,6 +618,9 @@ def _board(
             name = title_of(str(row.get("title") or "")) or str(row.get("bead"))
             out.append(f"   {clock(row.get('ts'))}  {clip(name, inner - 22)}  ({row.get('bead')})")
             out.extend(wrap(what, inner - 4, "       ")[: limits["decided_lines"]])
+            if row.get("look") and not passed:
+                marked = f"Look at this: {row.get('look')}"
+                out.extend(wrap(marked, inner - 4, "       ")[: limits["decided_lines"]])
 
     if limits["usage"]:
         head("USAGE OF YOUR SUBSCRIPTIONS")
