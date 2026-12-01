@@ -48,14 +48,19 @@ class SpecReport:
 
 
 def criteria(acceptance: str) -> list[tuple[str, str]]:
-    """Each numbered criterion as (number, text). A criterion runs until the
-    next numbered line, so one written over several lines is kept whole."""
+    """Each numbered criterion as (number, text). A criterion written over
+    several lines is kept whole: it runs until the next numbered line or the
+    next empty line, so a paragraph after the list is not part of it."""
     found: list[tuple[str, list[str]]] = []
+    inside = False
     for line in (acceptance or "").splitlines():
         start = _START.match(line)
         if start:
             found.append((start.group(1), [start.group(2).strip()]))
-        elif found and line.strip():
+            inside = True
+        elif not line.strip():
+            inside = False
+        elif inside:
             found[-1][1].append(line.strip())
     return [(number, " ".join(part for part in parts if part)) for number, parts in found]
 
@@ -64,30 +69,51 @@ def count_criteria(acceptance: str) -> int:
     return len(criteria(acceptance))
 
 
-_CITED = re.compile(
-    r"\b(?:acceptance(?:\s+criteri(?:on|a))?|criteri(?:on|a)|ac)\s*#?\s*(\d+)", re.I
+# "AC 2", "acceptance criterion (2)", "criteria 1 and 2", "criterion no. 2", "AC-1 to 3".
+_CITE = re.compile(
+    r"\b(?:acceptance(?:\s+criteri(?:on|a))?|criteri(?:on|a)|ac)\b[\s,:#()\-]*"
+    r"(?:(?:no\.?|number|item|items)[\s#(]*)?"
+    r"(\d+(?:\s*(?:,|&|and|-|–|to|through)\s*\d+)*)",
+    re.IGNORECASE,
 )
+_RANGE = re.compile(r"(\d+)\s*(?:-|–|to|through)\s*(\d+)")
+
+
+def _cited(text: str) -> set[str]:
+    """The numbers of the criteria a text names, ranges spelled out."""
+    numbers: set[str] = set()
+    for listed in _CITE.findall(text):
+        for low, high in _RANGE.findall(listed):
+            if int(low) <= int(high) <= int(low) + 50:
+                numbers.update(str(n) for n in range(int(low), int(high) + 1))
+        numbers.update(re.findall(r"\d+", listed))
+    return numbers
+
+
+def _bare(text: str) -> str:
+    """A sentence without the mark, quotes and the full stop, for comparing."""
+    text = " ".join(text.lower().split()).strip(" \"'`“”‘’")
+    return _MARK.sub("", text).strip(" .\"'`“”‘’")
 
 
 def cites_look(spec: str, acceptance: str) -> bool:
-    """True when ``spec``, the criterion a review finding says is broken, is one
-    marked for the person. Such a finding cannot block."""
-    marked = {
-        number: " ".join(_MARK.sub("", text).lower().split())
-        for number, text in criteria(acceptance)
-        if _MARK.match(text)
-    }
+    """True when ``spec``, the criterion a review finding says is broken, is
+    one marked for the person, and nothing else. Such a finding cannot block.
+
+    This errs on one side only. A finding that also names a criterion a test
+    can decide, or whose text merely resembles a marked one, stays a blocking
+    finding: wrongly keeping a real defect from blocking would let it merge,
+    while a marked criterion that still reaches the judge is ruled on by a
+    judge who was told it cannot block."""
+    found = criteria(acceptance)
+    marked = {number for number, text in found if _MARK.match(text)}
     if not marked:
         return False
-    said = " ".join((spec or "").lower().split())
-    cited = set(_CITED.findall(said))
+    cited = _cited(spec or "")
     if cited:
-        return cited <= set(marked)  # every criterion it names is the person's
-    if "look:" in said:
-        return True
-    return any(
-        text and (text in said or (len(said) > 15 and said in text)) for text in marked.values()
-    )
+        return cited <= marked
+    said = _bare(spec or "")
+    return bool(said) and any(said == _bare(text) for number, text in found if number in marked)
 
 
 def look_items(acceptance: str) -> list[str]:

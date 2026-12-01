@@ -31,6 +31,7 @@ list of criteria is numbered, unless every item is numbered already.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,12 @@ _NUMBER = re.compile(r"^\s*\d+[.)]\s+")
 # On each bead: which plan it came from, and which of its tasks it is.
 META_PLAN = "forge.plan"
 META_KEY = "forge.plan_key"
+TOP_FIELDS = frozenset({"name", "spec", "tasks"})
+TASK_FIELDS = frozenset(
+    {"key", "title", "description", "design", "acceptance", "tier", "depends_on"}
+)
+# Every status a bead can have: a task that was deferred or blocked exists too.
+EVERY_STATUS = ("open", "in_progress", "blocked", "deferred", "closed")
 
 
 def _text(value: Any, *, numbered: bool = False) -> str:
@@ -67,20 +74,35 @@ def _text(value: Any, *, numbered: bool = False) -> str:
 def read(path: Path) -> tuple[list[dict[str, Any]], str, str] | str:
     """The file's tasks in a tidy form, the spec file it names and the plan's
     name; or what is wrong with the file."""
-    from forge.engines.base import extract_json
-
     try:
-        data = extract_json(path.read_text())
+        text = path.read_text()
     except OSError as exc:
         return f"{path} cannot be read: {exc.strerror or exc}"
     except ValueError:  # not text in UTF-8
         return f"{path.name} cannot be read as text (it must be UTF-8)."
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return f"{path.name} is not valid JSON: line {exc.lineno}, column {exc.colno}: {exc.msg}."
     if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
         return f'{path.name} is not a plan: expected a JSON object with a list "tasks".'
+    unknown = sorted(set(data) - TOP_FIELDS)
+    if unknown:
+        return (
+            f"{path.name}: unknown field(s) {', '.join(unknown)}. "
+            f"Known: {', '.join(sorted(TOP_FIELDS))}."
+        )
     tasks = []
     for index, item in enumerate(data["tasks"]):
         if not isinstance(item, dict):
             return f"{path.name}: tasks[{index}] is not an object."
+        unknown = sorted(set(item) - TASK_FIELDS)
+        if unknown:
+            # A misspelt "depends_on" would otherwise create a task with nothing to wait for.
+            return (
+                f"{path.name}: tasks[{index}] ({item.get('key') or 'no key'}) has unknown "
+                f"field(s) {', '.join(unknown)}. Known: {', '.join(sorted(TASK_FIELDS))}."
+            )
         depends = item.get("depends_on") or []
         if not isinstance(depends, list):
             return f"{path.name}: tasks[{index}].depends_on is not a list of keys."
@@ -180,9 +202,9 @@ def _as_bead(task: dict[str, Any]) -> Bead:
 
 
 def _existing(project: Project, name: str) -> dict[str, Bead]:
-    """The tasks of this plan that exist already, open or closed, by key."""
+    """The tasks of this plan that exist already, in whatever status, by key."""
     found: dict[str, Bead] = {}
-    for bead in project.tracker.list(statuses=(*OPEN_STATUSES, "closed")):
+    for bead in project.tracker.list(statuses=EVERY_STATUS):
         if bead.metadata.get(META_PLAN) == name and bead.metadata.get(META_KEY):
             found.setdefault(bead.metadata[META_KEY], bead)
     return found
@@ -252,16 +274,17 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
     assigned: list[str] = []
     failed: list[str] = []
     if assign:
-        # Every task of the plan that nobody has yet: the ones created now, and
-        # the ones an earlier run (without --assign, or interrupted) left.
+        # Every task in this file that nobody has yet: the ones created now,
+        # and the ones an earlier run (without --assign, or interrupted) left.
+        # A task of the plan that is no longer in the file is left alone.
         waiting = [
-            bead_id
-            for key, bead_id in made.items()
-            if key in created
+            made[task["key"]]
+            for task in ordered
+            if task["key"] in created
             or (
-                beads[key].status in OPEN_STATUSES
-                and not beads[key].assignee
-                and state_of(beads[key]) == NEW
+                beads[task["key"]].status in OPEN_STATUSES
+                and not beads[task["key"]].assignee
+                and state_of(beads[task["key"]]) == NEW
             )
         ]
         for bead_id in waiting:
