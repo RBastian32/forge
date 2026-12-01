@@ -57,6 +57,10 @@ def test_a_step_is_a_sentence() -> None:
     assert board.step({"type": "message", "text": "The gate  passes.\nHanding off."}) == (
         "“The gate passes. Handing off.”"
     )
+    raw = {"type": "message", "text": '{ "rulings": [ { "id": "r2-2", "ruling": "blocks" } ] }'}
+    assert board.step(raw) == "Gave its answer to forge"
+    cut = [{"at": "t", "text": "Read src/ble_ga..., src/phone.cpp, components/p…"}]
+    assert board.grouped(cut) == [{"at": "t", "text": "Read 1 file: phone.cpp"}]
     for text in (said("Bash", "ls -la"), said("Bash", "python3 x.py")):
         assert text.startswith(("Searched the project", "Ran a command"))
 
@@ -187,7 +191,7 @@ def test_the_board_reads_as_sentences_not_states() -> None:
     assert "passed review first time" in text and "3 review rounds" in text
     assert "22:57  The strip  (tst-3)\n       chose: Add a strip" in text
     assert "(tst-4)\n       passed to you: a product choice" in text
-    assert "Claude: 20% of 5 hours, 17% of the week" in text and "Gemini: not known" in text
+    assert "20% of 5 hours" in text and "17% of the week" in text and "Gemini  not known" in text
     # the stopped bead is listed once, under what needs the person
     assert text.count("The pairing page  (tst-7)") == 1
     for word in ("merge-wait", "loop:", " r1", "P2", "escalated", "parked"):

@@ -115,7 +115,12 @@ def step(
     from forge.watch import classify_tool
 
     if event.get("type") == "message":
-        return f"“{clip(event.get('text'), 300)}”"
+        said = " ".join(str(event.get("text") or "").split())
+        if said.startswith(("{", "```json")) and re.search(
+            r'"(rulings|findings|decision|tier|problems|verdict)"', said
+        ):
+            return "Gave its answer to forge"
+        return f"“{clip(said, 300)}”"
     tool, detail = str(event.get("tool") or ""), str(event.get("detail") or "")
     if tool in ("StructuredOutput", "structured_output") or detail.lstrip().startswith(
         '{"decision"'
@@ -127,7 +132,13 @@ def step(
     wrapper = re.match(r"""^\S*(?:zsh|bash|sh) -l?c (['"])(.*)\1$""", detail, re.DOTALL)
     if wrapper:  # Codex runs every command through a login shell
         tool, detail = "Bash", wrapper.group(2)
+    else:  # the same, cut short before its closing quote
+        cut = re.match(r"""^\S*(?:zsh|bash|sh) -l?c ['"]?(.*)$""", detail, re.DOTALL)
+        if cut:
+            tool, detail = "Bash", cut.group(1)
     flat = " ".join(detail.split())
+    if re.match(r"^(?:python3?|node|perl|ruby) (?:- ?<<|-c\b|-e\b)", flat):
+        return "Ran a short script of its own"
     first_gate = gate.split()[0] if gate.split() else ""
     first_tests = tests.split()[0] if tests.split() else ""
     if first_gate and first_gate in flat and "FAST=1" not in flat:
@@ -431,17 +442,27 @@ def render_board(data: dict[str, Any], width: int = 100, now: float | None = Non
 
     head("USAGE OF YOUR SUBSCRIPTIONS")
     names = {"claude": "Claude", "codex": "Codex", "agy": "Gemini"}
-    cells = []
+    if not data["usage"]:
+        out.append("   not known")
     for row in data["usage"]:
         five, week = row.get("five_hour"), row.get("weekly")
         name = names.get(str(row.get("provider")), str(row.get("provider")))
         if five is None and week is None:
-            cells.append(f"{name}: not known")
+            out.append(f"   {name:<7} not known")
         else:
-            hot = "  FULL, waiting" if row.get("hot") else ""
-            cells.append(f"{name}: {_pct(five)} of 5 hours, {_pct(week)} of the week{hot}")
-    out.append("   " + "   ".join(cells) if cells else "   not known")
+            hot = "   FULL, waiting" if row.get("hot") else ""
+            out.append(
+                f"   {name:<7} {_bar(five)} {_pct(five):>4} of 5 hours   "
+                f"{_bar(week)} {_pct(week):>4} of the week{hot}"
+            )
     return [line[:width] for line in out]
+
+
+def _bar(value: Any, cells: int = 10) -> str:
+    if not isinstance(value, (int, float)):
+        return "░" * cells
+    filled = max(0, min(cells, round(cells * float(value) / 100)))
+    return "█" * filled + "░" * (cells - filled)
 
 
 def _pct(value: Any) -> str:
@@ -552,7 +573,10 @@ def grouped(steps: list[dict[str, str]]) -> list[dict[str, str]]:
 def _files(read_sentence: str) -> list[str]:
     names = []
     for part in read_sentence[5:].split(","):
-        name = part.strip().split(":")[0].rstrip("….").rsplit("/", 1)[-1]
+        part = part.strip()
+        if part.endswith(("…", "...")):
+            continue  # a name that was cut short says nothing
+        name = part.split(":")[0].rsplit("/", 1)[-1]
         if name and name not in names:
             names.append(name)
     return names
@@ -640,13 +664,21 @@ def _draw(lines: list[str], watch: bool) -> None:
     sys.stdout.flush()
 
 
-def _loop(make: Any, watch: bool, interval: float) -> Result:
+def _loop(make: Any, paint: Any, watch: bool, interval: float) -> Result:
+    """Draw once, or again whenever what is shown has changed. On a real
+    terminal the lines are framed and coloured (``style``); a pipe gets them plain."""
+    from forge import style
+
     previous: list[str] | None = None
+    fancy = style.wanted()
     try:
         while True:
             size = shutil.get_terminal_size((100, 40))
+            edge = 2 if fancy else 0
             try:
-                lines = make(size.columns, size.lines)
+                lines = make(size.columns - edge, size.lines - edge)
+                if fancy:
+                    lines = paint(lines, size.columns)
             except Exception as exc:  # noqa: BLE001 - a view must not die on one bad read
                 lines = [f" (could not read the project just now: {exc})"]
             if lines != previous:
@@ -655,18 +687,25 @@ def _loop(make: Any, watch: bool, interval: float) -> Result:
             if not watch:
                 return Result(True, "")
             time.sleep(max(0.5, interval))
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, BrokenPipeError):
         return Result(True, "")
 
 
 def register(add: Any) -> None:
+    from forge import style
+
     def board(args: argparse.Namespace) -> Result:
         from forge import cli
 
         project = cli._project(args)
         if args.json:
             return Result(True, "", data=gather(project))
-        return _loop(lambda w, _h: render_board(gather(project), w), args.watch, args.interval)
+        return _loop(
+            lambda w, _h: render_board(gather(project), w),
+            style.paint_board,
+            args.watch,
+            args.interval,
+        )
 
     p = add(
         "board", board, "The project's status in plain words: progress, who does what, what waits."
@@ -685,6 +724,7 @@ def register(add: Any) -> None:
             return Result(True, "", data=gather_seat(project, args.seat))
         return _loop(
             lambda w, h: render_seat(gather_seat(project, args.seat), w, h),
+            style.paint_seat,
             args.watch,
             args.interval,
         )
