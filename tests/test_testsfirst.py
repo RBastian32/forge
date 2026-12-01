@@ -203,3 +203,62 @@ def test_the_setup_command_runs_in_the_base_checkout_first(repo: Path, tmp_path:
     broken = prove_it(repo, base, tmp_path, setup="echo no network >&2; exit 3")
     assert broken.status == "error" and "setup command failed" in broken.detail
     assert "no network" in broken.detail and worktree_count(repo) == 1
+
+
+# ---- the proof inside a session's sandbox ---------------------------------------
+#
+# A session may not create folders in the project's .git (seen on a real run:
+# 39 of 39 saved errors were "could not create directory of
+# '.git/worktrees/tests-first-...': Operation not permitted"). The base checkout
+# must therefore be made without writing there.
+
+
+def _session_checkout(repo: Path, tmp_path: Path) -> tuple[Path, str]:
+    """A linked worktree with a feature and its test, as a coder's session has."""
+    base = git(repo, "rev-parse", "HEAD")
+    tree = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "work", str(tree), base)
+    commit_file(tree, "app.py", "def double(x):\n    return x * 2\n", "feature")
+    commit_file(tree, "test_app.py", TEST_BODY, "test")
+    return tree, base
+
+
+def test_the_proof_needs_no_write_into_the_git_folder(repo: Path, tmp_path: Path) -> None:
+    import os
+
+    tree, base = _session_checkout(repo, tmp_path)
+    locked = [repo / ".git" / "worktrees", repo / ".git"]
+    for folder in locked:
+        os.chmod(folder, 0o555)
+    try:
+        proof = prove_it(tree, base, tmp_path)
+    finally:
+        for folder in reversed(locked):
+            os.chmod(folder, 0o755)
+    assert proof.status == "proved", proof.detail
+    assert "ModuleNotFoundError" in proof.detail
+
+
+def test_the_tests_run_in_a_real_repository_at_the_base_commit(repo: Path, tmp_path: Path) -> None:
+    tree, base = _session_checkout(repo, tmp_path)
+    proof = prove_it(tree, base, tmp_path, command="sh -c 'git rev-parse HEAD; exit 1' {files}")
+    assert proof.status == "proved"
+    assert base in proof.detail
+
+
+def test_nothing_is_left_behind_after_a_proof(repo: Path, tmp_path: Path) -> None:
+    tree, base = _session_checkout(repo, tmp_path)
+    before = worktree_count(repo)
+    assert prove_it(tree, base, tmp_path).status == "proved"
+    assert worktree_count(repo) == before
+    assert not list((tmp_path / "scratch").iterdir())
+    assert not (repo / ".git" / "objects" / "info" / "alternates").exists()
+
+
+def test_an_error_names_the_real_reason_not_gits_first_line() -> None:
+    detail = (
+        "git failed: Preparing worktree (detached HEAD b8a95cb)\n"
+        "fatal: could not create directory of '/p/.git/worktrees/x': Operation not permitted"
+    )
+    text = describe(Proof("error", ["test_a.py"], detail))
+    assert "could not create directory" in text and "Operation not permitted" in text

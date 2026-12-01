@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import shlex
+import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,12 +89,17 @@ def prove(
     if not files:
         return Proof("no-tests", [], "The change adds or modifies no test files.")
     tree = scratch / f"tests-first-{os.getpid()}"
-    created = False
     try:
         scratch.mkdir(parents=True, exist_ok=True)
-        tree = scratch / f"tests-first-{gitops.short(cwd, base)}-{os.getpid()}"
-        gitops.git(cwd, "worktree", "add", "--detach", str(tree), base)
-        created = True
+        sha = gitops.head(cwd, f"{base}^{{commit}}")
+        tree = scratch / f"tests-first-{sha[:9]}-{os.getpid()}"
+        # A copy that shares the project's objects, not a linked worktree: a
+        # session's sandbox may not create folders in the project's .git, and
+        # this writes nothing there.
+        gitops.git(
+            cwd, "clone", "-q", "--shared", "--no-checkout", str(gitops.common_dir(cwd)), str(tree)
+        )
+        gitops.git(tree, "checkout", "-q", "--detach", sha)
         if setup.strip():
             prepared = runner(setup, tree, timeout=setup_timeout)
             if prepared.exit_code != 0 or prepared.timed_out:
@@ -117,9 +123,7 @@ def prove(
     except Exception as exc:  # noqa: BLE001 - the proof must report, not crash a handoff
         return Proof("error", files, f"The tests could not be run: {exc}"[:DETAIL_CHARS])
     finally:
-        if created or tree.exists():
-            gitops.git(cwd, "worktree", "remove", "--force", str(tree), check=False)
-        gitops.git(cwd, "worktree", "prune", check=False)
+        shutil.rmtree(tree, ignore_errors=True)
     detail = result.tail[-DETAIL_CHARS:]
     if result.timed_out:
         return Proof("error", files, f"The tests timed out.\n{detail}".strip(), result.seconds)
@@ -139,5 +143,14 @@ def describe(proof: Proof) -> str:
         )
     if proof.status == "no-tests":
         return "Tests first: the change adds or modifies no test files."
-    lines = proof.detail.strip().splitlines()
-    return f"Tests first could not be checked: {lines[0] if lines else 'unknown error'}"
+    return f"Tests first could not be checked: {_reason(proof.detail)}"
+
+
+def _reason(detail: str) -> str:
+    """The line of an error that says why: git's ``fatal:`` line when there is
+    one (its first line only says what it was doing), else the first line."""
+    lines = [line.strip() for line in detail.strip().splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith(("fatal:", "error:")):
+            return line
+    return lines[0] if lines else "unknown error"
