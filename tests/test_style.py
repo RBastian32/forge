@@ -99,3 +99,50 @@ def test_shell_wrappers_and_short_scripts_read_as_sentences() -> None:
     )
     assert said("/bin/zsh -lc 'git diff main -- src/a.cpp") == "Looked at what has changed (git)"
     assert said("python3 -c 'print(1)'") == "Ran a short script of its own"
+
+
+def test_nothing_is_cut_off_or_drawn_past_the_frame_in_a_narrow_pane() -> None:
+    # Found by the person on a real run, in a pane 71 columns wide: the long
+    # "Not urgent" line lost its end at the edge of the box, and the frames
+    # were drawn into the pane's last column, which terminals wrap.
+    data = {**sample(), "later": {"follow-up": 1, "merged": 41}}
+    for width in (48, 60, 71, 84, 100):
+        plain_lines = board.render_board(data, width - 2, now=NOW)
+        assert all(len(row) <= width - 2 for row in plain_lines), width
+        text = " ".join(" ".join(plain_lines).split())
+        # every sentence is whole: wrapped, never cut
+        assert "41 merged task(s) to look over (forge inbox)." in text, width
+        assert "(est., every project)" in text, width
+        assert "of the week" in text and "Lead answers questions" in text, width
+        painted = [style.plain(row) for row in style.paint_board(plain_lines, width)]
+        assert all(len(row) <= width for row in painted), width
+        framed = [row for row in painted if any(c in row for c in "│╭╰")]
+        assert {len(row) for row in framed} == {width}, width
+        shown = " ".join(" ".join(painted).replace("│", " ").split())
+        assert "41 merged task(s) to look over (forge inbox)." in shown, width
+
+
+def test_a_view_leaves_the_last_column_of_the_pane_free(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+    import shutil
+
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda *_a, **_k: os.terminal_size((71, 42)))
+    monkeypatch.setattr(style, "wanted", lambda *_a: True)
+    lines = board.render_board(sample(), 60, now=NOW)
+    assert board._loop(lambda w, h: lines if w >= 60 else [], style.paint_board, False, 1).ok
+    drawn = [style.plain(row) for row in capsys.readouterr().out.splitlines()]
+    assert drawn and max(len(row) for row in drawn) == 70  # 71 columns: the last stays free
+
+
+def test_a_seat_wraps_what_does_not_fit() -> None:
+    data = {
+        "seat": "coder-1", "working": True, "running": True, "who": "Ralph", "doing": "coding",
+        "bead": "tst-5", "title": "The Bluetooth link to the phone", "ended": "", "outcome": "",
+        "since": "2026-11-30T22:54:49-0500", "model": "Claude Opus", "count": 37, "steps": [],
+    }  # fmt: skip
+    for width in (40, 44, 60):
+        rows = board.render_seat(data, width - 2, 20, now=NOW)
+        assert all(len(row) <= width - 2 for row in rows), width
+        assert "37 steps" in " ".join(" ".join(rows).split()), width

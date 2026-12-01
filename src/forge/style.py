@@ -80,7 +80,10 @@ def _frame(
     inner = max(10, width - 5)
     label = f" {title} "
     tail = f" {hint} " if hint else ""
-    fill = max(1, width - 3 - len(label) - len(tail) - 1)
+    if len(label) + len(tail) + 5 > width:
+        tail = ""  # no room for the hint: the heading matters more
+    label = label[: max(3, width - 5)]
+    fill = max(0, width - 3 - len(label) - len(tail) - 1)
     top = (
         _c(accent, " ╭─")
         + _c(BOLD + accent, label)

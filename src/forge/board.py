@@ -405,6 +405,8 @@ def _who(cfg: Any, session: dict[str, Any], state: str) -> dict[str, Any]:
         doing = SEAT_ROLES.get(role, "working on")
         if role == "coder" and state == "returned":
             doing = "fixing what the review found in"
+        if role == "coder" and state == "rebase":
+            doing = "bringing up to date with the main branch:"
     label = str(session.get("label") or "")
     return {
         "who": who,
@@ -479,7 +481,7 @@ def _board(
     from forge.watch import parse_ts
 
     now = time.time() if now is None else now
-    width = max(60, width)
+    width = max(30, width)
     inner = width - 4
     out: list[str] = []
 
@@ -551,7 +553,9 @@ def _board(
         on_model = f" · {item['model']}" if item.get("model") else ""
         name = f"({item['id']})" if item.get("task", True) else ""
         out.append(f"   {clip(item['title'], inner - 12)}  {name}".rstrip())
-        out.append(f"       {item['who']} is {item['doing']} it{rnd}{took}{on_model}")
+        it = "" if str(item["doing"]).endswith(":") else " it"
+        doing = str(item["doing"]).rstrip(":")
+        out.append(f"       {item['who']} is {doing}{it}{rnd}{took}{on_model}")
     for item in data["with_lead"]:
         if item["id"] in busy:
             continue
@@ -630,7 +634,38 @@ def _board(
                     f"   {name:<7} {_bar(five)} {_pct(five):>4} of 5 hours   "
                     f"{_bar(week)} {_pct(week):>4} of the week{hot}"
                 )
-    return [line[:width] for line in out]
+    return fit(out, width)
+
+
+def fit(lines: list[str], width: int) -> list[str]:
+    """No line wider than ``width``, and no text lost: a line that is too long
+    goes on in the next line, indented under where it began. (A rule of dashes
+    is simply shortened.)"""
+    import textwrap
+
+    out: list[str] = []
+    for line in lines:
+        if len(line) <= width:
+            out.append(line)
+            continue
+        body = line.strip()
+        if body and set(body) <= {"─"}:
+            out.append(line[:width])
+            continue
+        indent = line[: len(line) - len(line.lstrip(" "))]
+        # A list entry ("✓ 22:56  Title") continues under its text, others a step in.
+        hang = indent + ("  " if len(indent) < 7 else "")
+        out.extend(
+            textwrap.wrap(
+                body,
+                width=max(12, width),
+                initial_indent=indent,
+                subsequent_indent=hang,
+                break_long_words=True,
+                break_on_hyphens=False,
+            )
+        )
+    return out
 
 
 def _bar(value: Any, cells: int = 10) -> str:
@@ -791,7 +826,7 @@ def render_seat(
     from forge.watch import parse_ts
 
     now = time.time() if now is None else now
-    width = max(40, width)
+    width = max(24, width)
     name = SEAT_TITLES.get(data["seat"], data["seat"].replace("-", " ").upper())
     who = f" · {data['who']}" if data["who"] else ""
     status = "working" if data["working"] else "idle"
@@ -841,7 +876,7 @@ def render_seat(
             break
         body = entry + body
     out.extend(body)
-    return [line[:width] for line in out]
+    return fit(out, width)
 
 
 # ---- commands --------------------------------------------------------------------------
@@ -866,10 +901,13 @@ def _loop(make: Any, paint: Any, watch: bool, interval: float, frames: int = 2) 
         while True:
             size = shutil.get_terminal_size((100, 40))
             try:
+                # The pane's last column stays free: a character written there
+                # makes many terminals wrap the line.
+                cols = max(20, size.columns - 1)
                 if fancy:
-                    lines = paint(make(size.columns - 2, size.lines - frames), size.columns)
+                    lines = paint(make(cols - 2, size.lines - frames), cols)
                 else:
-                    lines = make(size.columns, size.lines)
+                    lines = make(cols, size.lines)
             except Exception as exc:  # noqa: BLE001 - a view must not die on one bad read
                 lines = [f" (could not read the project just now: {exc})"]
             if lines != previous:
