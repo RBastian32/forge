@@ -104,7 +104,7 @@ The lead decides from what is written. Put the plan, the reference facts and the
    forge lead check
    ```
 
-In Claude Code, `forge skill install` adds skills that write and refine beads with you in conversation.
+In Claude Code, `forge skill install` adds four skills: forge-init (set a project up), forge-refine (write and refine beads with you in conversation), forge-status (what is running and what waits for you) and forge-layout (set up or restore the Herdr windows).
 
 ## Run it
 
@@ -128,7 +128,7 @@ To see what it is doing, in other terminals, or all at once with `forge layout` 
 - **agents**: one pane per working seat: the coders side by side, the reviewer and the tester under them. The tester writes a task's tests at a coder's desk before the coder starts; its pane follows it there and lists the tests written in this run, and the coder's pane says when it is waiting for them.
 - **run**: `forge run` itself. If `forge run` is already going somewhere else, this tab is left out.
 
-`forge layout --dry-run` prints the steps without running them.
+`forge layout --dry-run` prints the steps without running them. After forge is updated the open panes still run the old code: `forge layout --rebuild` closes the status and agents tabs and makes them again (it never touches `forge run` or a tab that holds a pane of yours). `forge layout --restart` restarts a pane whose program has ended.
 
 forge tells you when it needs you and when it is finished: a macOS notification, and Telegram if you set it up (`forge telegram check` tests the connection). Set `[notices] desktop = false` to turn the macOS notification off.
 

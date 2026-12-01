@@ -1,6 +1,6 @@
 """``forge skill``: link forge's Claude Code skills into ``~/.claude/skills``.
 
-The skills (forge-init, forge-refine, forge-status) ship inside the forge
+The skills (forge-init, forge-layout, forge-refine, forge-status) ship inside the forge
 package. Installing them makes a symbolic link per skill, so they stay current
 when forge is updated. Uninstalling removes only links that point into forge;
 a skill folder of the same name that is not such a link is never touched.

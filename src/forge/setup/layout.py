@@ -254,6 +254,7 @@ def plan_with_notes(
     space: str = "",
     restart: bool = False,
     run_held: bool | None = None,
+    views_only: bool = False,
 ) -> tuple[list[Step], list[str]]:
     """Like ``plan``, plus plain-language notes (panes left alone and why).
 
@@ -311,6 +312,13 @@ def plan_with_notes(
                 if name in in_tab:
                     refs[kind] = have.pane
                     anchor = anchor or have.pane
+                continue
+            if kind == "run" and have is None and views_only and run_held is not True:
+                # --rebuild refreshes what is looked at; it never starts the work.
+                notes.append(
+                    f"{name}: forge run is not running, and --rebuild does not start it; "
+                    "`forge layout` opens the run tab and starts it"
+                )
                 continue
             if kind == "run" and have is None and run_held is True:
                 # forge run is going already, started outside Herdr. A second one
@@ -539,25 +547,91 @@ def runner() -> Runner:
     return run
 
 
+def view_tabs_to_close(
+    cfg: Config, existing: list[Space], space: str = ""
+) -> tuple[list[Step], list[str], list[Space]]:
+    """For ``--rebuild``: the steps that close the status and agents tabs, notes
+    about a tab that is left alone, and the layout as it will be afterwards.
+
+    Only the views are closed (the board, the lead's decisions, the seats):
+    they hold nothing, and after forge is updated they still run the old code.
+    The run tab is never closed: ``forge run`` is the work itself. A tab that
+    holds a pane forge did not make is left as it is.
+    """
+    project = cfg.project.name
+    space_name = space or project
+    steps: list[Step] = []
+    notes: list[str] = []
+    after: list[Space] = []
+    for sp in existing:
+        if sp.name != space_name:
+            after.append(sp)
+            continue
+        tabs = []
+        for tab in sp.tabs:
+            if tab.name not in (STATUS_TAB, AGENTS_TAB):
+                tabs.append(tab)
+                continue
+            ours = [p for p in tab.panes if _is_view(p.name, project)]
+            others = [p.name or "an unnamed pane" for p in tab.panes if p not in ours]
+            if others:
+                tabs.append(tab)
+                notes.append(
+                    f"the tab `{tab.name}` was not closed: it holds {', '.join(others)}, "
+                    "which forge did not make"
+                )
+                continue
+            steps.append(
+                Step(
+                    "tab.close",
+                    {"id": tab.id, "confirmed": True},
+                    f"close the {tab.name} tab, to make it again",
+                )
+            )
+        if tabs:  # a space whose last tab closes goes with it
+            after.append(replace(sp, tabs=tuple(tabs)))
+    return steps, notes, after
+
+
+def _is_view(name: str, project: str) -> bool:
+    """A pane forge made that only shows something (not ``forge run``)."""
+    return name.endswith(f":{project}") and name.startswith(
+        ("forge-board:", "forge-lead:", "forge-agent-")
+    )
+
+
 def layout(
     cfg: Config,
     *,
     dry_run: bool = False,
     restart: bool = False,
+    rebuild: bool = False,
     space: str = "",
     ls: Callable[[], list[Space]] | None = None,
     run: Runner | None = None,
 ) -> Result:
-    """Plan, and unless ``dry_run`` apply, the layout for ``cfg``."""
+    """Plan, and unless ``dry_run`` apply, the layout for ``cfg``. With
+    ``rebuild`` the view tabs are closed first and made again."""
     try:
         current = (ls or read_layout)()
     except HerdrError as exc:
         return Result.fail(str(exc), 1)
     from forge import service
 
+    closing: list[Step] = []
+    kept: list[str] = []
+    if rebuild:
+        closing, kept, current = view_tabs_to_close(cfg, current, space)
     steps, notes = plan_with_notes(
-        cfg, current, space=space, restart=restart, run_held=service._lock_held(cfg)
+        cfg,
+        current,
+        space=space,
+        restart=restart,
+        run_held=service._lock_held(cfg),
+        views_only=rebuild,
     )
+    steps = [*closing, *steps]
+    notes = [*kept, *notes]
     if ls is None and current and not read_titles():
         notes.append(
             f"pane names could not be read from {docs_path()}, so existing forge panes "

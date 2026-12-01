@@ -457,3 +457,89 @@ def test_restart_moves_forge_run_out_of_the_earlier_tab(cfg: Config, herdr: Path
     assert "pane.close" in [c["command"] for c in do_calls(herdr)]  # the old run pane is closed
     now = tabs(herdr)
     assert "forge-run:demo" in now["run"] and "forge-run:demo" not in now["forge"], now
+
+
+# ---- forge layout --rebuild: the views again, from scratch ----
+
+
+def test_rebuild_closes_the_view_tabs_and_makes_them_again(cfg: Config, herdr: Path) -> None:
+    # After forge is updated, the panes still run the old code. Done by hand
+    # eight times on the first evening: close the view tabs, lay them out again.
+    layout.layout(cfg)
+    before = {t["name"]: t["id"] for t in state(herdr)["spaces"][0]["tabs"]}
+    run_pane = next(
+        t["pane"]
+        for tab in state(herdr)["spaces"][0]["tabs"]
+        for t in tab["terminals"]
+        if t["name"] == "forge-run:demo"
+    )
+    import fcntl
+
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    (herdr / "calls.jsonl").unlink()
+    with (cfg.state_dir / "run.lock").open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)  # forge run is going, in its own tab
+        result = layout.layout(cfg, rebuild=True)
+    assert result.ok, result.message
+    closed = [c["args"] for c in do_calls(herdr) if c["command"] == "tab.close"]
+    assert sorted(c["id"] for c in closed) == sorted([before["status"], before["agents"]])
+    assert all(c["confirmed"] is True for c in closed)
+    after = {t["name"]: t["id"] for t in state(herdr)["spaces"][0]["tabs"]}
+    assert set(after) == {"status", "agents", "run"}
+    assert after["run"] == before["run"]  # forge run itself was not touched
+    assert after["status"] != before["status"] and after["agents"] != before["agents"]
+    assert names(herdr) == ALL
+    still = [
+        t["pane"]
+        for tab in state(herdr)["spaces"][0]["tabs"]
+        for t in tab["terminals"]
+        if t["name"] == "forge-run:demo"
+    ]
+    assert still == [run_pane]
+
+
+def test_rebuild_leaves_a_tab_with_something_of_yours_in_it(cfg: Config, herdr: Path) -> None:
+    layout.layout(cfg)
+    st = state(herdr)
+    agents = next(t for t in st["spaces"][0]["tabs"] if t["name"] == "agents")
+    agents["terminals"].append(
+        {"terminal": "t99", "pane": "p99", "status": "idle", "app": None, "name": "my notes",
+         "argv": ["nvim"], "folder": "/x", "sub_agents": []}
+    )  # fmt: skip
+    fakeherdr.save(st)
+    (herdr / "calls.jsonl").unlink()
+    result = layout.layout(cfg, rebuild=True)
+    assert result.ok
+    closed = [c["args"]["id"] for c in do_calls(herdr) if c["command"] == "tab.close"]
+    status = next(t for t in st["spaces"][0]["tabs"] if t["name"] == "status")
+    assert closed == [status["id"]]  # the agents tab holds a pane that is not forge's
+    assert "my notes" in names(herdr)
+    assert "agents" in result.message and "not closed" in result.message
+
+
+def test_rebuild_as_a_dry_run_changes_nothing_and_says_what_it_would_close(
+    cfg: Config, herdr: Path
+) -> None:
+    layout.layout(cfg)
+    (herdr / "calls.jsonl").unlink()
+    result = layout.layout(cfg, rebuild=True, dry_run=True)
+    assert result.ok and do_calls(herdr) == []
+    planned = "\n".join(result.data["planned"])
+    assert planned.count("tab.close") == 2
+    assert '"forge", "board"' in planned and '"forge", "agent"' in planned  # and makes them again
+    assert '"forge", "run"' not in planned  # the run tab stays
+
+
+def test_rebuild_never_starts_forge_run(cfg: Config) -> None:
+    # Found on its first real use: forge run had been stopped, and rebuilding
+    # the views opened a run tab and started it. Refreshing what you look at
+    # must not start paid work.
+    steps, notes, after = layout.view_tabs_to_close(cfg, [])
+    assert steps == [] and after == []
+    plan, said = layout.plan_with_notes(cfg, [], run_held=False, views_only=True)
+    assert not any(s.args.get("argv", [])[:2] == ["forge", "run"] for s in plan)
+    assert not any(s.args.get("name") == "run" for s in plan)
+    assert any("forge run is not running" in note and "forge layout" in note for note in said)
+    # the plain command still makes the run tab
+    plain = layout.plan_with_notes(cfg, [], run_held=False)[0]
+    assert any(s.args.get("argv", [])[:2] == ["forge", "run"] for s in plain)

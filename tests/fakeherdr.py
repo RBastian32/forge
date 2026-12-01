@@ -29,6 +29,7 @@ COMMANDS: dict[str, tuple[list[str], list[str]]] = {
     "pane.split": (["direction", "pane", "argv", "mod", "props"], ["direction"]),
     "pane.rename": (["pane", "name"], []),
     "pane.close": (["pane"], []),
+    "tab.close": (["id", "confirmed"], []),
 }
 
 
@@ -161,6 +162,19 @@ def do(state: dict[str, Any], command: str, args: dict[str, Any]) -> dict[str, A
         _, _, term = _find_pane(state, args["pane"])
         term["name"] = args.get("name") or None
         return {}
+    if command == "tab.close":
+        # As the real Herdr: a tab with terminals closes only when confirmed,
+        # and a space whose last tab closes goes with it.
+        for space in state["spaces"]:
+            for tab in space["tabs"]:
+                if tab["id"] == args.get("id"):
+                    if tab["terminals"] and args.get("confirmed") is not True:
+                        raise KeyError("the tab has terminals; pass confirmed")
+                    space["tabs"].remove(tab)
+                    if not space["tabs"]:
+                        state["spaces"].remove(space)
+                    return {"ok": True}
+        raise KeyError(f"no tab {args.get('id')}")
     _, tab, term = _find_pane(state, args["pane"])
     tab["terminals"].remove(term)
     return {}

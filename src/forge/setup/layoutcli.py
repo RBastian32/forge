@@ -15,7 +15,11 @@ def cmd_layout(args: argparse.Namespace) -> Result:
 
     project = cli._project(args)
     return layout.layout(
-        project.cfg, dry_run=args.dry_run, restart=args.restart, space=args.space or ""
+        project.cfg,
+        dry_run=args.dry_run,
+        restart=args.restart,
+        rebuild=args.rebuild,
+        space=args.space or "",
     )
 
 
@@ -39,6 +43,12 @@ def register(add: Any) -> None:
     )
     p.add_argument("--dry-run", action="store_true", help="print the steps and run nothing")
     p.add_argument("--restart", action="store_true", help="restart panes whose process has exited")
+    p.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="close the status and agents tabs and make them again (after forge was updated); "
+        "forge run is not touched",
+    )
     p.add_argument("--space", metavar="NAME", help="the Herdr space (default: the project name)")
 
     p = add(

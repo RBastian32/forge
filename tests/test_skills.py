@@ -10,14 +10,14 @@ import pytest
 
 from forge import cli, skillcli
 
-SKILLS = ("forge-init", "forge-refine", "forge-status")
+SKILLS = ("forge-init", "forge-layout", "forge-refine", "forge-status")
 
 
 def skill_text(name: str) -> str:
     return (skillcli.source_dir() / name / "SKILL.md").read_text()
 
 
-def test_the_three_skills_ship_with_forge() -> None:
+def test_the_skills_ship_with_forge() -> None:
     assert tuple(skillcli.available()) == SKILLS
 
 
@@ -57,6 +57,21 @@ def test_the_refine_skill_asks_for_what_review_needs_and_never_implements() -> N
         assert needle in text, needle
 
 
+def test_the_layout_skill_says_what_it_builds_and_how_to_build_it_again() -> None:
+    text = skill_text("forge-layout")
+    for needle in (
+        "forge layout --dry-run",
+        "forge layout --rebuild",
+        "forge layout --restart",
+        "status",
+        "agents",
+        "forge run",
+        "herdr-app",
+        "never close",
+    ):
+        assert needle in text, needle
+
+
 def test_install_links_into_the_temporary_home(tmp_path: Path) -> None:
     home = Path(os.environ["HOME"])
     result = skillcli.install()
@@ -81,7 +96,7 @@ def test_a_folder_of_the_same_name_is_never_replaced_or_removed(tmp_path: Path) 
     assert (target / "forge-refine").is_symlink()  # the others were still installed
     assert skillcli.status(target).data["skills"]["forge-init"] == "another skill has this name"
     removed = skillcli.uninstall(target)
-    assert sorted(removed.data["removed"]) == ["forge-refine", "forge-status"]
+    assert sorted(removed.data["removed"]) == ["forge-layout", "forge-refine", "forge-status"]
     assert removed.data["kept"] == ["forge-init"] and mine.is_dir()
 
 
