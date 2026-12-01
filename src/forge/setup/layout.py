@@ -4,7 +4,7 @@ The target is one space named after the project with two tabs, so that each
 view has room:
 
 * ``status``: the project's board (``forge board --watch``) on the left; on the
-  right the lead's decisions (``forge decisions --follow``) and, under them,
+  right the lead's decisions (``forge decisions --watch``) and, under them,
   ``forge run`` itself.
 * ``agents``: one pane per seat of the team (``forge agent <seat> --watch``):
   the coders side by side, the reviewer and the lead under them.
@@ -203,7 +203,7 @@ def pane_argv(cfg: Config, kind: str) -> list[str]:
             "run": ["forge", "run"],
             "board": ["forge", "board", "--watch"],
             # What the lead decided for you, as it happens.
-            "lead": ["forge", "decisions", "--follow"],
+            "lead": ["forge", "decisions", "--watch"],
         }[kind]
     argv = [*sub, "--project", primary]
     if (cfg.primary / ".envrc").is_file():

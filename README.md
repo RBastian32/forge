@@ -119,7 +119,7 @@ To see what it is doing, in other terminals, or all at once with `forge layout` 
 |---|---|
 | `forge board --watch` | the project's status in plain words: how far the run is, what needs you, who is working on what, what waits its turn, what was finished, what the lead decided, and how full your subscriptions are |
 | `forge agent coder-1 --watch` | one seat of the team (`coder-1`, `coder-2`, `review`, `lead`): which task it is on and what it has done, step by step, as sentences |
-| `forge decisions --follow` | what the lead decided, as it happens |
+| `forge decisions --watch` | what the lead decided, newest first: what was asked, what it chose and why (`--follow` prints them as a plain stream) |
 | `forge watch`, `forge queue --watch` | the raw view: every tool call, and the queue by state |
 
 `forge layout` builds one Herdr space for the project with two tabs. **status** has the board on the left and, on the right, the lead's decisions with `forge run` under them. **agents** has one pane per seat: the coders side by side, the reviewer and the lead under them. If `forge run` is already going somewhere else, the layout leaves the run pane out. `forge layout --dry-run` prints the steps without running them.

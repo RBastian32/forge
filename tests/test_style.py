@@ -197,3 +197,84 @@ def test_a_watching_view_leaves_no_old_drawing_behind(
         assert not body.endswith("\n")  # a newline on the last row would scroll
         assert "\x1b[J" in frame  # what was below the new drawing is erased
     assert style.plain(frames[2].split("\x1b[J")[0]).splitlines()[0].startswith(" FORGE  demo")
+
+
+DECIDED = [
+    {
+        "ts": "2026-11-30T22:57:05-0500",
+        "bead": "bp-358",
+        "title": "core: the phone on the screen, and the pairing page",
+        "kind": "question",
+        "asked": "Parked by Tess: bp-358 says the home page's security panel shows the phone "
+        "label, but the home page has no security panel. Where should the label go?",
+        "decision": "pick",
+        "text": "Add a SECURITY panel as a full-width strip at the bottom of Home.",
+        "reason": "behaviour.md lists the security state as a Home panel.",
+    },
+    {
+        "ts": "2026-11-30T23:13:32-0500",
+        "bead": "bp-9x0",
+        "title": "src: the Bluetooth link to the phone (NimBLE)",
+        "kind": "stopped",
+        "asked": "Parked by forge: budget: bp-9x0 has used $4.17 est. of its $4.00 budget.",
+        "decision": "pick",
+        "text": "Allow $4 more for this bead",
+        "reason": "It is nearly done and in its second review round.",
+    },
+    {
+        "ts": "2026-11-30T23:40:00-0500",
+        "bead": "bp-zuc",
+        "title": "src: connect the phone link",
+        "kind": "question",
+        "asked": "Parked by Ralph: Should the bag unlock by itself when the phone is near?",
+        "decision": "escalate",
+        "text": "",
+        "reason": "what the product does when the owner is near is a product choice",
+    },
+]
+
+
+def test_the_leads_decisions_read_as_entries_and_fit_the_pane() -> None:
+    from forge import lead
+
+    lines = lead.render_decisions(DECIDED, "Lead", "sam", True, width=68, height=40)
+    text = "\n".join(lines)
+    assert lines[0] == " LEAD'S DECISIONS · Lead   on"
+    assert "2 decided · 1 passed to you" in text
+    assert "22:57  The phone on the screen, and the pairing page  (bp-358)" in text
+    flat = " ".join(text.split())
+    assert "Tess asked: bp-358 says the home page's security panel" in flat
+    assert "forge stopped it: budget: bp-9x0 has used $4.17" in flat
+    assert "Lead chose: Allow $4 more for this bead" in flat
+    assert "Why: It is nearly done" in flat
+    assert "Passed to you: what the product does when the owner is near" in flat
+    assert 'forge decide <task> "<what to do instead>" --fix' in flat
+    assert all(len(row) <= 68 for row in lines)
+    for word in ("Parked by", "escalate", "pick:"):
+        assert word not in text, word
+    # a short pane: the newest entries, each whole, and the top line stays
+    short = lead.render_decisions(DECIDED, "Lead", "sam", True, width=68, height=12)
+    assert len(short) <= 12 and short[0] == lines[0]
+    assert "(bp-zuc)" in "\n".join(short) and "(bp-358)" not in "\n".join(short)
+    assert "1 earlier" in "\n".join(short) or "2 earlier" in "\n".join(short)
+    # nothing yet, and the lead off
+    empty = "\n".join(lead.render_decisions([], "Lead", "sam", False, width=60, height=20))
+    assert "LEAD'S DECISIONS · Lead   off" in empty
+    assert "Nothing yet" in empty and "forge lead on" in empty
+
+
+def test_the_decisions_are_one_frame_with_what_is_yours_in_yellow() -> None:
+    from forge import lead
+
+    width = 70
+    plain_lines = lead.render_decisions(DECIDED, "Lead", "sam", True, width=width - 2, height=40)
+    painted = style.paint_decisions(plain_lines, width)
+    shown = [style.plain(row) for row in painted]
+    assert shown[0].startswith(" ╭─ LEAD'S DECISIONS · Lead ") and shown[0].endswith("● on ╮")
+    assert shown[-1].startswith(" ╰") and {len(row) for row in shown} == {width}
+    yours = [row for row in painted if "Passed to you" in row]
+    assert yours and all(style.YELLOW in row for row in yours)
+    words = " ".join(" ".join(shown).replace("│", " ").split())
+    assert "Lead chose: Add a SECURITY panel as a full-width strip" in words
+    off = style.paint_decisions(lead.render_decisions([], "Lead", "sam", False, 60, 20), 62)
+    assert style.plain(off[0]).endswith("○ off ╮")

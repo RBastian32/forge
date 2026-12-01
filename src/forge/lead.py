@@ -363,6 +363,117 @@ def render(rows: list[dict[str, Any]], human: str) -> str:
     return "\n".join(lines)
 
 
+DECIDED_AS = {
+    "pick": "chose",
+    "answer": "answered",
+    "accept": "accepted the work as it is",
+    "review": "sent it back to review",
+    "fix": "had it fixed",
+    "close": "closed it",
+}
+
+
+def _asked(row: dict[str, Any]) -> str:
+    """What was asked, with who asked it in front."""
+    import re
+
+    text = " ".join(str(row.get("asked") or "").split())
+    if row.get("kind") == "follow-up":
+        return f"A follow-up was suggested: {text}"
+    text = re.sub(r"^Parked by forge:\s*", "forge stopped it: ", text)
+    text = re.sub(r"^Parked by (\S+):\s*", r"\1 asked: ", text)
+    return re.sub(r"^Escalated to \S+:\s*", "The review and the task disagree: ", text)
+
+
+def render_decisions(
+    rows: list[dict[str, Any]],
+    lead_name: str,
+    human: str,
+    on: bool,
+    width: int = 80,
+    height: int = 0,
+) -> list[str]:
+    """The lead's decisions as a view for a pane: the newest first, each with
+    what was asked, what was decided and why, in plain words. With ``height``
+    only the newest that fit are shown, each of them whole."""
+    from forge import board
+
+    width = max(30, width)
+    passed = sum(1 for r in rows if r.get("decision") == "escalate")
+    head = [f" LEAD'S DECISIONS · {lead_name}   {'on' if on else 'off'}", " " + "─" * (width - 2)]
+    if not rows:
+        said = (
+            "Nothing yet: nothing has stopped."
+            if on
+            else f"Nothing yet. {lead_name} is off: every question comes to you. "
+            "Turn it on with: forge lead on"
+        )
+        return board.fit([*head, *board.wrap(said, width - 2, " ")], width)
+    head.extend(
+        board.wrap(f"{len(rows) - passed} decided · {passed} passed to you", width - 2, " ")
+    )
+    if not on:
+        head.extend(board.wrap(f"{lead_name} is off now: questions come to you.", width - 2, " "))
+
+    def some(text: str, most: int) -> list[str]:
+        """``text`` in at most ``most`` lines; what is left out is marked."""
+        lines = board.wrap(text, width - 2, "     ")
+        if len(lines) > most:
+            lines = lines[:most]
+            lines[-1] = lines[-1][: width - 4].rstrip() + " …"
+        return lines
+
+    def entry(row: dict[str, Any], most: int) -> list[str]:
+        name = board.title_of(str(row.get("title") or "")) or str(row.get("bead"))
+        out = board.fit([f" {board.clock(row.get('ts'))}  {name}  ({row.get('bead')})"], width - 2)[
+            :2
+        ]
+        out.extend(some(_asked(row), most))
+        if row.get("decision") == "escalate":
+            out.extend(some(f"Passed to you: {row.get('reason')}", most))
+            return out
+        verb = DECIDED_AS.get(str(row.get("decision")), str(row.get("decision")))
+        what = str(row.get("text") or "")
+        out.extend(some(f"{lead_name} {verb}" + (f": {what}" if what else "."), most))
+        if row.get("reason"):
+            out.extend(some(f"Why: {row.get('reason')}", most))
+        return out
+
+    foot = board.wrap(
+        'To overrule one: forge decide <task> "<what to do instead>" --fix', width - 2, " "
+    )
+    room = height - len(head) if height else 10_000
+    # As much of each entry as lets them all fit; in a small pane, the newest
+    # that fit, each of them whole.
+    most = 3
+    for lines_each in (40, 12, 8, 5):
+        if sum(len(entry(r, lines_each)) + 1 for r in rows) + len(foot) + 1 <= room:
+            most = lines_each
+            break
+    shown: list[list[str]] = []
+    used = 0
+    for index, row in enumerate(reversed(rows)):
+        left = len(rows) - index - 1  # older ones not yet shown
+        lines = entry(row, most)
+        keep = 2 if left else 0  # a line for "N earlier", and the blank before it
+        if shown and used + len(lines) + 1 + keep > room:
+            break
+        if not shown and len(lines) + 1 + keep > room:
+            lines = lines[: max(2, room - 1 - keep)]
+        shown.append(lines)
+        used += len(lines) + 1
+    out = list(head)
+    for lines in shown:
+        out.append("")
+        out.extend(lines)
+    hidden = len(rows) - len(shown)
+    if hidden:
+        out.extend(["", f" … {hidden} earlier (forge decisions lists them all)"])
+    if not height or len(out) + len(foot) + 1 <= height:
+        out.extend(["", *foot])
+    return board.fit(out, width)[: height or None]
+
+
 # ---- reading the specs before the work starts -------------------------------------------
 
 CHECK_SCHEMA: dict[str, Any] = {
@@ -515,6 +626,19 @@ def register(add: Any) -> None:
         rows = decisions(project)
         if args.bead:
             rows = [r for r in rows if r.get("bead") == args.bead]
+        if args.watch:
+            from forge import board, style
+
+            def make(width: int, height: int) -> list[str]:
+                seen = decisions(project)
+                if args.bead:
+                    seen = [r for r in seen if r.get("bead") == args.bead]
+                cfg = project.cfg
+                return render_decisions(
+                    seen, cfg.agents.lead, cfg.project.human, is_on(cfg), width, height
+                )
+
+            return board._loop(make, style.paint_decisions, True, 2.0)
         if not args.follow:
             shown = rows[-args.last :] if args.last else rows
             passed = sum(1 for r in rows if r.get("decision") == "escalate")
@@ -551,3 +675,6 @@ def register(add: Any) -> None:
     p.add_argument("--bead", help="only this bead")
     p.add_argument("--last", type=int, default=0, help="only the last N")
     p.add_argument("--follow", action="store_true", help="keep printing new ones as they come")
+    p.add_argument(
+        "--watch", action="store_true", help="a view for a pane: framed, kept up to date"
+    )

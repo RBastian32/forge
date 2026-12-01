@@ -187,3 +187,43 @@ def paint_seat(lines: list[str], width: int) -> list[str]:
         out.append(line)
     out.append(framed[-1])
     return out
+
+
+_LABEL = re.compile(r"^(\s*)(\S+ asked:|forge stopped it:|Why:|The review and the task disagree:)")
+
+
+def paint_decisions(lines: list[str], width: int) -> list[str]:
+    """The lead's decisions in one frame: the lead and whether it is on in the
+    border, each entry's task in bold, what was passed to the person in yellow."""
+    if not lines:
+        return lines
+    title, _, status = lines[0].strip().partition("   ")
+    on = status.strip() == "on"
+    body = [line for line in lines[1:] if set(line.strip()) != {"─"}]
+    framed = _frame(title, ("● on" if on else "○ off"), body, width, CYAN if on else GREY, 1)
+    out = [framed[0]]
+    yours = False  # inside what was passed to the person, which may run over lines
+    for raw, line in zip(body, framed[1:-1], strict=False):
+        text = raw.strip()
+        if not text:
+            yours = False
+        elif text.startswith("Passed to you:") or yours:
+            yours = True
+            line = line.replace(text, _c(YELLOW, text))
+        elif re.match(r"^\d\d:\d\d  ", text):
+            name = text[7:]
+            tail = _ID.search(name)
+            shown = name[: tail.start()].rstrip() if tail else name
+            if shown:
+                line = line.replace(shown, _c(BOLD, shown), 1)
+        elif _LABEL.match(text) or text.startswith(("To overrule one:", "…")):
+            label = _LABEL.match(text)
+            if label and "\x1b" not in line[4:-6]:
+                line = line.replace(label.group(2), _c(GREY, label.group(2)), 1)
+            elif not label:
+                line = line.replace(text, _c(GREY, text)) if "\x1b" not in line[4:-6] else line
+        elif re.match(r"^\d+ decided · ", text):
+            line = line.replace(text, _c(GREY, text))
+        out.append(line)
+    out.append(framed[-1])
+    return out

@@ -94,7 +94,7 @@ def test_a_closed_pane_is_the_only_one_recreated(cfg: Config, herdr: Path) -> No
     calls = do_calls(herdr)
     assert [c["command"] for c in calls] == ["pane.split", "pane.rename"]
     assert calls[1]["args"]["name"] == "forge-lead:demo"
-    assert calls[0]["args"]["argv"][:3] == ["forge", "decisions", "--follow"]
+    assert calls[0]["args"]["argv"][:3] == ["forge", "decisions", "--watch"]
     assert len(names(herdr)) == 7
 
 
@@ -219,7 +219,7 @@ def test_a_run_started_elsewhere_gets_no_second_run_pane(cfg: Config) -> None:
     steps, notes = layout.plan_with_notes(cfg, [], run_held=True)
     started = [s.args["argv"][:3] for s in steps if "argv" in s.args]
     assert ["forge", "run", "--project"] not in started
-    assert started[:2] == [["forge", "board", "--watch"], ["forge", "decisions", "--follow"]]
+    assert started[:2] == [["forge", "board", "--watch"], ["forge", "decisions", "--watch"]]
     renamed = [s.args["name"] for s in steps if s.command == "pane.rename"]
     assert "forge-run:demo" not in renamed and len(renamed) == 6
     assert any("forge run is already going" in note for note in notes), notes
@@ -254,7 +254,7 @@ def test_plan_is_pure_and_names_each_pane(cfg: Config) -> None:
     assert opened["agents"].args["space"] == "@space"  # looked up once the space exists
     splits = {s.save: s.args for s in steps if s.command == "pane.split"}
     assert (splits["lead"]["pane"], splits["lead"]["direction"]) == ("@board", "right")
-    assert splits["lead"]["argv"][:3] == ["forge", "decisions", "--follow"]
+    assert splits["lead"]["argv"][:3] == ["forge", "decisions", "--watch"]
     # agents tab: the coders side by side, the reviewer and the lead under them
     assert (splits["agent-coder-2"]["pane"], splits["agent-coder-2"]["direction"]) == (
         "@agent-coder-1",
