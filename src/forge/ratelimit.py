@@ -22,6 +22,7 @@ PROVIDERS = {
     "claude": "claude",
     "claude-local": "local",
     "fw": "fw",
+    "freehand": "codex",
     "codex": "codex",
     "agy": "agy",
 }

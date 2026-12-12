@@ -36,7 +36,7 @@ uv run --with freehand-ai==0.1.5 python scripts/coder_pilot.py --replay
 
 The first use may download dependencies. The script runs the real FreeHand CLI in a temporary directory with a temporary home, a dummy credential and a local HTTP server. A macOS sandbox limits writes to temporary storage and network access to the local endpoint. File reads are not isolated. This fixture is for fixed responses only. It is unsuitable for arbitrary model output or untrusted projects.
 
-The local server supplied a fixed command to write a small Python file, received the tool response, and replied with a final message. The CLI reported a session, a model call, tool start and end, a second model call, text and a final result with status `done`. No external model supplied a solution. FreeHand is not registered as a production Forge engine.
+The local server supplied a fixed command to write a small Python file, received the tool response, and replied with a final message. The CLI reported a session, a model call, tool start and end, a second model call, text and a final result with status `done`. No external model supplied a solution. The [opt-in FreeHand coder](FREEHAND.md) now runs separately from this replay.
 
 ## Reliability changes
 

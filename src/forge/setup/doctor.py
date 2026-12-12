@@ -29,6 +29,7 @@ ENGINE_TOOL = {
     "claude": "claude",
     "claude-local": "claude",
     "fw": "fw",
+    "freehand": "uvx",
     "codex": "codex",
     "agy": "agy",
 }
@@ -72,7 +73,10 @@ def tool_checks(cfg: Config | None) -> list[Check]:
             required.add("gh")
         for engine in used:
             required.add(ENGINE_TOOL[engine])
+    if "freehand" in used:
+        optional.append("uvx")
     bins = {
+        "uvx": cfg.engines.freehand.bin if cfg else "uvx",
         "claude": cfg.engines.claude.bin if cfg else "claude",
         "codex": cfg.engines.codex.bin if cfg else "codex",
         "agy": cfg.engines.agy.bin if cfg else "agy",

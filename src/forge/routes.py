@@ -56,6 +56,7 @@ SHORTCUTS: dict[str, tuple[str, str]] = {
     "opus": ("claude", "claude-opus-5-5"),
     "sonnet": ("claude", "claude-sonnet-5-5"),
     "haiku": ("claude", "claude-haiku-5-5"),
+    "freehand": ("freehand", ""),
     "codex": ("codex", ""),
     "agy": ("agy", ""),
     "gemini": ("agy", ""),
@@ -102,6 +103,8 @@ def parse_spec(raw: str, role: str) -> Route:
         engine, model = SHORTCUTS[spec]
     if engine not in ENGINES:
         raise RouteError(f"unknown engine {engine!r} (use one of {', '.join(ENGINES)})")
+    if engine == "freehand" and role != "coder":
+        raise RouteError("freehand only supports the coder role")
     if engine == "fw" and not model:
         raise RouteError("the fw engine needs a model, for example fw:deepseek-flash-latest[1m]")
     if engine == "claude-local":

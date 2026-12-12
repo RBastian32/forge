@@ -77,6 +77,7 @@ def compute(
         "tokens": _tokens(sessions),
         "outcomes": _outcomes(sessions),
         "review_rounds": _review_rounds(events),
+        "by_coder_engine": _coder_engines(sessions, events),
         "rulings": _rulings(events),
         "overruled": _overruled(events),
         "findings": _findings(events),
@@ -163,6 +164,45 @@ def _outcomes(sessions: list[dict[str, Any]]) -> dict[str, int]:
     out = {k: counts.pop(k, 0) for k in OUTCOMES}
     out.update(sorted(counts.items()))
     return out
+
+
+def _coder_engines(
+    sessions: list[dict[str, Any]], events: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Attribute a review decision to the session that handed off that revision."""
+    rows: dict[str, dict[str, Any]] = {}
+    authors = {}
+    pending = {}
+    measures = (
+        "input_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "output_tokens",
+        "wall_seconds",
+    )
+    for session in sessions:
+        if session.get("role") != "coder":
+            continue
+        engine = str(session.get("engine") or "unknown")
+        row = rows.setdefault(
+            engine, dict.fromkeys((*measures, "sessions", "passed", "returned"), 0)
+        )
+        row["sessions"] += 1
+        for key in measures:
+            row[key] += session.get(key) or 0
+        if session.get("session"):
+            authors[(session.get("bead"), session["session"])] = engine
+    for event in events:
+        if event.get("type") != "state_changed":
+            continue
+        bead, action = event.get("bead"), event.get("action")
+        if action == "handoff":
+            pending[bead] = authors.get((bead, event.get("session")))
+        elif action in ("pass", "return"):
+            author = pending.pop(bead, None)
+            if author:
+                rows[author]["passed" if action == "pass" else "returned"] += 1
+    return rows
 
 
 def _review_rounds(events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -326,6 +366,12 @@ def render(data: dict[str, Any]) -> str:
                 + (f"; first request median {first:,} tokens" if first else "")
             )
     out.append("Sessions by outcome: " + ", ".join(f"{k} {v}" for k, v in data["outcomes"].items()))
+    for engine, row in sorted(data["by_coder_engine"].items()):
+        out.append(
+            f"  {engine} coder: {row['sessions']} sessions, {row['wall_seconds']:.1f}s, "
+            f"{row['input_tokens']:,} uncached in, {row['cache_read_tokens']:,} cached, "
+            f"{row['output_tokens']:,} out, {row['passed']} passed, {row['returned']} returned"
+        )
     rr = data["review_rounds"]
     p = rr["passed_in_round"]
     out.append(

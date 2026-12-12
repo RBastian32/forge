@@ -14,6 +14,10 @@ __all__ = ["Engine", "Event", "Launch", "RateInfo", "SessionSpec", "Totals", "ge
 def get(name: str) -> Engine:
     if name in ("claude", "claude-local"):
         return ClaudeEngine(name)
+    if name == "freehand":
+        from forge.engines.freehand import FreeHandEngine
+
+        return FreeHandEngine()
     if name == "fw":
         return FwEngine()
     if name == "codex":

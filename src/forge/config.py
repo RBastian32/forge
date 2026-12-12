@@ -20,8 +20,8 @@ CONFIG_NAME = "forge.toml"
 
 Tier = Literal["trivial", "standard", "hard"]
 TIERS: tuple[Tier, ...] = ("trivial", "standard", "hard")
-EngineName = Literal["claude", "claude-local", "fw", "codex", "agy"]
-ENGINES: tuple[str, ...] = ("claude", "claude-local", "fw", "codex", "agy")
+EngineName = Literal["claude", "claude-local", "fw", "codex", "agy", "freehand"]
+ENGINES: tuple[str, ...] = ("claude", "claude-local", "fw", "codex", "agy", "freehand")
 Effort = Literal["", "low", "medium", "high", "xhigh", "max"]
 ReviewMode = Literal["gate", "quick", "standard", "full"]
 ROLES: tuple[str, ...] = (
@@ -361,6 +361,7 @@ class EngineSettings:
 
 @dataclass(frozen=True)
 class Engines:
+    freehand: EngineSettings = field(default_factory=lambda: EngineSettings(bin="uvx"))
     claude: EngineSettings = field(default_factory=lambda: EngineSettings(bin="claude"))
     fw: EngineSettings = field(default_factory=lambda: EngineSettings(bin="fw"))
     codex: EngineSettings = field(default_factory=lambda: EngineSettings(bin="codex"))
@@ -819,6 +820,8 @@ def _check(cfg: Config, errors: list[str]) -> None:
         if budget.max_turns < 0 or budget.max_usd < 0:
             errors.append(f"budget.{role}: max_turns and max_usd cannot be negative")
     for where, route in _all_routes(cfg):
+        if route.engine == "freehand" and not where.split("[")[0].endswith(".coder"):
+            errors.append(f"{where}: freehand only supports the coder role")
         if route.engine == "fw" and not route.model:
             errors.append(
                 f"{where}.model: the fw engine needs a model, for example deepseek-flash-latest[1m]"

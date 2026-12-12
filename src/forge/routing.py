@@ -52,6 +52,11 @@ class Choice:
     provider: str = ""
     wanted: Route | None = None  # the route that would have been used without a detour
 
+    @property
+    def uses_freehand(self) -> bool:
+        """Includes a fallback taken on behalf of a FreeHand job."""
+        return any(r is not None and r.engine == "freehand" for r in (self.route, self.wanted))
+
 
 def overrides_path(cfg: Config) -> Path:
     return cfg.state_dir / "routes.json"
@@ -244,7 +249,7 @@ class Router:
         cfg = self.cfg
         wanted, source = base_route(cfg, role, tier)
         provider = provider_of(wanted.engine)
-        if source != "override":
+        if source != "override" and wanted.engine != "freehand":
             moved = self.balanced(role, tier, wanted, avoid)
             if moved is not None:
                 return moved
@@ -260,7 +265,7 @@ class Router:
             )
             hot = self._hot(provider) if self._hot and swap else ""
             if hot:
-                alt = self._fallback(role, exclude=provider)
+                alt = self._fallback(role, exclude=provider, freehand=wanted.engine == "freehand")
                 if alt is not None:
                     return Choice(
                         alt,
@@ -294,7 +299,7 @@ class Router:
             wanted_for_fallback = wanted
 
         if cfg.rate_limits.on_limit == "fallback":
-            alt = self._fallback(role, exclude=provider)
+            alt = self._fallback(role, exclude=provider, freehand=wanted.engine == "freehand")
             if alt is not None:
                 alt = Route(alt.engine, alt.model, alt.effort, wanted_for_fallback.mode)
                 overridden = (
@@ -309,10 +314,48 @@ class Router:
                 )
         return Choice(None, "wait", f"{reason}; waiting", until, provider, wanted)
 
-    def _fallback(self, role: str, *, exclude: str) -> Route | None:
+    def freehand_fallback(self, wanted: Route, problem: str) -> Choice | None:
+        """A harness failure does not put the shared ChatGPT account on cooldown."""
+        candidates = self.cfg.rate_limits.fallback.coder or [
+            Route("codex", wanted.model, wanted.effort),
+            self.stand_in("claude", "coder", "standard", wanted),
+        ]
+        caps = self.cfg.spend
+        for alt in candidates:
+            if self.cfg.engines.get(alt.engine).sandbox != "on":
+                continue
+            # Codex CLI has no per-session dollar stop.
+            if alt.engine == "codex" and any(
+                (
+                    self.cfg.budget.coder.max_usd,
+                    caps.per_day_usd,
+                    caps.per_bead_usd,
+                    caps.codex_day_usd,
+                )
+            ):
+                continue
+            if alt.engine not in ("codex", "claude") or not self._installed(alt.engine):
+                continue
+            if not self._blocked(alt)[0]:
+                return Choice(
+                    alt,
+                    "fallback",
+                    f"{problem}. Using {alt.label()} for the coder",
+                    provider=provider_of(alt.engine),
+                    wanted=wanted,
+                )
+        return None
+
+    def _fallback(self, role: str, *, exclude: str, freehand: bool = False) -> Route | None:
         """The first configured fallback for ``role`` that can be used now."""
         key = "reviewer" if role == "integration" else role
         for alt in self.cfg.rate_limits.fallback.role(key):
+            if freehand and (
+                alt.engine != "claude"
+                or self.cfg.engines.get(alt.engine).sandbox != "on"
+                or not self._installed(alt.engine)
+            ):
+                continue
             if provider_of(alt.engine) == exclude:
                 continue
             if not self._blocked(alt)[0]:

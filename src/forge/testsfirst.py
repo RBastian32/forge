@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import fnmatch
-import os
 import shlex
 import shutil
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,11 +88,11 @@ def prove(
         return Proof("error", [], f"Could not read the diff: {exc.output}"[:DETAIL_CHARS])
     if not files:
         return Proof("no-tests", [], "The change adds or modifies no test files.")
-    tree = scratch / f"tests-first-{os.getpid()}"
+    tree: Path | None = None
     try:
         scratch.mkdir(parents=True, exist_ok=True)
         sha = gitops.head(cwd, f"{base}^{{commit}}")
-        tree = scratch / f"tests-first-{sha[:9]}-{os.getpid()}"
+        tree = scratch / f"tests-first-{sha[:9]}-{uuid.uuid4().hex}"
         # A copy that shares the project's objects, not a linked worktree: a
         # session's sandbox may not create folders in the project's .git, and
         # this writes nothing there.
@@ -122,7 +122,8 @@ def prove(
     except Exception as exc:  # noqa: BLE001 - the proof must report, not crash a handoff
         return Proof("error", files, f"The tests could not be run: {exc}"[:DETAIL_CHARS])
     finally:
-        shutil.rmtree(tree, ignore_errors=True)
+        if tree is not None:
+            shutil.rmtree(tree, ignore_errors=True)
     detail = result.tail[-DETAIL_CHARS:]
     if result.timed_out:
         return Proof("error", files, f"The tests timed out.\n{detail}".strip(), result.seconds)

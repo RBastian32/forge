@@ -107,6 +107,7 @@ class Verdict:
     wait_until: float | None = None
     needs_human: bool = False
     warnings: list[str] = field(default_factory=list)
+    remaining_usd: float | None = None
 
 
 def _cap(cfg: Config, provider: str) -> float:
@@ -136,11 +137,13 @@ def check(
         return Verdict(True)  # a local model costs nothing and has no account
     s = cfg.spend
     warnings: list[str] = []
+    remaining: list[float] = []
     wait = next_midnight(now)
 
     if s.per_bead_usd > 0:
         limit = s.per_bead_usd + max(0.0, extra)
         used = ledger.spent_on_bead(project_key(cfg), bead)
+        remaining.append(limit - used)
         if used >= limit:
             return Verdict(
                 False,
@@ -158,6 +161,7 @@ def check(
     ):
         if limit <= 0:
             continue
+        remaining.append(limit - spent)
         if spent >= limit:
             return Verdict(
                 False,
@@ -168,7 +172,7 @@ def check(
             pct = round(100 * spent / limit)
             label = "all" if name == "all providers" else name
             warnings.append(f"{label}: {_usd(spent)} est. of {_usd(limit)} today ({pct}%)")
-    return Verdict(True, warnings=warnings)
+    return Verdict(True, warnings=warnings, remaining_usd=min(remaining, default=None))
 
 
 def summary(cfg: Config, ledger: Ledger, *, now: float | None = None, days: int = 7) -> Result:

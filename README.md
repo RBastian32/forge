@@ -200,7 +200,7 @@ forge decide mt-a1b "Look again." --review
 
 ## Models and usage
 
-The shorter coder prompt is opt-in with `minimal_coder = true` under `[routing]`. [Pilot results and FreeHand replay](docs/CODER_PILOT.md) explain what was measured.
+The shorter coder prompt is opt-in with `minimal_coder = true` under `[routing]`. [Pilot results and FreeHand replay](docs/CODER_PILOT.md) explain what was measured. The [experimental FreeHand coder](docs/FREEHAND.md) is available on macOS.
 
 ```sh
 forge route                    # which model does which job

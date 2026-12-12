@@ -72,6 +72,7 @@ def run_gate(
     timeout: int = 1200,
     env: dict[str, str] | None = None,
     sha: str = "",
+    argv: list[str] | None = None,
 ) -> GateResult:
     """Run ``command`` with bash in ``cwd``, in its own process group.
 
@@ -80,7 +81,7 @@ def run_gate(
     """
     start = time.time()
     proc = subprocess.Popen(
-        ["bash", "-c", command],
+        argv if argv is not None else ["bash", "-c", command],
         cwd=cwd,
         env=clean_env() if env is None else env,
         stdin=subprocess.DEVNULL,

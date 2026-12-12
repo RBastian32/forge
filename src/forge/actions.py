@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,7 @@ from forge.beads import (
     Update,
 )
 from forge.config import TIERS, parse_duration
-from forge.gate import GateResult
+from forge.gate import GateResult, run_gate
 from forge.records import read_json, write_json_atomic
 from forge.states import (
     NEW,
@@ -177,6 +177,15 @@ def _save_summary(project: Project, bead_id: str, round_no: int, summary: str) -
         (folder / f"summary-r{round_no}.md").write_text(summary.strip() + "\n")
 
 
+def gate_runner(project: Project, bead: Bead) -> Callable[..., GateResult]:
+    """Apply the same boundary at handoff, test proof, and trial merge."""
+    if project.store.bead_state(bead.id).get("freehand_confined"):
+        from forge.engines.freehand import confined_gate
+
+        return confined_gate
+    return run_gate
+
+
 def handoff(
     project: Project,
     bead_id: str,
@@ -284,7 +293,8 @@ def handoff(
             bead=bead_id,
             secrets=len(hits),
         )
-    result, rerun = gate_with_rerun(project, gate_of(project, bead), cwd, sha=sha)
+    runner = gate_runner(project, bead)
+    result, rerun = gate_with_rerun(project, gate_of(project, bead), cwd, sha=sha, runner=runner)
     store.event(
         "gate",
         bead=bead_id,
@@ -299,7 +309,7 @@ def handoff(
         return _gate_failed(project, bead, result, role=role, session=session)
     proof_note = ""
     if cfg.tests.first != "off" and state != "rebase":
-        refused, proof_note = tests_first(project, bead, cwd, base, session=session)
+        refused, proof_note = tests_first(project, bead, cwd, base, session=session, runner=runner)
         if refused is not None:
             return refused
 
@@ -466,7 +476,12 @@ def verify_base(project: Project, base: str, gate: str) -> GateResult:
 
 
 def gate_with_rerun(
-    project: Project, command: str, cwd: Path, *, sha: str = ""
+    project: Project,
+    command: str,
+    cwd: Path,
+    *,
+    sha: str = "",
+    runner: Callable[..., GateResult] = run_gate,
 ) -> tuple[GateResult, dict[str, Any]]:
     """Run a gate; a failure is run once more before it is believed, and tests
     that fail only the first time go on the project's flaky list."""
@@ -480,6 +495,7 @@ def gate_with_rerun(
         timeout=parse_duration(cfg.project.gate_timeout),
         flaky=known,
         rerun=cfg.flaky.rerun,
+        runner=runner,
         sha=sha,
     )
     if info.get("flaky"):
@@ -537,7 +553,13 @@ def scan_for_secrets(project: Project, cwd: Path, base: str, ref: str = "HEAD") 
 
 
 def tests_first(
-    project: Project, bead: Bead, cwd: Path, base: str, *, session: str = ""
+    project: Project,
+    bead: Bead,
+    cwd: Path,
+    base: str,
+    *,
+    session: str = "",
+    runner: Callable[..., GateResult] = run_gate,
 ) -> tuple[Result | None, str]:
     """The proof that the bead's tests came first: on the base commit, with
     only the new test files added, the tests must fail.
@@ -555,6 +577,7 @@ def tests_first(
         timeout=parse_duration(cfg.tests.timeout),
         scratch=cfg.state_dir / "tmp",
         setup=cfg.project.setup,
+        runner=runner,
     )
     store.set_bead_state(
         bead.id, tests_first={"status": proof.status, "tests": proof.tests, "detail": proof.detail}

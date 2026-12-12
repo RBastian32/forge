@@ -141,7 +141,13 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
         listed = ", ".join(files[:8]) or "see git merge output"
         return _send_back(project, bead, "conflict", f"{branch} conflicts with {base} in: {listed}")
     trial = gitops.head(worktree)
-    gate, _ = actions.gate_with_rerun(project, actions.gate_of(project, bead), worktree, sha=trial)
+    gate, _ = actions.gate_with_rerun(
+        project,
+        actions.gate_of(project, bead),
+        worktree,
+        sha=trial,
+        runner=actions.gate_runner(project, bead),
+    )
     store.event(
         "gate",
         bead=bead.id,

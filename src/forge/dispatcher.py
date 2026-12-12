@@ -100,6 +100,7 @@ class Job:
     session_id: str = ""
     started: float = 0.0
     pgid: int = 0
+    remaining_usd: float | None = None
     state_before: str = ""
     tier_before: str = ""
     stop_key: str = ""  # a lead job: the stop the lead was shown
@@ -365,6 +366,7 @@ class Dispatcher:
             )
             return
         self.cfg = cfg
+        self._preflight.clear()
         self.project.cfg = cfg
         self.router.cfg = cfg
         self.usage.cfg = cfg
@@ -1092,6 +1094,17 @@ class Dispatcher:
                     self.lead_delayed(job, choice.note or "no model is free for it")
                 continue
             problem = self.preflight(choice.route)
+            if choice.route.engine == "freehand":
+                from forge.engines.freehand import UNAVAILABLE
+
+                if not problem and state_of(job.bead) == "rebase":
+                    problem = f"{UNAVAILABLE}: a rebase requires Git"
+                if problem.startswith(UNAVAILABLE):
+                    replacement = self.router.freehand_fallback(choice.route, problem)
+                    if replacement and replacement.route:
+                        choice = replacement
+                        problem = self.preflight(replacement.route)
+            assert choice.route is not None
             if problem:
                 if self.say_once(
                     f"preflight:{problem}", f"cannot use {choice.route.label()}: {problem}"
@@ -1182,6 +1195,16 @@ class Dispatcher:
             if isinstance(allowed, (int, float))
             else 0.0,
         )
+        job.remaining_usd = verdict.remaining_usd
+        # A FreeHand session or its substitute needs exclusive use of the
+        # allowance until its actual cost is recorded in this dispatcher.
+        for other in self.running.values():
+            if not other.choice or not (choice.uses_freehand or other.choice.uses_freehand):
+                continue
+            if cfg.spend.per_day_usd or (
+                spend._cap(cfg, provider) and provider_of(other.route.engine) == provider
+            ):
+                return True
         day = time.strftime("%Y-%m-%d", time.localtime(now))
         for warning in verdict.warnings:
             if self.say_once(
@@ -1403,6 +1426,9 @@ class Dispatcher:
             "plan": planner.PLAN_SCHEMA,
             "lead": lead.LEAD_SCHEMA,
         }.get(job.kind)
+        max_usd = budget.max_usd
+        if job.choice and job.choice.uses_freehand and job.remaining_usd is not None:
+            max_usd = min(max_usd or job.remaining_usd, job.remaining_usd)
         spec = SessionSpec(
             session_id=job.session_id,
             role=job.role,
@@ -1413,12 +1439,15 @@ class Dispatcher:
             cfg=cfg,
             work_dir=cfg.state_dir / "sessions" / job.session_id,
             max_turns=budget.max_turns,
-            max_usd=budget.max_usd,
+            max_usd=max_usd,
             schema=schema,
             review_base=actions.base_of(self.project, job.bead) if job.kind == "review" else "",
             skills=bool(getattr(ctx, "simplify", False)),
         )
         launch = engine.launch(spec)
+        if job.route.engine == "freehand":
+            # Retain confinement for later rounds, including after a fallback or restart.
+            self.store.set_bead_state(job.bead.id, freehand_confined=True)
         env = sandbox.session_env(
             cfg,
             role=job.role,
@@ -1491,6 +1520,17 @@ class Dispatcher:
                     on_start=lambda pgid: setattr(job, "pgid", pgid),
                     stop=self.stop,
                 )
+                if job.route.engine == "freehand" and isinstance(outcome, SessionResult):
+                    if max_usd and outcome.totals.subtype == "done":
+                        cost, _ = engine.cost(outcome.totals, job.route, cfg)
+                        if cost is None or cost >= max_usd:
+                            outcome.totals.is_error = True
+                            outcome.totals.subtype = "error_max_budget_usd"
+                    # Keep the slot occupied through the gate, without blocking other jobs.
+                    try:
+                        self.finish_freehand(job, outcome, self.tracker.show(job.bead.id))
+                    except Exception as exc:  # noqa: BLE001 - retain usage on a failed handoff
+                        self.log(f"handoff  {job.bead.id} refused: {exc}")
             except BaseException as exc:  # noqa: BLE001 - reported by the main loop
                 outcome = exc
             self.done.put((job, outcome))
@@ -2184,9 +2224,64 @@ class Dispatcher:
             return False
         return True
 
+    def finish_freehand(self, job: Job, result: SessionResult, bead: Bead) -> None:
+        """Only the dispatcher can commit and change tracker state."""
+        from forge.engines import freehand
+
+        if result.timed_out or result.interrupted:
+            return
+        if result.crashed or self.stop.is_set():
+            return
+        if result.totals.is_error or state_of(bead) != job.state_before or not job.worktree:
+            return
+        line = result.totals.result_text.strip().split("\n")[-1]
+        action, _, payload = line.partition(" ")
+        if action == "FORGE_PARK" and payload.strip():
+            outcome = actions.park(
+                self.project,
+                bead.id,
+                payload,
+                role="coder",
+                cwd=job.worktree,
+                session=job.session_id,
+            )
+        elif action == "FORGE_HANDOFF":
+            try:
+                summary = freehand.commit(job.worktree, payload)
+            except (ValueError, OSError, gitops.GitError) as exc:
+                self.log(f"handoff  {bead.id} refused: {exc}")
+                return
+            outcome = actions.handoff(
+                self.project,
+                bead.id,
+                cwd=job.worktree,
+                summary=summary,
+                session=job.session_id,
+            )
+        else:
+            return
+        self.log(f"freehand {bead.id}: {outcome.message}")
+
     def after_code(self, job: Job, result: SessionResult, bead: Bead, *, limited: bool) -> None:
         store, cfg = self.store, self.cfg
         saved = store.bead_state(bead.id)
+        if (
+            job.route.engine == "freehand"
+            and not limited
+            and (result.crashed or result.totals.subtype == "error")
+        ):
+            from forge.engines.freehand import UNAVAILABLE
+
+            self._preflight[("freehand", job.route.model)] = (
+                self.clock(),
+                f"{UNAVAILABLE}: previous session failed",
+            )
+            if self.router.freehand_fallback(job.route, UNAVAILABLE):
+                store.set_bead_state(
+                    bead.id,
+                    session_note="FreeHand failed. Check for unfinished edits.",
+                )
+                return
         if saved.get("block_request") and state_of(bead) in ("coding", "returned", "rebase"):
             outcome = actions.resolve_block(self.project, bead, str(saved["block_request"]))
             self.log(f"block    {bead.id}: {outcome.message}")

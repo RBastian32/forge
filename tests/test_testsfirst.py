@@ -262,3 +262,18 @@ def test_an_error_names_the_real_reason_not_gits_first_line() -> None:
     )
     text = describe(Proof("error", ["test_a.py"], detail))
     assert "could not create directory" in text and "Operation not permitted" in text
+
+
+def test_overlapping_proofs_preserve_each_others_checkout(repo, tmp_path):
+    base = branch(repo)
+    commit_file(repo, "test_app.py", "assert False\n")
+    results = []
+
+    def overlap(command, cwd, **kw):
+        results.append(prove_it(repo, base, tmp_path).status)
+        results.append((cwd / "test_app.py").exists())
+        return run_gate(command, cwd, **kw)
+
+    proof = prove_it(repo, base, tmp_path, runner=overlap)
+    assert results == ["proved", True]
+    assert proof.status == "proved"
