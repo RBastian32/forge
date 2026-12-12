@@ -2,6 +2,8 @@
 
 FreeHand is an opt-in experiment for coding tasks on macOS. Existing Forge routes keep their defaults. Start with a small, trusted project whose test command can run offline with system tools. See the [earlier client comparison](evidence/forge-freehand-live.md) for the reason to try it.
 
+The [phase two benchmark](evidence/forge-phase2.md) replays three historical Forge bugs and reports the limits of the live comparison.
+
 ## Setup
 
 Forge uses the cached Python runtime from `freehand-ai==0.1.5` through `uvx`. The first command below downloads the pinned package if needed. Run the second only if FreeHand needs a ChatGPT sign-in. Keep login details in the terminal.

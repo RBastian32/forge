@@ -44,6 +44,12 @@ def test_failure(result: GateResult) -> bool:
         return False
     output = re.sub(r"\x1b\[[0-9;]*m", "", result.tail)
     if re.search(r"(?:^|[ /])vitest run\b", result.command):
+        # A failed assertion alongside a suite load error is inconclusive.
+        if re.search(
+            r"(?m)^[ \t]*(?:[⎯─-]*[ \t]*Failed Suites?\s+[1-9]\d*\b|Errors?\s+[1-9]\d* errors?\b)",
+            output,
+        ):
+            return False
         return bool(re.search(r"(?m)^\s*Tests\s+\d+ failed\b", output))
     if re.search(r"(?:^|[ /])pytest\b", result.command):
         # Counts in assertion messages are not pytest outcomes. At -qq only

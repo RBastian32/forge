@@ -270,3 +270,24 @@ esac
     result = go(root, use_uv=False, github="off", gate="npm test")
     assert result.ok and result.data["gate"]["passed"], result.message
     assert (root / "node_modules" / "installed").exists() != installed
+
+
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        ("", True),
+        (
+            "⎯⎯ Failed Suites 1 ⎯⎯\n FAIL test_y.ts [ test_y.ts ]\nError: Cannot find module\n",
+            False,
+        ),
+        ("── Failed Suites 2 ──\n", False),
+        ("\x1b[31m⎯ Failed Suites 1 ⎯\x1b[0m\n", False),
+        ("  Errors  1 error\n", False),
+        ("⎯⎯ Failed Tests 1 ⎯⎯\n", True),
+    ],
+)
+def test_vitest_runner_errors_are_not_proof(heading, expected):
+    from forge.gate import GateResult, test_failure
+
+    output = heading + " Test Files  2 failed (2)\n      Tests  1 failed (1)"
+    assert test_failure(GateResult(False, 1, 0.1, output, "vitest run check.ts")) is expected
