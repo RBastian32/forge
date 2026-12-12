@@ -81,7 +81,7 @@ The lead decides from what is written. Put the plan, the reference facts and the
 
 [The delivery guide](docs/DELIVERY.md) covers parallel groups, browser interactions, screenshot checks and the desktop dashboard. Run `forge app` to see [worker activity](docs/evidence/forge-overview.png) and compare [results by task type](docs/evidence/forge-results.png).
 
-Choose **Preview** in `forge app` to [try a local web build alongside chat](docs/DELIVERY.md#live-web-preview). Switch between the main project and a worker’s copy, test three screen sizes and see changes after a rebuild.
+Choose **Preview** in `forge app` to [try a local web build alongside chat](docs/DELIVERY.md#live-web-preview). Switch between the main project and a worker’s copy, test three screen sizes and see changes after a rebuild. In **Main project**, [select an element and describe a change](docs/DELIVERY.md#edit-a-visual-element). Compare the draft with the original, review the checks and approve or discard the edit. [See the editor](docs/evidence/forge-element-edit.png).
 
 ## Give it work
 

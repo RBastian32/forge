@@ -529,6 +529,18 @@
         <button id="expandsite" aria-label="Expand preview" title="Expand preview" data-icon="expand"></button>
       </div>
     </div>
+    <div id="studiobar">
+      <button id="selectelement" data-icon="pick" aria-pressed="false" disabled>Select element</button>
+      <button id="vite" hidden></button>
+      <button id="undoedit" hidden>Undo edit</button>
+      <span class="small soft" id="studiostatus" role="status"></span>
+    </div>
+    <div id="comparebar" hidden>
+      <button data-compare="before">Before</button>
+      <button data-compare="after">After</button>
+      <button data-compare="split">Split</button>
+      <input id="split" aria-label="Comparison split" type="range" value="50" min="0" max="100" hidden>
+    </div>
     <div id="canvas">
       <div id="previewhint" hidden>
         <div data-icon="desktop"></div>
@@ -536,6 +548,7 @@
         <p id="previewhelp"></p>
         <button id="askbuild">Plan a web build</button>
       </div>
+      <iframe id="draftframe" title="Proposed change" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
       <iframe id="siteframe" title="Project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
     </div>
     <div class="previewfoot">
@@ -543,6 +556,29 @@
     </div>
   </section>
   <aside class="rail">
+    <section id="editpanel" class="card" hidden>
+      <h2 data-icon="pick">Edit element<button id="canceledit" class="quiet">Close</button></h2>
+      <div class="editbody">
+        <div id="selected"></div>
+        <div id="editlog" role="log" aria-label="Edit conversation"></div>
+        <div id="editresult" hidden>
+          <div id="editchecks"></div>
+          <details><summary id="editfile"></summary><pre id="editdiff"></pre></details>
+          <div class="actions"><button id="approveedit" class="primary">Approve</button>
+            <button id="discardedit">Discard</button></div>
+        </div>
+      </div>
+      <div class="editform">
+        <div id="editerror" role="alert" class="reply bad" hidden></div>
+        <label for="editmode">Edit with</label>
+        <select id="editmode"><option value="local">Quick edit · local</option><option value="claude">Claude · custom</option></select>
+        <p class="small soft" id="edithelp"></p>
+        <textarea id="editrequest" aria-label="Edit request" placeholder="What should change?" maxlength="3000"></textarea>
+        <button class="primary" id="sendedit">Preview edit</button>
+        <p class="small soft">Runs your project checks in a temporary copy. Approval saves one file locally.</p>
+      </div>
+    </section>
+
     <section class="card chat">
       <h2 data-icon="plan">Plan with Forge <button class="quiet" id="newchat" title="Start a new conversation">New chat</button></h2>
       <div class="talk" id="talk" role="log" aria-label="Planning conversation"></div>
@@ -632,6 +668,7 @@ async function act(action, body, button) {
 
 // Static line icons use the surrounding text color in both themes.
 const icons = {
+  pick: "M4 3l16 8-7 2-2 7zM13 13l8 8",
   desktop: "M2 4h20v13H2zM12 17v4m-5 0h10",
   tablet: "M4 2h16v20H4zM11 19h2",
   mobile: "M6 2h12v20H6zM11 19h2",
@@ -662,6 +699,7 @@ function icon(name) {
 document.querySelectorAll("[data-icon]").forEach(node => node.prepend(icon(node.dataset.icon)));
 
 /* preview.js */
+/* studio.js */
 let view = "home", expanded = false;
 const compact = matchMedia("(max-width: 960px)");
 function selectView(next) {

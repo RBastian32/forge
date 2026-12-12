@@ -49,6 +49,7 @@ from forge import (
     showbead,
     speccheck,
     stats,
+    studio,
     work,
 )
 from forge.api import Project, Result
@@ -943,7 +944,7 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Result:
 def page() -> str:
     assets = resources.files("forge.data")
     html = assets.joinpath("ui.html").read_text()
-    for name in ("preview.js", "preview.css"):
+    for name in ("preview.js", "preview.css", "studio.js"):
         html = html.replace(f"/* {name} */", assets.joinpath(name).read_text())
     return html
 
@@ -1017,11 +1018,19 @@ class Hub:
         self.stamp = code_stamp()
         self.port = 0
         self.previews = preview.Previews()
+        self.studios: dict[Path, studio.Studio] = {}
         self.stop = threading.Event()
         if first is not None:
             registry.add(first.cfg.primary, first.cfg.project.name)
         if supervise:
             threading.Thread(target=self._watch, daemon=True).start()
+
+    def editor(self, project: Project) -> studio.Studio:
+        home = project.cfg.primary
+        with self.lock:
+            if home not in self.studios:
+                self.studios[home] = studio.Studio(project.cfg, self.previews)
+            return self.studios[home]
 
     def projects(self) -> list[dict[str, str]]:
         return registry.known()
@@ -1132,6 +1141,8 @@ class Hub:
         argv = [sys.executable, "-m", "forge", "app", "--no-open", "--port", str(self.port)]
         if self.first is not None:
             argv += ["--project", str(self.first.cfg.primary)]
+        for editor in list(self.studios.values()):
+            editor.close()
         threading.Timer(0.4, os.execv, args=(sys.executable, argv)).start()
         return Result(True, "Restarting. The page reloads in a moment.")
 
@@ -1213,15 +1224,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result = self.hub.restart()
             elif project is None:
                 result = Result.fail("There is no project yet. Create one first.", 2)
-            elif action == "preview":
+            elif action in ("preview", "studio"):
                 key = body.get("project", "")
                 if key and not any(
                     row["key"] == key and row["path"] == str(project.cfg.primary)
                     for row in self.hub.projects()
                 ):
                     result = Result.fail("Unknown preview project.", 2)
+                elif action == "studio":
+                    result = self.hub.editor(project).action(body)
+                elif body.get("source", "main") == "main":
+                    result = self.hub.editor(project).current()
                 else:
-                    result = self.hub.previews.status(project.cfg, body.get("source", "main"))
+                    result = self.hub.previews.status(project.cfg, body.get("source"))
             else:
                 result = act(project, action, body)
         except Exception as exc:  # noqa: BLE001 - said on the page, never a dead server
@@ -1253,6 +1268,8 @@ def make_server(
     class AppServer(http.server.ThreadingHTTPServer):
         def server_close(self) -> None:
             hub.stop.set()
+            for editor in list(hub.studios.values()):
+                editor.close()
             hub.previews.close()
             super().server_close()
 

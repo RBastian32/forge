@@ -62,13 +62,34 @@ Forge looks for a UTF-8 `index.html` in the first matching folder under the sele
 4. `site/`
 5. `public/`
 
-Use a folder containing only the files intended for the browser. Keep secrets, private JSON and source files outside it. The preview reads the build on disk. For a compiled site, run its usual build or watch command in the selected checkout. Forge does not run project scripts or start a backend when you open Preview. If there’s no build, **Plan a web build** opens chat with an editable request when the composer is empty. Nothing is sent until you choose **Send**.
+Use a folder containing only the files intended for the browser. Keep secrets, private JSON and source files outside it. The preview reads the build on disk. For compiled sites, run the usual build or watch command in the selected checkout, or use the managed Vite option below. If there’s no build, **Plan a web build** opens chat with an editable request when the composer is empty. Nothing is sent until you choose **Send**.
 
 - The page opens when a build appears. Forge checks the entry page and up to 2,047 other requested paths roughly every two seconds. Changes reload the entry page and reset in-page state. **Reload preview** forces a refresh.
 - **Desktop**, **Tablet** and **Mobile** set the viewport to 1440 × 900, 768 × 1024 and 390 × 844. The workspace scales it to fit. Changing sizes keeps the current page and its state. Use **Expand preview** for more room and **Escape** to return.
-- Switching views unloads the page and stops polling. Unsent chat text stays in the workspace. The preview address expires after a minute without polling. Closing Forge stops the listener.
+- Switching views unloads the page and stops polling. Unsent chat text stays in the workspace. The preview address expires after a minute without polling, except while a draft keeps both versions open. Closing Forge stops the listener.
 - Use a browser that resolves `*.localhost` to loopback. Tested in Chrome. Each build is served on a separate local origin in a sandboxed frame. Scripts can run and fetch local assets. External API calls, hosted fonts, persisted browser storage, sign-in and form submissions may be blocked. Use trusted builds. This preview does not emulate device hardware or replace testing the deployed application.
 - The server reads supported web assets up to 32 MiB each. Hidden paths, links and files outside the build are excluded. Use actual HTML pages or hash routes for navigation.
+
+### Managed Vite preview
+
+For a trusted Vite project, choose **Main project → Start Vite**. The button appears when Node is on your path and the project root contains both `index.html` and `node_modules/vite/bin/vite.js`. Starting the watcher runs project code, including Vite plugins. Forge uses the existing installation and serves a temporary development build on its local preview server. Edits trigger a rebuild and page reload. Hot module replacement and backend servers are outside this workflow.
+
+The watcher pauses after 90 seconds without preview requests unless a draft is open. Returning to Preview resumes it. **Stop Vite** turns it off until you start it again. Quitting Forge also stops the process.
+
+## Edit a visual element
+
+[Desktop editor](evidence/forge-element-edit.png) · [Phone editor](evidence/forge-element-mobile.png)
+
+1. Open **Preview → Main project**. Worker previews are read-only. For Vite, start the watcher and use the entry page. For a static site, open the page to edit. Check that this is the file you maintain. A later build may overwrite edits to generated HTML.
+2. Choose **Select element** and click a heading or button. Press **Escape** to cancel selection.
+3. In **Quick edit · local**, try “Change text to Publish” on a plain HTML button. Choose **Preview edit**, then try “Make it larger and blue” to refine the same draft. Quick edits support a small set of label and style changes. Ambiguous markup can require a unique ID or a different selection.
+4. For a custom request or a component rendered by JavaScript, choose **Claude · custom**. This requires a signed-in Claude CLI and sends the request, selection and up to six relevant source files (55,000 bytes total) to Claude. The CLI receives a $1 budget per request. Only use this option with code you can share.
+5. Compare **Before** and **After** or drag the **Split** slider. Open **View changes** to check the file and exact diff, especially when a component appears more than once. Refine the request or choose **Discard** to drop the draft.
+6. When the project checks pass, **Approve** saves one existing file locally. You decide when to commit. If the original or other checked inputs changed, discard the stale draft and select again. **Undo edit** restores the last approved file only while its contents and the Git commit still match.
+
+Forge keeps one draft per project while the app runs. A page refresh recovers the pending review. Quitting the app drops it. Undo retains a local copy of the last file in Forge’s project state.
+
+Use trusted projects. Previewing an edit runs your configured checks in a temporary project copy, and rebuilds Vite projects there. The copy excludes hidden files, Git metadata, symlinked source and common caches. It allows up to 300 MiB of project files plus a separate copy of installed Node dependencies. Checks have two minutes to finish. On macOS with `sandbox-exec`, draft checks and builds run offline with writes limited to temporary files. Checks that require Git history, local environment files or network access may fail. Other systems run these commands with your normal user permissions.
 
 ## Browser checks for static websites
 

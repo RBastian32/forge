@@ -11,12 +11,16 @@ const preview = (() => {
     const [w, h] = devices[device];
     const scale = Math.min(1, (canvas.clientWidth - 24) / w, (canvas.clientHeight - 24) / h);
     if (scale <= 0) return;
-    frame.width = w;
-    frame.height = h;
-    frame.style.transform = "translate(-50%, -50%) scale(" + scale + ")";
+    for (const page of [frame, $("draftframe")]) {
+      page.width = w;
+      page.height = h;
+      page.style.transform = "translate(-50%, -50%) scale(" + scale + ")";
+    }
+    canvas.style.setProperty("--site-width", w * scale + "px");
+    canvas.style.setProperty("--site-height", h * scale + "px");
     $("dimensions").textContent = w + " × " + h + " · " + Math.round(scale * 100) + "%";
   }
-  new ResizeObserver(fit).observe(canvas);
+  new ResizeObserver(() => requestAnimationFrame(fit)).observe(canvas);
   const sizes = panel.querySelectorAll("[data-device]");
   function resize(name) {
     device = name;
@@ -39,7 +43,8 @@ const preview = (() => {
   });
 
   window.addEventListener("message", e => {
-    if (e.source === frame.contentWindow && e.data === "forge:exit-expanded-preview" &&
+    if ((e.source === frame.contentWindow || e.source === $("draftframe").contentWindow) &&
+        e.data === "forge:exit-expanded-preview" &&
         panel.classList.contains("wide")) wide(false);
   });
 
@@ -63,6 +68,7 @@ const preview = (() => {
       if (generation !== id) return;
       if (!result.ok) throw new Error(result.text);
       const {url, root, revision} = result.data;
+      studio.live(result.data);
       if (!url) {
         message("Waiting for a web build",
           "This view will open automatically when an index.html appears in dist, build, out, site or public. You can also choose another source.", "Watching");
@@ -70,7 +76,7 @@ const preview = (() => {
         loaded = url + revision;
         $("previewhint").hidden = true;
         frame.hidden = false;
-        frame.src = url;
+        frame.src = url + studio.path();
         fit();
         status.textContent = "Live · " + root + "/index.html";
         status.className = "live";
@@ -85,7 +91,7 @@ const preview = (() => {
     clearTimeout(timer);
     update(++generation, true);
   }
-  source.onchange = () => { unload(); restart(); };
+  source.onchange = () => { studio.change(); unload(); restart(); };
   $("reloadsite").onclick = restart;
   $("askbuild").onclick = () => {
     wide(false);
@@ -96,6 +102,8 @@ const preview = (() => {
   };
 
   return {
+    collapse() { wide(false); },
+    reload() { if (view === "preview") restart(); },
     open() {
       const selected = source.value || "main";
       const choices = [new Option("Main project", "main")];
@@ -106,9 +114,11 @@ const preview = (() => {
       }
       source.replaceChildren(...choices);
       source.value = selected;
+      studio.open();
       restart();
     },
     close() {
+      studio.close();
       ++generation;
       clearTimeout(timer);
       wide(false);

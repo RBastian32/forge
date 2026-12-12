@@ -11,6 +11,7 @@ import stat
 import threading
 import time
 from collections.abc import Iterator
+from importlib import resources
 from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import unquote, urlsplit
@@ -165,7 +166,8 @@ class AssetHandler(http.server.BaseHTTPRequestHandler):
         if mime == "text/html":
             mime += "; charset=utf-8"
             if self.headers.get("Sec-Fetch-Dest") == "iframe":
-                data += ESCAPE
+                picker = resources.files("forge.data").joinpath("select.js").read_bytes()
+                data += ESCAPE + b"<script>" + picker + b"</script>"
         self.send_response(code)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
@@ -212,7 +214,21 @@ class Previews:
             return Result.fail("Unknown preview source.", 2)
         base = folders[source]
         root = next((base / r for r in ROOTS if _version(base / r, "index.html")), None)
-        if root is None:
+        return self.publish(root)
+
+    def hold(self, url: str, active: bool) -> None:
+        """Keep an in-progress comparison reachable across tab switches."""
+        with self.lock:
+            site = self.sites.get(urlsplit(url).netloc)
+            if site:
+                site.expires = float("inf") if active else time.monotonic() + LEASE
+
+    def retire(self, root: Path) -> None:
+        with self.lock:
+            self.sites = {key: s for key, s in self.sites.items() if s.root != root}
+
+    def publish(self, root: Path | None) -> Result:
+        if root is None or not _version(root, "index.html"):
             return Result(True, data={"url": "", "root": "", "revision": 0})
         with self.lock:
             if self.closed:
@@ -227,7 +243,7 @@ class Previews:
             if not site:
                 site = Site(root, self.server.server_port)
                 self.sites[site.host] = site
-            site.expires = now + LEASE
+            site.expires = max(site.expires, now + LEASE)
         return Result(
             True, data={"url": f"http://{site.host}/", "root": root.name, "revision": site.poll()}
         )
