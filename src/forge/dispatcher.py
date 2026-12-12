@@ -38,6 +38,7 @@ from forge import (
     review,
     sandbox,
     testsfirst,
+    work,
 )
 from forge import remote as remote_mod
 from forge.api import Project
@@ -1139,7 +1140,13 @@ class Dispatcher:
             and self.store.bead_state(job.bead.id).get("rung") == actions.RUNG_UP
         ):
             return choice
-        return self.router.consider(choice, job.tier, avoid=avoid, preflight=self.preflight)
+        return self.router.consider(
+            choice,
+            job.tier,
+            avoid=avoid,
+            work_type=work.classify(job.bead),
+            preflight=self.preflight,
+        )
 
     def cheap_first(self, job: Job, choice: Choice, *, preview: bool = False) -> Choice:
         """``[routing] ladder``: a standard bead whose tests were written first
@@ -1334,6 +1341,8 @@ class Dispatcher:
                     "label": choice.route.label() if choice.route else "",
                     "effort": choice.route.effort if choice.route else "",
                     "source": choice.source,
+                    **({"work_type": work.classify(job.bead)} if job.kind == "code" else {}),
+                    **({"adaptive": choice.advice} if choice.advice else {}),
                     "slot": free[0] if free and not wait else "",
                     "wait": wait or None,
                     "note": choice.note or None,
@@ -2169,6 +2178,7 @@ class Dispatcher:
         }
         if job.kind == "code":
             row["requested_model"] = job.route.model
+            row["work_type"] = work.classify(job.bead)
             if job.choice and job.choice.advice:
                 row["adaptive"] = job.choice.advice
         self.store.session_record(row)

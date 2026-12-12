@@ -36,7 +36,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from forge import gitops, speccheck
+from forge import gitops, speccheck, work
 from forge.api import Project, Result
 from forge.beads import OPEN_STATUSES, Bead
 from forge.config import TIERS
@@ -49,7 +49,17 @@ META_PLAN = "forge.plan"
 META_KEY = "forge.plan_key"
 TOP_FIELDS = frozenset({"name", "spec", "tasks"})
 TASK_FIELDS = frozenset(
-    {"key", "title", "description", "design", "acceptance", "tier", "depends_on"}
+    {
+        "key",
+        "title",
+        "description",
+        "design",
+        "acceptance",
+        "tier",
+        "depends_on",
+        "work_type",
+        "writes",
+    }
 )
 # Every status a bead can have: a task that was deferred or blocked exists too.
 EVERY_STATUS = ("open", "in_progress", "blocked", "deferred", "closed")
@@ -103,11 +113,16 @@ def read(path: Path) -> tuple[list[dict[str, Any]], str, str] | str:
                 f"{path.name}: tasks[{index}] ({item.get('key') or 'no key'}) has unknown "
                 f"field(s) {', '.join(unknown)}. Known: {', '.join(sorted(TASK_FIELDS))}."
             )
-        depends = item.get("depends_on") or []
+        try:
+            details = work.details(item)
+        except ValueError as exc:
+            return f"{path.name}: tasks[{index}]: {exc}"
+        depends = item.get("depends_on", [])
         if not isinstance(depends, list):
             return f"{path.name}: tasks[{index}].depends_on is not a list of keys."
         tasks.append(
             {
+                **details,
                 "key": str(item.get("key") or "").strip(),
                 "title": str(item.get("title") or "").strip(),
                 "description": _text(item.get("description")),
@@ -240,6 +255,10 @@ def _changes(
             bead.status not in OPEN_STATUSES or bead.assignee or state_of(bead) != NEW
         ):
             fields.remove("tier")
+        wanted = work.metadata(task)
+        for field in (work.TYPE_KEY, work.FILES_KEY):
+            if bead.metadata.get(field) != wanted.get(field):
+                fields.append(field.removeprefix("forge."))
         blockers = {d.id for d in bead.dependencies if d.dep_type == "blocks"}
         if blockers != {existing.get(k) for k in task["depends_on"]}:
             fields.append("depends_on")
@@ -279,6 +298,7 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
             problems=problems,
         )
     ordered = _check_order(tasks)
+    waves = work.schedule(ordered)
     beads = _existing(project, name)
     existing = {key: bead.id for key, bead in beads.items()}
     changed = _changes(project, ordered, existing, spec)
@@ -301,12 +321,13 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
         head = f"Would create {len(todo)} task(s) from {path.name}"
         if existing:
             head += f" ({len(existing)} exist already and are left as they are)"
-        listing = "\n".join(f"  {_line(t)}" for t in todo)
+        listing = "\n".join(f"  {_line(t)}" for t in todo) + "\n" + work.describe(waves)
         return Result(
             True,
             f"{head}:\n{listing}{noted}" if todo else f"{head}.{noted}",
             data={
                 "would_create": [t["key"] for t in todo],
+                "waves": waves,
                 "existing": existing,
                 "changed": changed,
                 "removed": removed,
@@ -322,7 +343,7 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
             acceptance=task["acceptance"],
             labels=[f"tier:{task['tier']}"],
             blocked_by=[made[d] for d in task["depends_on"]],
-            metadata={META_PLAN: name, META_KEY: task["key"]},
+            metadata={META_PLAN: name, META_KEY: task["key"], **work.metadata(task)},
         )
         made[task["key"]] = created[task["key"]] = bead.id
     assigned: list[str] = []
@@ -375,6 +396,7 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
         code=0 if not failed else 1,
         data={
             "created": created,
+            "waves": waves,
             "existing": existing,
             "changed": changed,
             "removed": removed,

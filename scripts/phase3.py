@@ -363,7 +363,7 @@ def sample(rows):
     )
 
 
-def report(rows, engines=("codex", "freehand")):
+def report(rows, engines=("codex", "freehand"), *, by_type=False):
     """Score only predictions based on earlier cases in the declared order."""
     grouped = {e: [r for r in rows if r["engine"] == e] for e in engines}
     routes = {
@@ -384,6 +384,16 @@ def report(rows, engines=("codex", "freehand")):
         stats = {
             routes[e]: sample([r for r in past if r["tier"] == tier]) for e, past in history.items()
         }
+        scope = "tier"
+        kind = current[engines[0]][0].get("kind")
+        if by_type and kind:
+            specific = {
+                routes[e]: sample([r for r in past if r["tier"] == tier and r.get("kind") == kind])
+                for e, past in history.items()
+            }
+            if min(s.tasks for s in specific.values()) >= 5:
+                stats = specific
+                scope = kind
         outcome = {e: sample(runs) for e, runs in current.items()}
         if all(s.accepted for s in outcome.values()):
             paired.append(k)
@@ -392,7 +402,9 @@ def report(rows, engines=("codex", "freehand")):
             winner = max(
                 outcome, key=lambda e: (outcome[e].quality, -(outcome[e].seconds_per_accept or 0))
             )
-            predictions.append(dict(case=k, tier=tier, predicted=best.engine, winner=winner))
+            predictions.append(
+                dict(case=k, tier=tier, scope=scope, predicted=best.engine, winner=winner)
+            )
         for e in engines:
             history[e].extend(current[e])
     return dict(
@@ -412,6 +424,9 @@ def report(rows, engines=("codex", "freehand")):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument(
+        "--by-type", action="store_true", help="Compare within tier and work type when available"
+    )
     parser.add_argument("--case", choices=CASES)
     parser.add_argument("--against", choices=["claude", "freehand"], default="claude")
     parser.add_argument("--report", type=Path, help="Read existing attempt records offline")
@@ -419,7 +434,7 @@ def main():
     engines = ("codex", args.against)
     if args.report:
         rows = [json.loads(line) for line in args.report.read_text().splitlines() if line.strip()]
-        print(json.dumps(report(rows, engines), indent=2))
+        print(json.dumps(report(rows, engines, by_type=args.by_type), indent=2))
         return
     keys = [args.case] if args.case else list(CASES)
     for key in keys:
@@ -434,7 +449,7 @@ def main():
             if e not in stopped and bench.trial(out, k, e) in {"limit", "engine_error", "timeout"}:
                 stopped.add(e)
     rows = [json.loads(line) for line in (out / "results.jsonl").read_text().splitlines()]
-    print(json.dumps(report(rows, engines), indent=2))
+    print(json.dumps(report(rows, engines, by_type=args.by_type), indent=2))
 
 
 if __name__ == "__main__":

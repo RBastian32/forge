@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -77,14 +77,12 @@ def number(value: Any) -> float | None:
     return float(value)
 
 
-def samples(store: Store, tier: str, routes: list[Route]) -> dict[Route, Sample]:
-    """Recent distinct tasks per route. Count each attempt, even on a later fix."""
+def counted(store: Store) -> Iterator[tuple[Row, str, float]]:
+    """Newest resolved attempts first, shared by the dashboard and selector."""
     resolved = decisions(store.events_so_far())
-    lookup: dict[tuple[str, str, str], Route] = {(r.engine, r.model, r.effort): r for r in routes}
-    history: dict[Route, dict[str, list[tuple[str, float, float | None]]]] = {r: {} for r in routes}
     seen: set[Key] = set()
     for s in reversed(store.sessions_so_far()):
-        if s.get("role") != "coder" or s.get("tier") != tier:
+        if s.get("role") != "coder":
             continue
         bead, sid = s.get("bead"), s.get("session")
         if not isinstance(bead, str) or not isinstance(sid, str) or not bead or not sid:
@@ -93,6 +91,24 @@ def samples(store: Store, tier: str, routes: list[Route]) -> dict[Route, Sample]
         if key in seen:
             continue
         seen.add(key)
+        outcome = resolved.get(key)
+        if not outcome and s.get("outcome") in ("crash", "timeout", "max_turns", "budget"):
+            outcome = "failure"
+        seconds = number(s.get("wall_seconds"))
+        if outcome and seconds is not None:
+            yield s, outcome, seconds
+
+
+def samples(
+    store: Store, tier: str, routes: list[Route], *, work_type: str = ""
+) -> dict[Route, Sample]:
+    """Recent distinct tasks per route. Count each attempt, even on a later fix."""
+    lookup: dict[tuple[str, str, str], Route] = {(r.engine, r.model, r.effort): r for r in routes}
+    history: dict[Route, dict[str, list[tuple[str, float, float | None]]]] = {r: {} for r in routes}
+    for s, outcome, seconds in counted(store):
+        if s.get("tier") != tier or (work_type and s.get("work_type") != work_type):
+            continue
+        bead = s["bead"]
         route = lookup.get(
             (
                 str(s.get("engine")),
@@ -105,12 +121,7 @@ def samples(store: Store, tier: str, routes: list[Route]) -> dict[Route, Sample]
         tasks = history[route]
         if len(tasks) >= WINDOW and bead not in tasks:
             continue
-        outcome = resolved.get(key)
-        if not outcome and s.get("outcome") in ("crash", "timeout", "max_turns", "budget"):
-            outcome = "failure"
-        seconds = number(s.get("wall_seconds"))
-        if outcome and seconds is not None:
-            tasks.setdefault(bead, []).append((outcome, seconds, number(s.get("cost_usd"))))
+        tasks.setdefault(bead, []).append((outcome, seconds, number(s.get("cost_usd"))))
     results = {}
     for route, tasks in history.items():
         attempts = [attempt for group in tasks.values() for attempt in group]

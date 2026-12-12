@@ -249,9 +249,15 @@ class Router:
             wanted=wanted,
         )  # fmt: skip
 
-    def choose(self, role: str, tier: str = "standard", *, avoid: str = "") -> Choice:
+    def choose(
+        self, role: str, tier: str = "standard", *, avoid: str = "", work_type: str = ""
+    ) -> Choice:
         choice = self.standard(role, tier, avoid=avoid)
-        return self.consider(choice, tier, avoid=avoid) if role == "coder" else choice
+        return (
+            self.consider(choice, tier, avoid=avoid, work_type=work_type)
+            if role == "coder"
+            else choice
+        )
 
     def consider(
         self,
@@ -259,6 +265,7 @@ class Router:
         tier: str,
         *,
         avoid: str = "",
+        work_type: str = "",
         preflight: Callable[[Route], str] | None = None,
     ) -> Choice:
         """Only an ordinary configured coder can be changed by history."""
@@ -271,7 +278,14 @@ class Router:
         alternatives = cfg.routing.tier(tier).coder_candidates
         if not alternatives:
             return choice
-        history = adaptive.samples(self._history, tier, [home, *alternatives])
+        history = adaptive.samples(self._history, tier, [home, *alternatives], work_type=work_type)
+        scope = work_type or "tier"
+        if work_type and (
+            history[home].tasks < plan.adaptive_min_tasks
+            or not any(history[r].tasks >= plan.adaptive_min_tasks for r in alternatives)
+        ):
+            history = adaptive.samples(self._history, tier, [home, *alternatives])
+            scope = "tier"
 
         def unavailable(route: Route) -> str:
             provider = provider_of(route.engine)
@@ -304,7 +318,7 @@ class Router:
             return engines.get(route.engine).preflight(cfg, route)
 
         best, advice = adaptive.recommend(history, plan.adaptive_min_tasks, unavailable)
-        advice["mode"] = plan.adaptive
+        advice.update(mode=plan.adaptive, scope=scope, work_type=work_type)
         if best == home or plan.adaptive == "observe":
             return dataclasses.replace(choice, advice=advice)
         sample = history[best]

@@ -43,10 +43,11 @@ Show the person only the Decisions, the Defaults taken and Not included, and ask
 {"name": "<name>", "spec": "docs/spec/<name>.md", "tasks": [{"key": "steps", "title": "core: count steps",
   "description": "What to build and why, the files and interfaces. Supported: ...",
   "acceptance": ["step_count() is 10 after 10 peaks", "LOOK: the page reads well"],
-  "tier": "standard", "depends_on": []}]}
+  "tier": "standard", "work_type": "feature", "writes": ["src/steps.py"], "depends_on": []}]}
 ```
 
-- Each task is built and tested alone; `depends_on` gives the order.
+- Make each task independently testable. Use `depends_on` for prerequisites.
+- Choose `fix`, `feature` or `refactor` for `work_type` when clear. In `writes`, list expected edits as literal relative paths. Forge orders tasks that share a file or folder. Check the parallel groups in the dry run.
 - Each criterion is one statement a test can decide, with the spec's own numbers. What only a person can judge starts with `LOOK:` (no test is written for it; it is listed for the person after the merge). Prefer a measurable wording: "no two text boxes overlap" can be tested from the layout code.
 - The description says what is supported and what is out of scope.
 - `tier`: `trivial`, `standard`, or `hard` (several modules, timing, hardware).

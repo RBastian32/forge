@@ -461,3 +461,32 @@ def test_an_epic_branch_checked_out_elsewhere_is_not_moved_under_that_worktree(
     assert git(elsewhere, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
     assert git(elsewhere, "status", "--porcelain") == ""
     assert "a.txt" in git(primary, "ls-tree", "--name-only", f"epic/{epic.id}")
+
+
+def test_interrupted_approval_cannot_resume_with_new_dependencies(
+    project: Project, epic, repo: Path, monkeypatch
+) -> None:
+    git(repo, "branch", f"epic/{epic.id}", "main")
+    planner.request(project, epic.id)
+    a = child("a", writes=["index.html"])
+    assert planner.submit(project, epic.id, plan(a, child("b", writes=["other.html"]))).ok
+    planner.conclude(project, project.tracker.show(epic.id))
+    create = project.tracker.create
+
+    def interrupt(title, **kw):
+        if title == "Build b":
+            raise OSError("tracker busy")
+        return create(title, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project.tracker, "create", interrupt)
+        with pytest.raises(OSError):
+            planner.approve(project, epic.id)
+    revised = plan(child("b", writes=["index.html"]), a)
+    assert planner.validate(revised)["waves"] == [["b"], ["a"]]
+    assert planner.submit(project, epic.id, revised).ok
+    result = planner.approve(project, epic.id)
+    assert not result.ok and "forge plan reject" in result.message
+    assert [c.title for c in project.tracker.list(parent=epic.id)] == ["Build a"]
+    assert planner.reject(project, epic.id, "Replan the overlapping files").ok
+    assert not planner.children_left(project, epic)

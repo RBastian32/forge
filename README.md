@@ -1,6 +1,6 @@
 # forge
 
-forge is a small software team that runs in your terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it, one task at a time. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
+forge is a small software team that runs in your terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it. Independent tasks can run in parallel. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
 
 It is built for one person (or a family) who has subscriptions to Claude, and optionally Codex and Gemini, and wants a large piece of work done without sitting in front of it.
 
@@ -74,6 +74,10 @@ read_first = ["README.md", "docs"]    # where your plan is written down
 ```
 
 The lead decides from what is written. Put the plan, the reference facts and the reasons in the files named in `read_first`; the better they are, the fewer questions reach you.
+
+## Plan, test and monitor work
+
+[The delivery guide](docs/DELIVERY.md) covers parallel groups, browser interactions, screenshot checks and the desktop dashboard. Run `forge app` to see [worker activity](docs/evidence/forge-overview.png) and compare [results by task type](docs/evidence/forge-results.png).
 
 ## Give it work
 
@@ -220,7 +224,7 @@ forge spreads work over your providers by how full their usage windows are, and 
 
 - `forge service install`: start `forge run` at login and after a crash.
 - `forge migrate`: turn a loop-engineering project into a forge project.
-- `forge app`: a browser page with the same information and buttons. It works, but it is no longer being developed; the terminal is the main way to use forge.
+- `forge app`: open the local dashboard, manage tasks and inspect routing results and lessons.
 - Every command takes `--json`.
 
 ## If something goes wrong

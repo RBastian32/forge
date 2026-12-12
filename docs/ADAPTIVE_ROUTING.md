@@ -42,3 +42,9 @@ For example, in a simulated preview both routes passed five tasks in five attemp
 Manual choices, quota detours, provider balancing and the first-try ladder take precedence. Rebases and tasks promoted off the cheap first try keep their usual routing. Automatic candidates must pass availability, sandbox, account separation, quota and budget checks. Codex, agy and Fireworks are ineligible as automatic alternatives when a relevant dollar cap applies, including the default coder cap. Their adapters cannot enforce that stop. The usual handoff checks and review still apply.
 
 These comparisons are observational. Tasks can differ in difficulty within a tier, especially when a cheap first try handles easier work. Historical prices are estimates, and a faster unpriced route can still cost more. Check the sample mix before enabling automatic selection.
+
+## Task-specific recommendations
+
+For a queued coding job, Forge first looks for enough prior work with the same tier and work type. The configured route and at least one candidate must each meet the distinct-task minimum. Otherwise Forge falls back to the broader tier history. The remaining rules, including the acceptance floor and budget restrictions, still apply. Generic `forge route show` has no task context and uses tier history. The saved advice records `work_type` and `scope`. See [task planning](DELIVERY.md) for explicit labels.
+
+Run `uv run python scripts/phase3.py --by-type --report docs/evidence/phase3-results.jsonl` to replay the trial. Only one of the five eligible predictions had enough same-type evidence. The other four used tier history. The score stayed at 2/5. This sample gives no evidence for turning on automatic selection by default.

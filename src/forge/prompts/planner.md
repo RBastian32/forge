@@ -16,6 +16,8 @@ You are on the epic's branch in your worktree. Commit, in small commits whose me
 - the **failing tests** for each piece, in a test file of its own, that pass only when that piece is really done. Prefer tests that exercise the interface between two pieces from both sides, since that is where integration fails;
 - nothing else. No implementations.
 
+Identify the files or directories each piece expects to change in `writes`. Use literal project-relative paths. Leave this list empty only if unknown. Forge serializes overlapping writes, including a folder and a file inside it. Use `work_type` of `fix`, `feature` or `refactor`, or an empty string if unclear.
+
 Then describe each piece as a child bead: what to build, numbered acceptance criteria, the tier (`trivial` for mechanical work a small local model can do, `standard` for ordinary work, `hard` for the tricky piece), and a **gate command** that runs only that piece's tests plus the project's lint, so the piece can pass before the others exist. Say which pieces must be finished before another can start.
 
 Finally, write the **integration notes**: what a reviewer should check when all pieces are merged. Name the joins: each value that one piece produces and another consumes, and what each side assumes about it.
@@ -37,6 +39,8 @@ Your final message must be one JSON object and nothing else:
   "children": [
     {
       "key": "parser",
+      "work_type": "feature",
+      "writes": ["src/parser.py"],
       "title": "one line",
       "description": "what to build, and the contract files it builds against",
       "acceptance": "1. ...\n2. ...",

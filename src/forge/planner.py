@@ -13,10 +13,12 @@ hard tier.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from typing import Any
 
-from forge import actions, gitops
+from forge import actions, gitops, work
 from forge.api import Project, Result
 from forge.beads import (
     LABEL_PLANNED,
@@ -50,6 +52,8 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "tier",
                     "gate",
                     "depends_on",
+                    "work_type",
+                    "writes",
                 ],
                 "additionalProperties": False,
                 "properties": {
@@ -59,6 +63,8 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "acceptance": {"type": "string"},
                     "tier": {"type": "string", "enum": list(TIERS)},
                     "gate": {"type": "string"},
+                    "work_type": {"type": "string", "enum": ["", *work.TYPES]},
+                    "writes": {"type": "array", "items": {"type": "string"}},
                     "depends_on": {"type": "array", "items": {"type": "string"}},
                 },
             },
@@ -112,6 +118,10 @@ def validate(data: Any) -> dict[str, Any]:
         where = f"children[{index}]"
         if not isinstance(item, dict):
             raise PlanError(f"{where}: expected an object")
+        allowed = PLAN_SCHEMA["properties"]["children"]["items"]["properties"]
+        unknown = set(item) - set(allowed)
+        if unknown:
+            raise PlanError(f"{where}: unknown fields {', '.join(sorted(unknown))}")
         child = {
             k: str(item.get(k) or "").strip()
             for k in ("key", "title", "description", "acceptance", "tier", "gate")
@@ -124,21 +134,31 @@ def validate(data: Any) -> dict[str, Any]:
         if child["key"] in keys:
             raise PlanError(f"{where}.key: '{child['key']}' is used twice")
         keys.add(child["key"])
-        depends = item.get("depends_on") or []
+        try:
+            details = work.details(item)
+        except ValueError as exc:
+            raise PlanError(f"{where}: {exc}") from exc
+        depends = item.get("depends_on", [])
         if not isinstance(depends, list):
             raise PlanError(f"{where}.depends_on: expected a list of keys")
-        children.append({**child, "depends_on": [str(d) for d in depends]})
+        children.append({**child, **details, "depends_on": [str(d) for d in depends]})
     for child in children:
         for dep in child["depends_on"]:
             if dep not in keys:
                 raise PlanError(f"{child['key']} depends on '{dep}', which is not a child key")
             if dep == child["key"]:
                 raise PlanError(f"{child['key']} depends on itself")
-    _check_order(children)
+    waves = work.schedule(_check_order(children))
     integration = str(data.get("integration") or "").strip()
     if not integration:
         raise PlanError("'integration' is required: name the joins to check at the end")
-    return {"split": True, "reason": reason, "children": children, "integration": integration}
+    return {
+        "split": True,
+        "reason": reason,
+        "children": children,
+        "waves": waves,
+        "integration": integration,
+    }
 
 
 def _check_order(children: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -207,7 +227,7 @@ def _set_aside(project: Project, epic_id: str) -> None:
                 Update(status="closed", note="Closed: the plan this piece came from was replaced."),
             )
     if created:
-        project.store.set_bead_state(epic_id, children={})
+        project.store.set_bead_state(epic_id, children={}, approval_digest=None)
 
 
 def submit(project: Project, epic_id: str, data: Any, *, session: str = "") -> Result:
@@ -281,12 +301,19 @@ def show(project: Project, epic_id: str) -> Result:
     if gitops.is_repo(project.cfg.primary) and gitops.branch_exists(project.cfg.primary, branch):
         stat = gitops.diff_stat(project.cfg.primary, base, branch)
         lines += [f"Contracts on `{branch}` (git diff {base}...{branch}):", stat or "  (none)", ""]
+    try:
+        plan = validate(plan)
+    except PlanError as exc:
+        return Result.fail(f"Invalid plan: {exc}", 2)
+    lines.extend([work.describe(plan["waves"]), ""])
     for child in _check_order(plan["children"]):
         after = f" (after {', '.join(child['depends_on'])})" if child["depends_on"] else ""
         lines += [
             f"- {child['key']} [{child['tier']}]{after}: {child['title']}",
             f"    gate: {child['gate']}",
         ]
+        if child.get("writes"):
+            lines.append("    writes: " + ", ".join(child["writes"]))
         lines += [f"    {row}" for row in child["acceptance"].splitlines() if row.strip()]
     lines += ["", f"Integration review will check: {plan['integration']}", ""]
     lines.append(
@@ -323,6 +350,14 @@ def approve(project: Project, epic_id: str) -> Result:
         )
     saved = project.store.bead_state(epic_id)
     created: dict[str, str] = dict(saved.get("children") or {})
+    # Dependencies on existing tracker children cannot be rewritten by a retry.
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+    if created and saved.get("approval_digest") != digest:
+        return Result.fail(
+            "Cannot verify that this is the plan used for the existing children. "
+            f'Restore the original plan or replan with forge plan reject {epic_id} "<why>".',
+            2,
+        )
     for child in _check_order(plan["children"]):
         if child["key"] in created:
             continue  # made by an earlier, interrupted approve
@@ -338,10 +373,15 @@ def approve(project: Project, epic_id: str) -> Result:
             assignee=cfg.agents.coder,
             priority=epic.priority,
             blocked_by=[created[d] for d in child["depends_on"]],
-            metadata={META_BASE: branch, META_GATE: child["gate"], actions.META_REVIEW: "gate"},
+            metadata={
+                META_BASE: branch,
+                META_GATE: child["gate"],
+                actions.META_REVIEW: "gate",
+                **work.metadata(child),
+            },
         )
         created[child["key"]] = bead.id
-        project.store.set_bead_state(epic_id, children=created)
+        project.store.set_bead_state(epic_id, children=created, approval_digest=digest)
     actions.transition(
         project,
         epic,

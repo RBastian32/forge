@@ -190,3 +190,26 @@ def test_encoding_holdout_is_malformed_utf8(p3):
     )
     with pytest.raises(UnicodeDecodeError):
         blob.decode("utf-8")
+
+
+def test_replay_measures_type_history_and_reports_fallback(p3):
+    rows = []
+    for i in range(11):
+        for engine in ("codex", "claude"):
+            kind = "fix" if i < 5 or i == 10 else "refactor"
+            fast = (engine == "codex") == (kind == "refactor")
+            rows.append(
+                dict(
+                    engine=engine,
+                    case=f"synthetic{i}",
+                    tier="standard",
+                    kind=kind,
+                    status="accepted",
+                    seconds=2 if fast else 10,
+                    gate_seconds=0,
+                )
+            )
+    result = p3.report(rows, ("codex", "claude"), by_type=True)
+    assert result["predictions"][0]["scope"] == "tier"
+    final = result["predictions"][-1]
+    assert final["predicted"] == "claude" and final["scope"] == "fix"

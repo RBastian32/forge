@@ -34,11 +34,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from forge import (
     actions,
+    adaptive,
     describe,
     engines,
     findings,
     forecast,
     inbox,
+    lessons,
     questions,
     registry,
     review,
@@ -46,6 +48,7 @@ from forge import (
     showbead,
     speccheck,
     stats,
+    work,
 )
 from forge.api import Project, Result
 from forge.beads import LABEL_DROPPED, Bead, TrackerError
@@ -122,6 +125,73 @@ DONE_SHOWN = 8
 # ---- what the page shows ---------------------------------------------------------------
 
 
+def _lesson_rows(cfg: Any, query: str | None = None) -> list[Any]:
+    try:
+        if query is None:
+            return lessons.load(cfg, limit=12)
+        return lessons.search(cfg, query)[:3]
+    except (OSError, UnicodeError):
+        return []
+
+
+def overview(
+    project: Project, beads: list[dict[str, Any]], live: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Local project metrics. Never probe an engine or estimate an unknown price."""
+    cfg = project.cfg
+    routes: dict[tuple[str, ...], dict[str, Any]] = {}
+    accepted: set[str] = set()
+    credits: set[tuple[tuple[str, ...], str]] = set()
+    attempts = 0
+    for session, outcome, seconds in adaptive.counted(project.store):
+        engine = str(session.get("engine") or "unknown")
+        kind = str(session.get("work_type") or "other")
+        model = str(session.get("requested_model") or session.get("model") or engine)
+        tier = str(session.get("tier") or "unknown")
+        effort = str(session.get("effort") or "")
+        key = (engine, model, effort, kind, tier)
+        row = routes.setdefault(
+            key,
+            dict(
+                engine=engine,
+                model=model,
+                work_type=kind,
+                tier=tier,
+                effort=effort,
+                attempts=0,
+                accepted=0,
+                seconds=0.0,
+                cost=0.0,
+            ),
+        )
+        row["attempts"] += 1
+        attempts += 1
+        row["seconds"] += seconds
+        cost = adaptive.number(session.get("cost_usd"))
+        row["cost"] = row["cost"] + cost if cost is not None and row["cost"] is not None else None
+        credit = (key, session["bead"])
+        if outcome == "pass" and credit not in credits:
+            credits.add(credit)
+            accepted.add(session["bead"])
+            row["accepted"] += 1
+    return dict(
+        accepted=len(accepted),
+        attempts=attempts,
+        routes=list(routes.values()),
+        ready=sum(
+            b.get("waiting_on") == "coder" and b.get("state") == "new" and b.get("status") == "open"
+            for b in beads
+        ),
+        blocked=sum(b.get("waiting_on") == "blockers" for b in beads),
+        slots=len(cfg.coder_worktrees()),
+        busy=sum(str(s.get("slot", "")).startswith("coder-") for s in live),
+        lessons=_lesson_rows(cfg),
+        adaptive=cfg.schedule.adaptive
+        if any(cfg.routing.tier(t).coder_candidates for t in ("trivial", "standard", "hard"))
+        else "off",
+    )
+
+
 def snapshot(project: Project, *, usage: Usage | None = None) -> dict[str, Any]:
     """Everything the page shows, in one object."""
     cfg, store = project.cfg, project.store
@@ -142,6 +212,7 @@ def snapshot(project: Project, *, usage: Usage | None = None) -> dict[str, Any]:
         "now": now,
         "running": running,
         "agents": agents(project, live, events, sessions),
+        "overview": overview(project, open_beads, live),
         "board": board(project, open_beads, live, figures["cost"]["by_bead"], waiting),
         "inbox": needs_you(project, waiting, sessions, events),
         "usage": windows(cfg, usage or Usage(cfg), now),
@@ -492,6 +563,11 @@ def bead_detail(project: Project, bead_id: str) -> Result:
             if LABEL_DROPPED in bead.labels
             else STATE_WORDS.get(state, state),
             "tier": data["tier"],
+            "work_type": work.classify(bead),
+            "advice": next(
+                (s["adaptive"] for s in reversed(data["sessions_data"]) if s.get("adaptive")), None
+            ),
+            "lessons": _lesson_rows(cfg, bead.spec()),
             "round": data["round"],
             "cost_usd": data["cost_usd"],
             "sessions": data["sessions"],

@@ -405,11 +405,12 @@ def register(add: Any) -> None:
     layoutcli.register(add)  # "layout", "migrate"
     service.register(add)
     skillcli.register(add)
-    from forge import control, flaky, inbox, lessons, showbead, speccheck, spend
+    from forge import control, flaky, inbox, lessons, showbead, speccheck, spend, visual
 
     flaky.register(add)
     speccheck.register(add)  # "assign" and "spec"
     lessons.register(add)
+    visual.register(add)
     spend.register(add)
     inbox.register(add)
     showbead.register(add)  # "show"
