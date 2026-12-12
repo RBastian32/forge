@@ -1,0 +1,117 @@
+{
+  "helpers": {
+    "issue(t)": "Call schedule(t, 2) and return the ValueError message, or None on success.",
+    "error(t)": "Call ready(t, set()) and return the ValueError message, or None on success.",
+    "capacity()": "Call allocate(3, [1, 2], [0, 1]) and return the ValueError message, or None on success."
+  },
+  "tasks": {
+    "windows": {
+      "starter": "def subtract(windows, blocked):\n    return windows",
+      "contract": "Return sorted disjoint half-open integer intervals covering the union of windows minus the union of blocked. Inputs are unsorted lists of (start,end) tuples, possibly overlapping, touching, empty, duplicated or negative. Ignore start>=end. Merge touching results. Return tuples in a list. Do not mutate inputs. Endpoints can be as large as 10**12; do not enumerate points.",
+      "public": [
+        "subtract([(1,6)],[(2,4)]) == [(1,2),(4,6)]",
+        "subtract([(4,7),(1,4)],[])==[(1,7)]"
+      ],
+      "hidden": [
+        "subtract([],[(1,3)])==[]",
+        "subtract([(1,4),(2,10),(5,6)],[(7,8),(3,5),(4,6)])==[(1,3),(6,7),(8,10)]",
+        "subtract([(-5,5),(-4,-2)],[(0,0),(1,2),(-2,0)])==[(-5,-2),(0,1),(2,5)]",
+        "subtract([(0,10**12)],[(99,10**12)])==[(0,99)]",
+        "subtract([(3,1),(2,2),(4,6)],[(0,4),(6,10)])==[(4,6)]",
+        "(lambda a,b: (subtract(a,b),a,b)==([(0,1),(5,8)],[(5,8),(0,2)],[(8,9),(1,2)]))([(5,8),(0,2)],[(8,9),(1,2)])"
+      ],
+      "standard_prompt_sha256": "d7633335e1c6903bcdfeb901ad58c1b70bc5598276ba9122d3baf79d1dd43d79",
+      "minimal_prompt_sha256": "71edc859dcdf431afed332ee203cec0e5d94aea1de911bfbb8edd749d6d476a5"
+    },
+    "spend": {
+      "starter": "def totals(rows, start, end):\n    return ({},0)",
+      "contract": "Rows are (id, timestamp, project, usd) session snapshots in arrival order. Keep the last arrival per id across ALL rows before filtering start <= timestamp < end. Times and ids are integers. Project is a string. Usd is None or a nonnegative decimal string. Return (dict mapping project to integer cents, count of unpriced sessions). Include projects with only unpriced sessions at zero. Sum exactly per project then round half up once per project. Do not modify rows.",
+      "public": [
+        "totals([(1,1,'a','1.20'),(2,2,'a',None)],1,3)==({'a':120},1)",
+        "totals([(1,1,'a','1'),(1,1,'a','2')],1,2)==({'a':200},0)"
+      ],
+      "hidden": [
+        "totals([],0,5)==({},0)",
+        "totals([(1,1,'a','0.004'),(2,1,'a','0.004'),(3,2,'b','1.005')],1,3)==({'a':1,'b':101},0)",
+        "totals([(1,1,'x','1'),(1,4,'y',None)],0,4)==({},0)",
+        "totals([(1,9,'b','1'),(1,2,'a',None)],0,10)==({'a':0},1)",
+        "totals([(1,7,'x',None),(1,7,'x','0'),(2,7,'y',None)],7,8)==({'x':0,'y':0},1)",
+        "totals([(1,0,'a','2.675'),(2,1,'b','2.55'),(3,2,'c',None)],0,2)==({'a':268,'b':255},0)"
+      ],
+      "standard_prompt_sha256": "4221210725876a016c06d741a89c082e2a14f0b76d31ca1459d2ea3ffc8fa3a6",
+      "minimal_prompt_sha256": "8617d7fe4c0e0270990d3f3cf5d748b65c1daf8e674c1674673a9553547a90b2"
+    },
+    "plan": {
+      "starter": "def ready(tasks, done):\n    return list(tasks)",
+      "contract": "tasks maps string task IDs to lists of prerequisite IDs. done is a set of completed IDs, possibly external. Return a sorted list of all unfinished tasks whose prerequisites are already done (one wave only). Ignore prerequisites of completed tasks. Before returning validate the entire remaining graph. If any prerequisite is absent from both tasks and done raise ValueError('missing'); otherwise if there is any cycle among unfinished tasks raise ValueError('cycle'). Duplicate dependencies are allowed. Support 2500-task chains. Do not modify inputs.",
+      "public": [
+        "ready({'a':[],'b':['a']},set())==['a']",
+        "ready({'z':[],'a':[]},set())==['a','z']"
+      ],
+      "hidden": [
+        "ready({'x':['external'],'a':['bad']},{'a','external'})==['x']",
+        "ready({'b':['a','a'],'a':[]},set())==['a']",
+        "error({'a':['a'],'b':[]})=='cycle'",
+        "error({'a':['b'],'b':['a'],'c':['missing']})=='missing'",
+        "error({'a':['b'],'b':['c'],'c':['b'],'z':[]})=='cycle'",
+        "ready({str(i):[str(i+1)] if i<2499 else [] for i in range(2500)},set())==['2499']"
+      ],
+      "standard_prompt_sha256": "3fac169c17582c9b876fc8de3926c769a11170e119198a9bab2c2b7d3285f4d7",
+      "minimal_prompt_sha256": "62cdbed1adfa5fa1106f135ae63a1d86bb910ea19a94921ecee4d884d365d3b1"
+    },
+    "policy": {
+      "starter": "def authorize(grants, path):\n    return False",
+      "contract": "Path and patterns are nonempty slash-separated strings of nonempty components, no leading/trailing slash. Each grant is (allow_bool, pattern). Match the whole path, case sensitive. A component '*' matches one component; '**' matches zero or more, including in the middle, and can repeat. All other components are literal even if they contain punctuation or stars. Last matching grant wins, default deny. Must handle 1500 path components and avoid exponential search.",
+      "public": [
+        "authorize([(True,'src/*')],'src/lib') is True",
+        "authorize([(True,'**'),(False,'secrets/**')],'secrets/x') is False"
+      ],
+      "hidden": [
+        "authorize([(True,'src/**/x')],'src/x') is True",
+        "authorize([(True,'**/b/**/**/e')],'a/b/c/b/d/e') is True",
+        "not authorize([(True,'src/*')],'src/lib/a')",
+        "not authorize([(True,'a/**'),(False,'a/**/test/*')],'a/test/t')",
+        "not authorize([(True,'a.?/b*')],'abc/bee') and authorize([(True,'a.?/b*')],'a.?/b*')",
+        "authorize([(True,'**/tail')],'x/'*1500+'tail') and not authorize([(True,'**/x/'*12+'z')],'x/'*25+'y')"
+      ],
+      "standard_prompt_sha256": "b8d8b3dd1729839c32e8682f14d3495192bdceea896d440c64349bb6c13338af",
+      "minimal_prompt_sha256": "29e83bb07782132487ae40314d720d3e53f53f18de4a38e239b1a2162fd9decd"
+    },
+    "retry": {
+      "starter": "def schedule(jobs, workers):\n    return {}",
+      "contract": "jobs maps string ids to (positive integer duration, integer priority, list of other job ids required). workers is a positive integer. Simulate non-preemptive scheduling from t=0, respecting dependencies, returning {id:(start,end)}. At each event finish all jobs ending now first, then fill free slots with ready jobs in order of highest numeric priority first then smallest id lexically. Ignore duplicate dependencies. Missing dependency anywhere raises ValueError('missing') before scheduling. Any cycle raises ValueError('cycle'). No input mutation or iteration by clock ticks. Support up to 3000 jobs.",
+      "public": [
+        "schedule({'a':(2,0,[]),'b':(1,1,['a'])},2)=={'a':(0,2),'b':(2,3)}",
+        "schedule({'x':(2,1,[]),'a':(1,1,[])},1)['a']==(0,1)"
+      ],
+      "hidden": [
+        "schedule({},3)=={}",
+        "schedule({'b':(1,0,['a','a']),'a':(10**10,-1,[])},2)['b']==(10**10,10**10+1)",
+        "schedule({'a':(2,1,[]),'b':(2,1,[]),'c':(1,2,['a']),'d':(1,4,['b']),'e':(1,3,['b'])},2)['c']==(3,4)",
+        "issue({'a':(1,1,['a']),'z':(1,2,['x'])})=='missing'",
+        "issue({'a':(1,1,['b']),'b':(1,1,['a']),'x':(2,1,[])})=='cycle'",
+        "schedule({str(i):(1,0,[] if i==0 else [str(i-1)]) for i in range(3000)},4)['2999']==(2999,3000)"
+      ],
+      "standard_prompt_sha256": "eaec31deead3d1d0dda93376bf2aecb91530123ef82940ea555992f53bf44475",
+      "minimal_prompt_sha256": "47a7def97cd0619313b68def98478e00716401bdbb02bcec14025813f2fbac06"
+    },
+    "pricing": {
+      "starter": "def allocate(total, weights, caps):\n    return [0]*len(weights)",
+      "contract": "Allocate integer cents. Inputs: total>=0, equal-length lists of positive integer weights and nonnegative integer caps. Raise ValueError('capacity') if total exceeds sum(caps). Start with everyone active. If any active person's exact weighted quota for remaining cents is at least their cap, fill all such caps simultaneously and repeat on the rest with remaining cents. Otherwise give floors then distribute leftover cents by descending fractional remainder, ties by lower original index. Return integer list in input order. Do not mutate inputs. Integers may exceed 2**60. Avoid looping per cent.",
+      "public": [
+        "allocate(10,[1,2],[10,10])==[3,7]",
+        "allocate(5,[2,1],[1,8])==[1,4]"
+      ],
+      "hidden": [
+        "allocate(0,[],[])==[]",
+        "allocate(10,[10,5,1],[4,4,20])==[4,4,2]",
+        "allocate(1,[2**64,2**64+1],[1,1])==[0,1]",
+        "allocate(2**62+1,[1,1],[2**64,2**64])==[2**61+1,2**61]",
+        "allocate(3,[1,1,1,1],[0,5,5,5])==[0,1,1,1]",
+        "capacity()=='capacity'"
+      ],
+      "standard_prompt_sha256": "a530990d438fc49f0cd1624a6c6eac1d95d26ef86c97de5f4f3285014124ea10",
+      "minimal_prompt_sha256": "c3f02cbd59dc69f0c9fa370051f56ca74d10da320dc4b294b88189f712203c0b"
+    }
+  }
+}
