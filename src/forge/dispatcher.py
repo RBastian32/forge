@@ -1084,10 +1084,7 @@ class Dispatcher:
                 continue
             if self.spec_blocked(job):
                 continue
-            choice = self.cheap_first(
-                job,
-                self.router.choose(job.route_role or job.role, job.tier, avoid=self.coded_on(job)),
-            )
+            choice = self.route_for(job)
             if choice.route is None:
                 self._waiting(job, choice)
                 if job.kind == "lead":
@@ -1116,7 +1113,10 @@ class Dispatcher:
             said = choice.note and self.say_once(
                 f"route:{job.role}:{choice.note}", choice.note, every=6 * 3600
             )
-            if said and choice.source != "balance":  # balancing is routine: logged only
+            if said and choice.source not in (
+                "balance",
+                "adaptive",
+            ):  # balancing is routine: logged only
                 self.notify(choice.note)
             if self.over_budget(job, choice):
                 if job.kind == "lead":
@@ -1127,7 +1127,21 @@ class Dispatcher:
                 started += 1
         return started
 
-    def cheap_first(self, job: Job, choice: Choice) -> Choice:
+    def route_for(self, job: Job, *, preview: bool = False) -> Choice:
+        """Use the same routing policy for a queued job and a real start."""
+        avoid = self.coded_on(job)
+        choice = self.router.standard(job.route_role or job.role, job.tier, avoid=avoid)
+        if job.kind != "code":
+            return choice
+        choice = self.cheap_first(job, choice, preview=preview)
+        if state_of(job.bead) == "rebase" or (
+            self.cfg.routing.ladder.strip()
+            and self.store.bead_state(job.bead.id).get("rung") == actions.RUNG_UP
+        ):
+            return choice
+        return self.router.consider(choice, job.tier, avoid=avoid, preflight=self.preflight)
+
+    def cheap_first(self, job: Job, choice: Choice, *, preview: bool = False) -> Choice:
         """``[routing] ladder``: a standard bead whose tests were written first
         gets its first try from a cheaper model. The tests say when it is done,
         so a failed try is found by running them, and the bead then moves to
@@ -1145,7 +1159,8 @@ class Dispatcher:
         try:
             cheap = routes.parse_spec(spec, "coder")
         except routes.RouteError as exc:
-            self.say_once("ladder:bad", f"[routing] ladder is ignored: {exc}")
+            if not preview:
+                self.say_once("ladder:bad", f"[routing] ladder is ignored: {exc}")
             return choice
         if self.router._blocked(cheap)[0]:  # at its limit: the usual coder goes first
             return choice
@@ -1154,7 +1169,7 @@ class Dispatcher:
             # load. The cheap try replaces a dearer model of its own provider;
             # it does not pull work back.
             return choice
-        if saved.get("rung") != actions.RUNG_CHEAP:
+        if not preview and saved.get("rung") != actions.RUNG_CHEAP:
             self.store.set_bead_state(job.bead.id, rung=actions.RUNG_CHEAP)
             self.log(f"ladder   {job.bead.id}: first try on {cheap.label()}")
         return Choice(cheap, "ladder", provider=provider_of(cheap.engine), wanted=choice.route)
@@ -1294,7 +1309,7 @@ class Dispatcher:
         taken: set[str] = set()
         rows: list[dict[str, Any]] = []
         for job in jobs:
-            choice = self.router.choose(job.route_role or job.role, job.tier)
+            choice = self.route_for(job, preview=True)
             names = (
                 [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
                 if job.kind in ("code", "plan", "test")
@@ -1427,7 +1442,11 @@ class Dispatcher:
             "lead": lead.LEAD_SCHEMA,
         }.get(job.kind)
         max_usd = budget.max_usd
-        if job.choice and job.choice.uses_freehand and job.remaining_usd is not None:
+        if (
+            job.choice
+            and (job.choice.uses_freehand or job.choice.source == "adaptive")
+            and job.remaining_usd is not None
+        ):
             max_usd = min(max_usd or job.remaining_usd, job.remaining_usd)
         spec = SessionSpec(
             session_id=job.session_id,
@@ -2148,6 +2167,10 @@ class Dispatcher:
             "outcome": outcome,
             "log": str(result.log_path),
         }
+        if job.kind == "code":
+            row["requested_model"] = job.route.model
+            if job.choice and job.choice.advice:
+                row["adaptive"] = job.choice.advice
         self.store.session_record(row)
         if job.kind == "code":
             # The check of this work should run on another provider.
@@ -2199,6 +2222,8 @@ class Dispatcher:
                     bead=bead.id,
                 )
             return
+        if job.kind == "code":
+            store.event("coder_stalled", bead=bead.id, session=job.session_id)
         stalled = int(state.get("no_progress", 0)) + 1
         store.set_bead_state(bead.id, no_progress=stalled, session_note=why)
         if stalled < NO_PROGRESS_BEFORE_PROMOTION:

@@ -200,6 +200,8 @@ forge decide mt-a1b "Look again." --review
 
 ## Models and usage
 
+[Adaptive coder routing](docs/ADAPTIVE_ROUTING.md) compares review results, time and estimated cost per accepted task. Add candidates to a tier and run `forge route show` to preview recommendations. Automatic switching is opt-in.
+
 The shorter coder prompt is opt-in with `minimal_coder = true` under `[routing]`. [Pilot results and FreeHand replay](docs/CODER_PILOT.md) explain what was measured. The [experimental FreeHand coder](docs/FREEHAND.md) is available on macOS.
 
 ```sh

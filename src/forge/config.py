@@ -86,6 +86,8 @@ class TierRoutes:
     # agy. Empty: the reviewer reviews by its own reading (Codex's full review
     # uses `codex exec review` either way).
     review_skill: str = ""
+    # Additional coder routes to compare with this tier's configured coder.
+    coder_candidates: list[Route] = field(default_factory=list)
 
 
 def _trivial() -> TierRoutes:
@@ -334,6 +336,8 @@ class Schedule:
     # of it: a provider with less room than this (1.0 = on pace to last until
     # its windows reset) is not used just to be a different one.
     cross_min_room: float = 0.5
+    adaptive: Literal["off", "observe", "auto"] = "observe"
+    adaptive_min_tasks: int = 5
 
 
 @dataclass(frozen=True)
@@ -819,6 +823,23 @@ def _check(cfg: Config, errors: list[str]) -> None:
         budget = cfg.budget.role(role)
         if budget.max_turns < 0 or budget.max_usd < 0:
             errors.append(f"budget.{role}: max_turns and max_usd cannot be negative")
+    if not 2 <= cfg.schedule.adaptive_min_tasks <= 30:
+        errors.append("schedule.adaptive_min_tasks: use 2 to 30 distinct tasks")
+    for tier in TIERS:
+        group = cfg.routing.tier(tier)
+        if not group.coder_candidates:
+            continue
+        seen = set()
+        for route in (group.coder, *group.coder_candidates):
+            where = f"routing.{tier}.coder_candidates"
+            if not route.model.strip():
+                errors.append(f"{where}: specify the model on the coder and all alternatives")
+            if route.engine == "claude-local":
+                errors.append(f"{where}: automatic selection is not available for local routes")
+            candidate_key = (route.engine, route.model, route.effort)
+            if candidate_key in seen:
+                errors.append(f"{where}: duplicate route {route.label()}")
+            seen.add(candidate_key)
     for where, route in _all_routes(cfg):
         if route.engine == "freehand" and not where.split("[")[0].endswith(".coder"):
             errors.append(f"{where}: freehand only supports the coder role")

@@ -236,6 +236,7 @@ def _dict(route: Route) -> dict[str, str]:
 
 SOURCES = {
     "config": "forge.toml",
+    "adaptive": "review history",
     "override": "manual override",
     "fallback": "automatic: provider at its limit",
     "auto-swap": "automatic: provider nearly full",
@@ -248,7 +249,9 @@ def show(project: Project, *, router: Router | None = None) -> Result:
     """The route each role and tier would get right now, and why."""
     cfg = project.cfg
     usage = Usage(cfg)
-    router = router or Router(cfg, Limits(cfg.state_dir / "limits.json"), hot=usage.hot)
+    router = router or Router(
+        cfg, Limits(cfg.state_dir / "limits.json"), hot=usage.hot, headroom=usage.headroom
+    )
     rows: list[dict[str, Any]] = []
     targets: list[tuple[str, str]] = [(role, tier) for tier in TIERS for role in TIERED_ROLES]
     targets += [(role, "") for role in SINGLE_ROLES]
@@ -265,6 +268,7 @@ def show(project: Project, *, router: Router | None = None) -> Result:
                 "source_text": SOURCES.get(choice.source, choice.source),
                 "note": choice.note,
                 "configured": _dict(configured),
+                **({"adaptive": choice.advice} if choice.advice else {}),
                 "override": _dict(chosen) if base_source == "override" else None,
             }
         )
@@ -281,6 +285,10 @@ def show(project: Project, *, router: Router | None = None) -> Result:
             if row["override"]:
                 line += " [your override is set aside for now]"
         lines.append(line)
+        if row.get("adaptive"):
+            from forge.adaptive import explain
+
+            lines.append(explain(row["adaptive"]))
     overrides = load_overrides(cfg)
     if overrides:
         lines.append(

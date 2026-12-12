@@ -16,6 +16,7 @@ The route for a job comes from, in this order:
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import shutil
 import subprocess
@@ -27,9 +28,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from forge import adaptive, spend
 from forge.config import TIERS, Config, Route
 from forge.ratelimit import Limits, format_wait, provider_of
-from forge.records import read_json
+from forge.records import Store, read_json
 
 TIERED_ROLES = ("coder", "reviewer")
 SINGLE_ROLES = ("judge", "planner", "classifier", "integration", "tester", "lead")
@@ -51,6 +53,8 @@ class Choice:
     wait_until: float | None = None
     provider: str = ""
     wanted: Route | None = None  # the route that would have been used without a detour
+
+    advice: dict[str, Any] | None = None
 
     @property
     def uses_freehand(self) -> bool:
@@ -148,6 +152,7 @@ class Router:
         self._clock = clock
         self._local: tuple[float, bool, str] | None = None
         self._connect_tried = 0.0
+        self._history = Store(cfg.state_dir)
 
     # ---- local ------------------------------------------------------------------
     def local_ok(self) -> tuple[bool, str]:
@@ -245,6 +250,73 @@ class Router:
         )  # fmt: skip
 
     def choose(self, role: str, tier: str = "standard", *, avoid: str = "") -> Choice:
+        choice = self.standard(role, tier, avoid=avoid)
+        return self.consider(choice, tier, avoid=avoid) if role == "coder" else choice
+
+    def consider(
+        self,
+        choice: Choice,
+        tier: str,
+        *,
+        avoid: str = "",
+        preflight: Callable[[Route], str] | None = None,
+    ) -> Choice:
+        """Only an ordinary configured coder can be changed by history."""
+        cfg = self.cfg
+        plan = cfg.schedule
+        if choice.source != "config" or not choice.route or plan.adaptive == "off":
+            return choice
+        home = choice.route
+        tier = tier if tier in TIERS else "standard"
+        alternatives = cfg.routing.tier(tier).coder_candidates
+        if not alternatives:
+            return choice
+        history = adaptive.samples(self._history, tier, [home, *alternatives])
+
+        def unavailable(route: Route) -> str:
+            provider = provider_of(route.engine)
+            if plan.cross_check and provider == avoid:
+                return "same account as tester"
+            if not self._installed(route.engine):
+                return "not installed"
+            if cfg.engines.get(route.engine).sandbox != "on":
+                return "sandbox disabled"
+            if reason := self._blocked(route)[0]:
+                return reason
+            if self._hot and self._hot(provider):
+                return "near usage limit"
+            room = self._headroom(provider) if self._headroom else None
+            if room is not None and room < plan.cross_min_room:
+                return "little quota left"
+            cap = spend._cap(cfg, provider)
+            if route.engine in ("codex", "agy", "fw") and any(
+                (cfg.budget.coder.max_usd, cfg.spend.per_bead_usd, cfg.spend.per_day_usd, cap)
+            ):
+                return "cannot enforce dollar limit"
+            if cap:
+                ledger = spend.Ledger(Path(cfg.spend.ledger).expanduser())
+                if ledger.spent_today(self._clock()).get(provider, 0) >= cap:
+                    return "daily budget reached"
+            if preflight:
+                return preflight(route)
+            from forge import engines
+
+            return engines.get(route.engine).preflight(cfg, route)
+
+        best, advice = adaptive.recommend(history, plan.adaptive_min_tasks, unavailable)
+        advice["mode"] = plan.adaptive
+        if best == home or plan.adaptive == "observe":
+            return dataclasses.replace(choice, advice=advice)
+        sample = history[best]
+        note = (
+            f"{tier} coder: {best.label()} had {sample.accepted} acceptances in "
+            f"{sample.attempts} attempts, {sample.seconds_per_accept:.1f}s per acceptance"
+        )
+        return Choice(
+            best, "adaptive", note, provider=provider_of(best.engine), wanted=home, advice=advice
+        )
+
+    def standard(self, role: str, tier: str = "standard", *, avoid: str = "") -> Choice:
         """``avoid``: the provider that wrote the code this job checks."""
         cfg = self.cfg
         wanted, source = base_route(cfg, role, tier)
