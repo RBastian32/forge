@@ -21,7 +21,7 @@ const studio = (() => {
     $("undoedit").title = state.undo ? "Restore " + state.undo.file : "";
     $("approveedit").disabled = busy || !draft?.passed;
     $("discardedit").disabled = $("sendedit").disabled = $("canceledit").disabled = busy;
-    input.disabled = $("editmode").disabled = busy;
+    input.disabled = $("edittheme").disabled = $("editmode").disabled = busy;
     $("canceledit").hidden = !!draft;
     $("sendedit").textContent = busy ? "Working…" : "Preview edit";
     $("editresult").hidden = $("comparebar").hidden = !draft;
@@ -100,7 +100,7 @@ const studio = (() => {
     if (![tag,text,selector,path].every(s => typeof s === "string" && s.length <= 512)) return;
     pick(false);
     showSelection({tag, text, selector, path, position}, live);
-    input.focus();
+    (input.hidden?$("edittheme"):input).focus();
   });
 
   function reset() {
@@ -128,9 +128,12 @@ const studio = (() => {
     if (compact.matches) $("preview").scrollIntoView({block:"start"});
   }
   $("editmode").onchange = () => {
-    $("edithelp").textContent = $("editmode").value === "local" ?
+    const theme=$("editmode").value==="design";
+    input.hidden=theme;
+    $("edittheme").hidden=!theme;
+    $("edithelp").textContent = theme ? "Applies colors and typography to the shared style.css. Preview before saving." : $("editmode").value === "local" ?
       "Plain HTML · Try “Change text to Publish” or “Make it larger and blue”." :
-      "Sends the selection, request and relevant source files to Claude. Up to $1 per request.";
+      "Sends the selection, request, project notes and relevant source files to Claude. Up to $1 per request.";
   };
   $("editmode").onchange();
 
@@ -172,8 +175,9 @@ const studio = (() => {
     }
   }
   $("sendedit").onclick = () => {
-    if (!input.value.trim() || !target) return;
-    run("draft", {id:draft?.id, request:input.value.trim(), selection:target, source:source.value,
+    const request=input.hidden?$("edittheme").value:input.value.trim();
+    if (!request || !target) return;
+    run("draft", {id:draft?.id, request, selection:target, source:source.value,
       engine:$("editmode").value, url:original.url, revision:original.revision});
   };
   $("approveedit").onclick = () => run("approve", {id:draft.id});

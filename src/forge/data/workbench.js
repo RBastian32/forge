@@ -25,7 +25,7 @@ function details(title,body){
   return block;
 }
 function openBench(which){
-  const titles={code:"Project code",health:"Project health",history:"Version history",publish:"Publish and share"};
+  const titles={memory:"Project memory",code:"Project code",health:"Project health",history:"Version history",publish:"Publish and share"};
   const token={kind:which};
   drawer=token;
   const box=el("div","bench");
@@ -44,6 +44,30 @@ function openBench(which){
       note.textContent=reply||"";
     } catch(e){ note.className="reply bad"; note.textContent=e.message; }
     finally { box.inert=false; busy=false; }
+  }
+  function memory(data){
+    box.replaceChildren(el("p","soft","Saved locally for this project. These notes go to planning, edit and task models. Leave out secrets."));
+    const fields={};
+    for(const [key,title] of Object.entries({preferences:"Preferences",decisions:"Architecture and decisions",features:"Working features",debt:"Technical debt and known issues"})){
+      const label=el("label","",title);
+      const field=fields[key]=el("textarea");
+      field.value=data.notes[key]||"";
+      field.maxLength=1200;
+      field.rows=3;
+      label.append(field);
+      box.append(label);
+    }
+    box.append(button("Save notes",()=>run(async()=>{
+      const notes=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));
+      data=await bench("remember",{notes,version:data.version});
+      return "Saved for future sessions.";
+    },"Saving…"),"primary"));
+    if(data.verified) box.append(el("p","small good","Project checks passed on "+data.verified.slice(0,8)+"."));
+    if(data.review?.summary) box.append(details("Last merged review",data.review.summary));
+    if(data.brief) box.append(details("Original brief",data.brief));
+    for(const [name,items] of [["Files and folders",data.structure],["Dependencies",data.dependencies],["Recent changes",data.commits],["Lessons from reviews",data.lessons]]){
+      box.append(details(name,items.join("\n")||"Nothing recorded yet."));
+    }
   }
   function code(data){
     box.append(el("p","soft","Tracked source files · read only"));
@@ -76,6 +100,19 @@ function openBench(which){
     box.replaceChildren(cards);
     if(report.at) box.append(el("span","soft small",new Date(report.at*1000).toLocaleString()+" · "+report.summary));
     box.append(el("p","soft","Runs the configured checks in this checkout. Browser checks look for page errors and horizontal overflow on the built home page. Save changes first to keep screenshots in History."));
+    const fixes=[];
+    for(const [size,d] of Object.entries(report.design||{})){
+      if(!d.advice) continue;
+      const findings=d.advice.join(" ")||"No obvious issues detected.";
+      box.append(details(size+" · "+d.advice.length+" design suggestions",findings+
+        "\nPotential contrast issues · "+d.contrast+"   Missing labels · "+d.unlabelled+"   Small targets · "+d.smallTargets+"   Small chart labels · "+(d.tinyLabels||0)));
+      if(d.advice.length) fixes.push(size+" · "+findings);
+    }
+    if(fixes.length) box.append(button("Draft a design plan",()=>{
+      const field=$("say");
+      field.value=[field.value,"Check these design suggestions and propose fixes.",...fixes].filter(Boolean).join("\n");
+      closeDrawer(); startPlanning();
+    }));
     if(report.visual) box.append(el("div","reply bad",report.visual));
     if(report.log) box.append(details("Check output",report.log));
     box.append(button("Run checks",()=>run(async()=>health(await bench("check")),"Running project checks and capturing layouts…"),"primary"));
@@ -177,8 +214,8 @@ function openBench(which){
       })),confirmBox);
   }
   run(async()=>{
-    const data=await bench(which==="code"?"code":"inspect");
-    if(drawer===token) await ({code,health,history:historyView,publish})[which](data);
+    const data=await bench(["code","memory"].includes(which)?which:"inspect");
+    if(drawer===token) await ({memory,code,health,history:historyView,publish})[which](data);
   });
 }
 document.querySelectorAll("[data-bench]").forEach(b=>b.onclick=()=>openBench(b.dataset.bench));

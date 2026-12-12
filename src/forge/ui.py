@@ -790,6 +790,9 @@ class Chat:
                 facts=cfg.project.facts.strip() or "(nothing recorded yet)",
             )
             prompt = f"{intro}\n# {cfg.project.human} says\n\n{text}"
+        from forge import notebook
+
+        prompt = notebook.context(cfg) + prompt
         engine = engines.get(HELPER_ROUTE.engine)
         session_id = f"chat-{int(time.time() * 1000) % 100_000_000}"
         spec = SessionSpec(
@@ -952,6 +955,7 @@ def page() -> str:
         "studio.js",
         "create.js",
         "workbench.js",
+        "product.js",
         "create.css",
     ):
         html = html.replace(f"/* {name} */", assets.joinpath(name).read_text())
@@ -1020,7 +1024,7 @@ def new_project(body: dict[str, Any], *, human: str = "") -> Result:
     use_uv, command = True, None
     if kind:
         try:
-            use_uv, command = starters.prepare(directory, kind, name, idea)
+            use_uv, command = starters.prepare(directory, kind, name, idea, body.get("design", {}))
         except (ValueError, OSError) as exc:
             return Result.fail(str(exc), 2)
     directory.mkdir(parents=True, exist_ok=True)
@@ -1277,6 +1281,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "new-project":
                 human = project.cfg.project.human if project is not None else ""
                 result = new_project(body, human=human)
+            elif action == "onboarding":
+                from forge import onboarding
+
+                key = body.get("project")
+                if (
+                    body.get("verb") == "terminal"
+                    and key
+                    and not any(row["key"] == key for row in self.hub.projects())
+                ):
+                    result = Result.fail("Unknown project.", 2)
+                else:
+                    result = onboarding.action(project, body)
             elif action == "restart":
                 result = self.hub.restart()
             elif project is None:

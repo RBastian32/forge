@@ -447,15 +447,19 @@
     <a id="repo" aria-label="Repository" target="_blank" rel="noopener" hidden>Repository ↗</a>
   </div>
   <span class="grow"></span>
+  <button id="connect" hidden>Connect tools</button>
   <button id="backproject" hidden>Back to workspace</button>
   <div id="tools" hidden>
+    <select id="mode" aria-label="Workspace mode"><option value="studio">Studio</option><option value="developer">Developer</option></select>
     <button id="projectsbtn">Projects</button>
-    <button data-bench="code">Code</button>
+    <button data-bench="code" data-dev>Code</button>
+    <button id="terminal" data-dev>Terminal</button>
+    <button data-bench="memory">Memory</button>
     <button data-bench="health">Health</button>
     <button data-bench="history">History</button>
     <button data-bench="publish">Publish</button>
     <button id="usagebtn" data-icon="usage">Usage</button>
-    <button id="feedbtn" data-icon="activity">Activity</button>
+    <button data-dev id="feedbtn" data-icon="activity">Activity</button>
     <button id="setupbtn" data-icon="setup">Setup<i class="flag" hidden></i></button>
   </div>
 </div>
@@ -561,7 +565,8 @@
       <div class="editform">
         <div id="editerror" role="alert" class="reply bad" hidden></div>
         <label for="editmode">Edit with</label>
-        <select id="editmode"><option value="local">Quick edit · local</option><option value="claude">Claude · custom</option></select>
+        <select id="editmode"><option value="local">Quick edit · local</option><option value="design">Page theme</option><option value="claude">Claude · custom</option></select>
+        <select id="edittheme" aria-label="Page theme" hidden></select>
         <p class="small soft" id="edithelp"></p>
         <textarea id="editrequest" aria-label="Edit request" placeholder="What should change?" maxlength="3000"></textarea>
         <button class="primary" id="sendedit">Preview edit</button>
@@ -749,6 +754,7 @@ document.addEventListener("click", (e) => { if (!$("switch").contains(e.target))
 
 /* create.js */
 /* workbench.js */
+/* product.js */
 
 async function showSetup() {
   drawer = {kind: "setup"};
@@ -768,7 +774,7 @@ async function showSetup() {
       return row;
     });
     const head = data.failed ? plural(data.failed, "thing") + " forge needs " + (data.failed === 1 ? "is" : "are") + " missing." : "Everything forge needs is here." + (data.warnings ? " " + plural(data.warnings, "optional part") + " could be added." : "");
-    showDrawer("Setup", [el("span", "", head)], rows);
+    showDrawer("Setup", [el("span", "", head)], [button("Connect tools",connections,"primary"),...rows]);
   } catch (err) {
     showDrawer("Setup", [], [el("div", "reply bad", "Could not run the checks: " + err.message)]);
   }

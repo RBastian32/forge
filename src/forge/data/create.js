@@ -19,7 +19,7 @@ function suggest(text) {
 }
 function gallery(data) {
   const visible = galleryOpen || !!data.empty;
-  $("welcome").hidden = !visible;
+  $("connect").hidden = $("welcome").hidden = !visible;
   $("workspace").hidden = visible;
   $("picker").hidden = $("tools").hidden = $("repo").hidden = visible;
   $("backproject").hidden = !visible || !!data.empty;
@@ -84,6 +84,8 @@ function newProject() {
   const review=el("button","primary","Review plan");
   review.type="button";
   choices.append(template,stack,review);
+  const design=designSettings();
+  design.section.hidden=true;
   const plan=el("section","brief");
   plan.hidden=true;
   const [question,answer]=field("goal","Main goal","Optional");
@@ -116,6 +118,8 @@ function newProject() {
   name.oninput=()=>{ customName=true; updateFolder(); };
   function update(){
     const key=template.value;
+    design.refresh();
+    design.section.hidden=!key || ["python","existing"].includes(key);
     const item=templates[key];
     stack.textContent=item?.[1]||"Choose a starter or describe your idea.";
     question.querySelector("label").textContent=item?.[2]||"Main goal";
@@ -172,6 +176,7 @@ function newProject() {
     const body={name:name.value,folder:folder.value,github};
     if(template.value || idea.value.trim()){
       body.template=template.value||suggest(idea.value);
+      if(!design.section.hidden) body.design=design.value();
       body.idea=[idea.value.trim(),...(!plan.hidden? [answer.value&&question.querySelector("label").textContent+" "+answer.value,scope.value&&"First version — "+scope.value,style.value&&"Constraints — "+style.value]:[])].filter(Boolean).join("\n\n");
     }
     said.className="reply";
@@ -195,7 +200,7 @@ function newProject() {
     finally { controls.forEach(x=>x.disabled=false); }
   };
   options.append(n,f);
-  form.append(intro,choices,plan,options,storage,notice,go,said);
+  form.append(intro,choices,plan,design.section,options,storage,notice,go,said);
   $("firstform").append(form);
 }
 function resumeBrief(){

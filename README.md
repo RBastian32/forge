@@ -1,8 +1,10 @@
 # forge
 
-forge is a small software team that runs in your terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it. Independent tasks can run in parallel. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
+Forge is a software development workspace for your desktop, browser and terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it. Independent tasks can run in parallel. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
 
 It is built for one person (or a family) who has subscriptions to Claude, and optionally Codex and Gemini, and wants a large piece of work done without sitting in front of it.
+
+See the [Studio and desktop guide](docs/STUDIO.md) or explore [five generated apps and their measured results](docs/evidence/product/README.md).
 
 ## How it works
 
@@ -22,12 +24,12 @@ When something stops (an agent has a question, a review cannot be settled, a ses
 
 | Tool | Needed | For |
 |---|---|---|
-| macOS | yes | forge is built and tested on a Mac |
+| macOS | recommended | built and tested on Mac, with an experimental [Windows launcher via WSL2](docs/STUDIO.md#windows-preview) |
 | `git` | yes | branches and merges |
 | [`uv`](https://docs.astral.sh/uv/) | yes | installs forge; Python 3.13 comes with it |
 | [`bd`](https://github.com/gastownhall/beads) (beads) | yes | stores the beads |
 | `claude` (Claude Code), signed in | yes | the agents |
-| `codex`, `agy` (Gemini), signed in | optional | a second and third provider, so reviews come from another model and usage is spread |
+| `codex`, `agy` (Gemini), signed in | depends on routes | a second and third provider, so reviews come from another model and usage is spread |
 | `gh`, signed in | optional | creating a private GitHub repository, pull requests |
 | Herdr (`herdr-app`) | optional | a ready-made window layout |
 

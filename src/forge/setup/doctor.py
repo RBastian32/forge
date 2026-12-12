@@ -64,15 +64,19 @@ def _used_engines(cfg: Config) -> set[str]:
     return {route.engine for _, route in config_mod._all_routes(cfg)}
 
 
-def tool_checks(cfg: Config | None) -> list[Check]:
-    used = _used_engines(cfg) if cfg else set()
+def required_tools(cfg: Config | None) -> set[str]:
     required = {"git", "uv", "bd"}
-    optional = ["gh", "claude", "codex", "agy", "fw", "herdr-app", "caffeinate"]
     if cfg is not None:
         if cfg.ship.mode == "pr":
             required.add("gh")
-        for engine in used:
-            required.add(ENGINE_TOOL[engine])
+        required.update(ENGINE_TOOL[engine] for engine in _used_engines(cfg))
+    return required
+
+
+def tool_checks(cfg: Config | None) -> list[Check]:
+    used = _used_engines(cfg) if cfg else set()
+    required = required_tools(cfg)
+    optional = ["gh", "claude", "codex", "agy", "fw", "herdr-app", "caffeinate"]
     if "freehand" in used:
         optional.append("uvx")
     bins = {

@@ -287,7 +287,9 @@ def detect(home: Path) -> str:
     )
 
 
-def prepare(home: Path, kind: str, name: str, idea: str) -> tuple[bool, str | None]:
+def prepare(
+    home: Path, kind: str, name: str, idea: str, options: object = None
+) -> tuple[bool, str | None]:
     if kind not in KINDS:
         raise ValueError("Unknown project template.")
     if kind == "existing":
@@ -311,6 +313,17 @@ def prepare(home: Path, kind: str, name: str, idea: str) -> tuple[bool, str | No
         with tempfile.TemporaryDirectory(dir=home.parent, prefix=".starter-") as temp:
             root = Path(temp) / "project"
             write(root, kind, name, idea)
+            if kind != "python":
+                from forge import design
+
+                theme, accent = design.choose(kind, idea, {} if options is None else options)
+                css = root / ("src/style.css" if kind in VITE else "site/style.css")
+                css.write_text(design.stylesheet(css.read_text(), theme, accent))
+                with (root / "docs/brief.md").open("a") as brief:
+                    brief.write(
+                        f"\nInitial theme {theme}, accent {accent}. "
+                        "Reuse the current stylesheet variables across pages.\n"
+                    )
             if kind in VITE:
                 result = gate.run_gate(
                     "npm install --package-lock-only --ignore-scripts --no-audit --no-fund",

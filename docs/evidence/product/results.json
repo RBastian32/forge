@@ -1,0 +1,259 @@
+{
+  "finance": {
+    "model": "claude-sonnet-5-5",
+    "seconds": 41.12,
+    "generated": true,
+    "cost_usd": 0.07493000000000001,
+    "cost_source": "reported",
+    "output_tokens": 6299,
+    "input_tokens": 2986,
+    "tools": 0,
+    "manual_edits": 0,
+    "exit_code": 0,
+    "reason": "",
+    "checks": {
+      "desktop": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 3,
+          "pixels": 7487,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.46
+      },
+      "mobile": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 7,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 3,
+          "pixels": 8356,
+          "sparse": false,
+          "advice": [
+            "Increase chart label size or use fewer ticks at narrow widths."
+          ]
+        },
+        "check_seconds": 0.34
+      }
+    }
+  },
+  "fitness": {
+    "model": "claude-sonnet-5-5",
+    "seconds": 21.71,
+    "generated": true,
+    "cost_usd": 0.051224000000000006,
+    "cost_source": "reported",
+    "output_tokens": 3936,
+    "input_tokens": 2967,
+    "tools": 0,
+    "manual_edits": 0,
+    "exit_code": 0,
+    "reason": "",
+    "checks": {
+      "desktop": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 3,
+          "pixels": 8696,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 1.93
+      },
+      "mobile": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 3,
+          "pixels": 7019,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.48
+      }
+    }
+  },
+  "study": {
+    "model": "claude-sonnet-5-5",
+    "seconds": 16.86,
+    "generated": true,
+    "cost_usd": 0.04210800000000001,
+    "cost_source": "reported",
+    "output_tokens": 3026,
+    "input_tokens": 2963,
+    "tools": 0,
+    "manual_edits": 0,
+    "exit_code": 0,
+    "reason": "",
+    "checks": {
+      "desktop": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 2,
+          "pixels": 3453,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.44
+      },
+      "mobile": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 2,
+          "pixels": 5551,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.42
+      }
+    }
+  },
+  "business": {
+    "model": "claude-sonnet-5-5",
+    "seconds": 31.42,
+    "generated": true,
+    "cost_usd": 0.061177999999999996,
+    "cost_source": "reported",
+    "output_tokens": 4919,
+    "input_tokens": 2998,
+    "tools": 0,
+    "manual_edits": 0,
+    "exit_code": 0,
+    "reason": "",
+    "checks": {
+      "desktop": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 8,
+          "pixels": 7750,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.53
+      },
+      "mobile": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 8,
+          "pixels": 7825,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.26
+      }
+    }
+  },
+  "inventory": {
+    "model": "claude-sonnet-5-5",
+    "seconds": 25.28,
+    "generated": true,
+    "cost_usd": 0.051502,
+    "cost_source": "reported",
+    "output_tokens": 3955,
+    "input_tokens": 2989,
+    "tools": 0,
+    "manual_edits": 0,
+    "exit_code": 0,
+    "reason": "",
+    "checks": {
+      "desktop": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 4,
+          "pixels": 6644,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.63
+      },
+      "mobile": {
+        "functional": true,
+        "layout": true,
+        "errors": [],
+        "design": {
+          "contrast": 0,
+          "tinyLabels": 0,
+          "smallTargets": 0,
+          "unlabelled": 0,
+          "heading": false,
+          "overflow": false,
+          "controls": 4,
+          "pixels": 7454,
+          "sparse": false,
+          "advice": []
+        },
+        "check_seconds": 0.46
+      }
+    }
+  }
+}

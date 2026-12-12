@@ -92,7 +92,12 @@ def _serve(route: Any, root: Path, errors: list[str]) -> None:
 
 
 def _capture(
-    browser: Any, root: Path, case: dict[str, Any], size: tuple[int, int], errors: list[str]
+    browser: Any,
+    root: Path,
+    case: dict[str, Any],
+    size: tuple[int, int],
+    errors: list[str],
+    critique: dict[str, Any] | None = None,
 ) -> bytes:
     ctx = browser.new_context(
         viewport=dict(zip(("width", "height"), size, strict=True)),
@@ -134,7 +139,12 @@ def _capture(
             errors.append("Unexpected navigation")
         if page.evaluate("document.documentElement.scrollWidth > innerWidth + 1"):
             errors.append("Horizontal overflow")
-        return bytes(page.screenshot(animations="disabled", caret="hide", timeout=6000))
+        png = bytes(page.screenshot(animations="disabled", caret="hide", timeout=6000))
+        if critique is not None:
+            from forge import design
+
+            critique.update(design.audit(page, png))
+        return png
     finally:
         ctx.close()
 

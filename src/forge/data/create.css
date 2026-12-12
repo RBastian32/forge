@@ -64,3 +64,14 @@
  #firstform .form {display:flex;flex-direction:column;align-items:stretch}
  #firstform .savechoices {display:grid;grid-template-columns:minmax(0,1fr)}
 }
+#mode,.design select,.bench textarea {background:var(--bg);border:1px solid var(--line);color:var(--ink);font:inherit;border-radius:9px;padding:7px;min-width:0}
+#mode {font-size:13px;font-weight:600;color:var(--ember);background:var(--tint)}
+.design summary {cursor:pointer;font-weight:600}
+.design .createoptions {padding-top:12px}
+.design select,.bench textarea,#firstform .design input {width:100%;display:block;margin-top:6px}
+#firstform .design input[type=color] {padding:3px;height:40px;cursor:pointer}
+.design label,.bench label {min-width:0}
+.bench textarea {resize:vertical}
+@media(max-width:760px){#mode{font-size:12px;width:100%;padding:4px 0} .design .createoptions{grid-template-columns:minmax(0,1fr)}}
+.pairing {display:flex;gap:12px;align-items:center;min-height:40px;border-bottom:1px solid var(--line);padding-block:6px}
+.pairing span {flex:1}

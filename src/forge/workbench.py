@@ -123,7 +123,12 @@ def capture(home: Path, folder: Path, report: dict[str, Any]) -> None:
                 for label, size in visual.SIZES.items():
                     problems: list[str] = []
                     data = visual._capture(
-                        browser, Path(tmp).resolve(), dict(path="/", steps=[]), size, problems
+                        browser,
+                        Path(tmp).resolve(),
+                        dict(path="/", steps=[]),
+                        size,
+                        problems,
+                        report.setdefault("design", {}).setdefault(label, {}),
                     )
                     report[label] = not problems
                     errors.extend(label + " · " + e for e in problems)
@@ -268,12 +273,36 @@ def recorded_review(project: Project, head: str) -> dict[str, str]:
     return {}
 
 
+def checked_report(project: Project, head: str) -> dict[str, Any]:
+    home = project.cfg.primary
+    report = read_json(project.cfg.state_dir / "health.json", {}) or {}
+    if report and (
+        report.get("head") != head
+        or report.get("stamp") != studio.inputs(home)
+        or report.get("tracked") != tracked_stamp(home)
+    ):
+        return {}
+    return dict(report)
+
+
 def action(project: Project, body: dict[str, Any]) -> Result:
     cfg = project.cfg
     home = cfg.primary
     folder = cfg.state_dir / "captures"
     head = gitops.head(home)
     verb = body.get("verb")
+    if verb in ("memory", "remember"):
+        from forge import notebook
+
+        if verb == "remember":
+            notebook.save(cfg, body)
+        data = notebook.describe(cfg)
+        recent = checked_report(project, head)
+        data["verified"] = (
+            head if recent.get("passed") and not gitops.dirty_files(home, untracked=True) else ""
+        )
+        data["review"] = recorded_review(project, head)
+        return Result(True, data=data)
     if verb == "image":
         version = str(body.get("version", ""))
         size = str(body.get("size", ""))
@@ -355,13 +384,7 @@ def action(project: Project, body: dict[str, Any]) -> Result:
                     visual._save(folder / head / png.name, png.read_bytes())
                     report["picture"] = head
         write_json_atomic(state, report)
-    report = read_json(state, {}) or {}
-    if report and (
-        report.get("head") != head
-        or report.get("stamp") != studio.inputs(home)
-        or report.get("tracked") != tracked_stamp(home)
-    ):
-        report = {}
+    report = checked_report(project, head)
     rows = versions(home)
     pictures = [r["id"] for r in rows if (folder / r["id"] / "desktop.png").is_file()]
     return Result(

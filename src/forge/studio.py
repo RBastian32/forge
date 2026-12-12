@@ -344,6 +344,11 @@ class Studio:
                 after, label = element_edits.local(
                     read(dest, name), dict(target, text=label), request.strip()
                 )
+            elif body.get("engine") == "design":
+                from forge import design
+
+                name = "src/style.css" if vite else active["root"] + "/style.css"
+                after = design.stylesheet(read(dest, name), request.strip())
             elif body.get("engine") == "claude":
                 files = candidates(dest, entry, vite, target)
                 if previous:

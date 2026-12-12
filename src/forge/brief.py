@@ -561,5 +561,9 @@ def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str
         instructions = resources.files("forge.prompts").joinpath("coder_minimal.md").read_text()
     parts.append(_fill(instructions, project, bead, base))
     if ctx.role != "classifier":
+        from forge import notebook
+
         parts.append(render_facts(project.cfg))
+        if memory := notebook.context(project.cfg):
+            parts.append(memory)
     return "\n\n".join(part.strip() for part in parts) + "\n"
