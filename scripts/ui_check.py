@@ -54,6 +54,9 @@ DRIVER = """
 <style>*, *::before, *::after { animation: none !important; transition: none !important; }</style>
 <script>
 (async () => {
+  // Headless Chrome cannot answer native confirmation or destination prompts.
+  window.confirm = () => false;
+  window.prompt = () => null;
   const errors = [];
   window.addEventListener("error", (e) => errors.push(String(e.message)));
   window.addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
@@ -74,7 +77,10 @@ DRIVER = """
     // the chat); "Close" and "New conversation" would take those away, so they go last.
     // Finish the current view (including expanded questions) before changing views.
     // Exercise the confirmed clear action here. The browser suite covers Cancel.
+    // Projects and New project both leave the workspace for the gallery.
     const rank = (b) => b.id === "clearchat" ? -1 :
+      b.id === "projectsbtn" || b.closest("#menu") ? 6 :
+      b.id === "backproject" ? 5 :
       b.closest("#views") || b.id === "viewteam" ? 4 :
       b.id === "newchat" ? 3 : b.id === "drawerclose" ? 2 :
       (open && b.closest("#drawer")) || b.closest("#talk") ? 0 : 1;
@@ -226,6 +232,9 @@ def main() -> int:
 
             return call
 
+        # A smoke test must never push, create a remote or deploy real files.
+        ui.workbench.github.create = stand_in("github")  # type: ignore[assignment]
+        ui.workbench.netlify = lambda *_: "https://preview.invalid"  # type: ignore[assignment]
         ui.act = recorded  # type: ignore[assignment]
         ui.page = lambda: real_page().replace("</body>", DRIVER + "</body>")  # type: ignore[assignment]
         ui.run_control = stand_in("run")  # type: ignore[assignment]

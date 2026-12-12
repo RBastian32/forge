@@ -1,0 +1,66 @@
+.sr-only {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+#welcome {display:block;max-width:960px;padding:clamp(28px,6vh,74px) 24px 80px}
+#welcome .intro {text-align:center; margin-bottom:28px}
+#welcome h1 {margin:0 auto 12px;letter-spacing:-.048em}
+#welcome .intro p {margin:0}
+#firstform {max-width:790px;margin:auto;padding:22px 26px;border-radius:20px}
+#firstform .form {display:grid;gap:16px;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+#firstform .form > * {grid-column:1/-1; min-width:0}
+#firstform .form > .soft {grid-column:1}
+#firstform .form > button {grid-column:2;width:auto}
+#firstform .form label {margin:0 0 7px;font-size:14px}
+#firstform textarea,.bench input,.bench select,#template {background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;min-width:0;width:100%}
+#firstform textarea {resize:vertical; min-height:78px}
+#firstform #idea {font-size:20px;background:none;border:0;padding:4px 2px;display:block;min-height:84px}
+#firstform .ideatools {display:flex;gap:12px;align-items:center}
+#firstform .attach {cursor:pointer;color:var(--soft);margin:0;font-weight:500}
+#brief-file {position:absolute;width:1px;height:1px;opacity:0}
+.ideatools:focus-within label {outline:2px solid var(--review)}
+.createchoices,.createoptions,.brief {display:grid;gap:14px;grid-template-columns:1fr 1fr;align-items:center}
+.createchoices {grid-template-columns:auto 1fr auto;padding-bottom:18px;border-bottom:1px solid var(--line)}
+#firstform .createchoices button {padding:9px 15px;width:auto;background:var(--tint);color:var(--ember);border:1px solid var(--line)}
+.createfield {min-width:0}
+.brief {grid-template-columns:1fr;background:var(--raised);padding:16px;border-radius:12px}
+#firstform .savechoices {margin:0;display:flex;gap:8px;flex-wrap:wrap}
+#firstform legend {font-size:14px;margin-bottom:6px}
+#firstform .radio {font-size:13px;font-weight:500;margin:0;padding:8px 10px;display:flex;align-items:center;gap:6px}
+#firstform .radio input {margin:0}
+#recentprojects:not(:empty) {margin-top:40px}
+.projectgrid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+.projecttile {text-decoration:none;color:var(--ink);overflow:hidden}
+.projecttile:hover {border-color:var(--ember)}
+.cover {background:var(--tint);aspect-ratio:2;display:grid;place-items:center;color:var(--ember);font-size:32px;font-weight:720}
+.cover img {width:100%;height:100%;object-fit:cover;object-position:top}
+.projectline {display:flex;align-items:center;justify-content:space-between;padding:14px;gap:10px;overflow-wrap:anywhere}
+.projectline span {flex:none}
+.bench {display:flex;flex-direction:column;gap:14px;overflow-wrap:anywhere;margin-top:12px}
+.bench :is(p,h4,pre) {margin:0}
+.bench pre {padding:14px;background:var(--bg);border-radius:10px;font:13px/1.55 var(--mono);overflow:auto;max-height:62dvh;white-space:pre-wrap}
+.bench .version {padding:12px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:6px 14px}
+.version > :last-child {grid-column:2;grid-row:1/3;align-self:center}
+.bench .good {color:var(--go)}
+.bench .failed {color:var(--bad)}
+.report > div {display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+.comparegrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:8px}
+.shot img {width:100%;border-radius:9px;margin-top:8px}
+#drawer:has(.bench) {width:min(760px,100vw)}
+#tools {flex-wrap:wrap;justify-content:end;gap:2px}
+#tools button {padding:7px 9px;font-size:13px}
+#tools [data-bench=publish] {background:var(--tint);color:var(--ember);border-radius:8px}
+@media(max-width:1080px){
+ .top {flex-wrap:wrap;gap:8px}
+ #tools {justify-content:start}
+ #tools button {padding:6px 8px}
+}
+@media(max-width:760px){
+ #tools {display:grid;grid-template-columns:repeat(4,1fr);width:100%}
+ #tools button {display:block;padding:5px 2px; font-size:12px}
+ #tools button .icon {display:none}
+ #welcome {padding:28px 12px}
+ #welcome h1 {font-size:32px}
+ #firstform {padding:16px}
+ #firstform #idea {min-height:126px;font-size:18px}
+ .createchoices,.createoptions,.projectgrid {grid-template-columns:minmax(0,1fr);gap:10px}
+ #firstform .form {display:flex;flex-direction:column;align-items:stretch}
+ #firstform .savechoices {display:grid;grid-template-columns:minmax(0,1fr)}
+}

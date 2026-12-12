@@ -48,6 +48,43 @@ The first two tasks can run together. The formatter waits for the CSV fix becaus
 
 If approval of an epic stops after creating some children, retry `forge plan approve <epic>` with the same plan. If the plan has changed or Forge cannot verify the original after an upgrade, use `forge plan reject <epic> "<why>"` to close those partial children and request a fresh plan.
 
+## Create a project from an idea
+
+Run `forge app` outside a project to open the [project gallery](evidence/forge-welcome.png). Inside a project, choose **Projects**. [See the phone layout](evidence/forge-create-mobile.png).
+
+1. Describe the idea. Try “Build a spending dashboard for my household”. **Add notes** appends a short Markdown or text file. Keep secrets out of the brief.
+2. Forge suggests a name, folder and starter locally using keywords. Change any of them. **Review plan** offers a starter-specific question, a suggested first version and space for style preferences. Edit the scope before creating the project.
+3. Choose **Local only** or explicitly select GitHub visibility. A new starter saves the idea and notes in `docs/brief.md`, which is included when pushing to GitHub. Use an empty folder. Setting only a project name and folder without an idea or starter retains the original Python setup.
+4. **Create project** initializes Git and task tracking and runs checks. Web starters open an example immediately. The example shows the starting layout. The planning assistant and team implement your specific requirements after approval.
+5. Review the prefilled message in **Plan with Forge** and choose **Send** to start the Claude conversation. Answer open questions and approve the proposed tasks in chat. Choose **Start** when work is assigned. Inspect the output in **Preview**, open **Code** to read tracked source, or follow progress in **Tasks** and **Team**.
+
+| Starter | What you get |
+|---|---|
+| Website | Static HTML, CSS and JavaScript under `site/` with Python 3 unittest checks |
+| Web app | React, TypeScript, Vite and Vitest |
+| Dashboard | React, Tailwind and a Recharts chart with sample data |
+| Full-stack app | React plus a FastAPI server and SQLite counter. Preview uses demo data. Run `npm run build` and `uv run api.py`, then open `http://127.0.0.1:8000` to use the database |
+| Mobile web app | Responsive React starter with a home-screen icon and a web app manifest. Native packaging and offline storage are separate work |
+| Python | A runnable `main.py` and a pytest test with uv and Ruff |
+| Existing repository | Choose a trusted local Git checkout on main. Forge detects npm, Python or a supported static folder. Already configured Forge projects retain their existing settings |
+
+Vite starters need a compatible Node installation, npm and registry access. Creating one installs dependencies, writes a lockfile and opts that new project into the Vite watcher. Existing projects run their own configured checks during setup. Use **Local only** when importing an unconfigured checkout with an existing origin to disable automatic pushes. Check the current shipping settings before opening a previously configured Forge repository.
+
+## Project health and versions
+
+- **Health → Run checks** runs the configured project command in the primary checkout with a three-minute timeout. If it succeeds and a web build exists, Chrome checks the entry page at desktop and mobile sizes for missing content, browser errors and horizontal overflow. Install Chrome and Forge’s visual extra for these checks. The report includes the command output and marks missing evidence as unchecked. Task review details require a recorded review for the current clean merge.
+- On a clean checkout, Health saves screenshots under Forge’s local state. Check a second version to [compare captures in History](evidence/forge-history.png). History lists up to 30 first-parent commits. Changes to the working files invalidate current health results.
+- Stop the team and finish pending visual edits before saving or restoring. **Save version** commits the listed tracked files locally. New files stay untracked. Resolve staged changes separately. **Restore** applies a previous version in a new commit. It requires a clean checkout and matching Forge settings and metadata.
+- **Duplicate project** creates a local project from the latest commit in a new folder and runs setup and checks. It leaves out unsaved changes, history, linked remotes and internal Forge and tracker state. Projects containing symbolic links are unsupported.
+
+## Publish and share
+
+**Publish → Connect private repository** uses a signed-in GitHub CLI to create a private repository and push committed history. Check your history first. Existing remotes stay in place.
+
+To share a static site, install the Netlify CLI, sign in and enter an existing site ID. Run **Health** to refresh the on-disk build if the configured command includes a build step. Otherwise build it yourself. **Review deployment** lists eligible files in the first matching static preview folder. This selection uses the files on disk, separate from Vite’s temporary preview. Review JSON and other assets for private data. There is a 128 MiB limit and a 4,096 file limit.
+
+Choose a shareable draft URL or production, review the destination and confirm the upload. Both may be public. Forge checks the file contents and destination again before invoking the CLI. Copy the returned link to share it. Deployment covers static assets only. A database or API needs separate hosting.
+
 ## Live web preview
 
 Run `forge app` and open **Preview**. Choose **Main project** to see the primary checkout or **Worker 1**, **Worker 2** and so on to inspect an individual coder’s worktree. A worker’s files can change as the worker takes another task. Check the source before sharing feedback in chat.
@@ -121,7 +158,7 @@ A changed pixel, horizontal document overflow, a JavaScript exception or failed 
 
 ## Project workspace
 
-Run `forge app`. If you have no projects, [set up your first project](evidence/forge-welcome.png). Otherwise, open the project menu beside the Forge logo to switch projects or create another. A private GitHub repository is selected by default. Choose **Local only** to skip GitHub.
+Run `forge app`. If you have no projects, [set up your first project](evidence/forge-welcome.png). Otherwise, open the project menu beside the Forge logo to switch projects or create another. The browser defaults to **Local only**. The terminal command still defaults to a private repository.
 
 1. **Plan with Forge** opens alongside your work on desktop. On a narrow screen, choose [Plan](evidence/forge-plan-mobile.png). Type your idea or pick a starter and edit it before sending. Review the proposed tasks and tell Forge which to create and assign. **Start** lets the team work through the queue.
 2. [Overview](evidence/forge-overview.png) shows active workers, the queue and the first item that needs input. Choose **View all** to expand the list. You can switch views while writing an answer. Refreshing the browser or changing projects discards unsent drafts.

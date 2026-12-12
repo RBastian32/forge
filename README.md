@@ -43,7 +43,9 @@ forge doctor                           # checks the tools, the sign-ins and bd
 
 ## Set up a project
 
-Run `forge app` to [create your first project](docs/evidence/forge-welcome.png) in the browser. Choose **Local only** to keep the code on your computer or choose a GitHub repository. The default creates a private repository. In **Plan with Forge**, describe your idea and review the proposed tasks before approving them. On a narrow screen, open **Plan** to reach the chat.
+Run `forge app` and open **Projects** to [describe your idea](docs/evidence/forge-welcome.png). Check the suggested starter and choose **Review plan** to refine the first version. **Create project** sets up the files, installs dependencies and runs checks. Web starters open in Preview. **Local only** is the browser default.
+
+Review the draft in **Plan with Forge** and send it when ready. Approve the tasks in chat, then choose **Start**. On small screens, open **Plan** to reach chat. The [creation and delivery guide](docs/DELIVERY.md#create-a-project-from-an-idea) covers starter choices, screenshots, restoring versions and sharing a build.
 
 You can also create a project from the terminal.
 

@@ -39,6 +39,7 @@ from forge import (
     engines,
     findings,
     forecast,
+    gitops,
     inbox,
     lessons,
     preview,
@@ -51,6 +52,7 @@ from forge import (
     stats,
     studio,
     work,
+    workbench,
 )
 from forge.api import Project, Result
 from forge.beads import LABEL_DROPPED, Bead, TrackerError
@@ -944,7 +946,14 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Result:
 def page() -> str:
     assets = resources.files("forge.data")
     html = assets.joinpath("ui.html").read_text()
-    for name in ("preview.js", "preview.css", "studio.js"):
+    for name in (
+        "preview.js",
+        "preview.css",
+        "studio.js",
+        "create.js",
+        "workbench.js",
+        "create.css",
+    ):
         html = html.replace(f"/* {name} */", assets.joinpath(name).read_text())
     return html
 
@@ -977,6 +986,8 @@ def _prefix(name: str) -> str:
 def new_project(body: dict[str, Any], *, human: str = "") -> Result:
     """Create a project from the page: the folder, git, the checks, beads and
     (unless turned off) its own GitHub repository. The same as ``forge init``."""
+    from forge import github as github_api
+    from forge import starters
     from forge.setup.init import init
 
     name = " ".join(str(body.get("name") or "").split())
@@ -989,19 +1000,55 @@ def new_project(body: dict[str, Any], *, human: str = "") -> Result:
         return Result.fail("The folder must be a full path, or start with ~.", 2)
     if directory.exists() and any(directory.iterdir()) and not (directory / ".git").exists():
         return Result.fail(f"{directory} already holds files that are not a git project.", 2)
+    kind = str(body.get("template") or "")
+    idea = str(body.get("idea") or "").strip()
+    if len(idea) > 12000:
+        return Result.fail("Shorten your project brief.", 2)
     if (directory / "forge.toml").exists():
+        if kind and kind != "existing":
+            return Result.fail("Choose an empty folder for a starter.", 2)
         registry.add(directory, name)
-        return Result(True, f"{name} was already set up; it is in the list now.", data={})
+        key = next(p["key"] for p in registry.known() if p["path"] == str(directory.resolve()))
+        return Result(True, f"{name} was already set up; it is in the list now.", data={"key": key})
     github = str(body.get("github") or "private")
     if github not in ("private", "public", "off"):
         return Result.fail("The repository is private, public or off.", 2)
+    has_remote = (directory / ".git").exists() and github_api.has_origin(directory)
+    if has_remote and github != "off" and kind == "existing":
+        return Result.fail("This checkout already has an origin. Import locally to keep it.", 2)
     who = human or os.environ.get("USER") or "me"
+    use_uv, command = True, None
+    if kind:
+        try:
+            use_uv, command = starters.prepare(directory, kind, name, idea)
+        except (ValueError, OSError) as exc:
+            return Result.fail(str(exc), 2)
     directory.mkdir(parents=True, exist_ok=True)
-    made = init(directory, name=slug, prefix=_prefix(name), human=who, mode="local", github=github)
+    made = init(
+        directory,
+        name=slug,
+        prefix=_prefix(name),
+        human=who,
+        mode="local",
+        github=github,
+        use_uv=use_uv,
+        gate=command,
+        local_only=has_remote and github == "off",
+    )
     if not made.ok:
         return made
     key = next((p["key"] for p in registry.known() if Path(p["path"]) == directory.resolve()), "")
-    return Result(True, f"{name} is ready.", data={"key": key, "steps": made.data.get("steps")})
+    return Result(
+        True,
+        f"{name} is ready.",
+        data={
+            "key": key,
+            "steps": made.data.get("steps"),
+            "gate": made.data.get("gate"),
+            "preview": kind in starters.VITE | {"website"},
+            "vite": kind in starters.VITE,
+        },
+    )
 
 
 class Hub:
@@ -1071,12 +1118,23 @@ class Hub:
         rows = []
         for p in self.projects():
             running = False
+            picture = ""
+            opened = 0.0
             try:
                 other = self.get(p["key"])
                 running = other is not None and service._lock_held(other.cfg)
+                if other:
+                    state = other.cfg.state_dir
+                    health = read_json(state / "health.json", {}) or {}
+                    picture = health.get("picture", "")
+                    opened = max(
+                        float(health.get("at", 0)),
+                        (other.cfg.primary / "forge.toml").stat().st_mtime,
+                    )
+
             except Exception:  # noqa: BLE001 - a broken project still shows in the list
                 pass
-            rows.append({**p, "running": running})
+            rows.append({**p, "running": running, "picture": picture, "opened": opened})
         run_stale = False
         if project is not None:
             run = read_json(project.store.run_path, {}) or {}
@@ -1224,13 +1282,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result = self.hub.restart()
             elif project is None:
                 result = Result.fail("There is no project yet. Create one first.", 2)
-            elif action in ("preview", "studio"):
+            elif action in ("preview", "studio", "workbench"):
                 key = body.get("project", "")
                 if key and not any(
                     row["key"] == key and row["path"] == str(project.cfg.primary)
                     for row in self.hub.projects()
                 ):
                     result = Result.fail("Unknown preview project.", 2)
+                elif action == "workbench":
+                    editor = self.hub.editor(project)
+                    if body.get("verb") == "image":
+                        try:
+                            result = workbench.action(project, body)
+                        except (ValueError, OSError, gitops.GitError) as exc:
+                            result = Result.fail(str(exc), 2)
+                    elif not editor.lock.acquire(blocking=False):
+                        result = Result.fail("Another edit or check is running.")
+                    else:
+                        try:
+                            if editor.draft and body.get("verb") in ("save", "restore", "check"):
+                                raise ValueError("Finish the pending edit first.")
+                            result = workbench.action(project, body)
+                        except (
+                            ValueError,
+                            OSError,
+                            gitops.GitError,
+                            subprocess.SubprocessError,
+                        ) as exc:
+                            result = Result.fail(str(exc), 2)
+                        finally:
+                            editor.lock.release()
                 elif action == "studio":
                     result = self.hub.editor(project).action(body)
                 elif body.get("source", "main") == "main":
@@ -1293,6 +1374,8 @@ def register(add: Any) -> None:
         except OSError as exc:
             return Result.fail(f"Cannot listen on port {args.port}: {exc}", 2)
         url = f"http://127.0.0.1:{server.server_address[1]}/"
+        if project is None:
+            url += "#gallery"
         print(f"forge app: {url}  (Ctrl-C stops it)", flush=True)
         if not args.no_open:
             threading.Timer(0.3, webbrowser.open, args=(url,)).start()

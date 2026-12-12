@@ -110,6 +110,11 @@ def _capture(
         page.set_default_timeout(3500)
         page.on("pageerror", lambda exc: errors.append(str(exc)[:320]))
         page.goto(ORIGIN + case["path"], timeout=10000)
+        if not case["steps"] and not page.evaluate(
+            """() => !!(document.body.innerText.trim() ||
+                document.querySelector("img, svg, canvas, video, input, textarea"))"""
+        ):
+            errors.append("No visible page content")
         for step in case["steps"]:
             if "fill" in step:
                 page.locator(step["fill"]).fill(step["value"])

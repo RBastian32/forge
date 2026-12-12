@@ -43,6 +43,8 @@ def test_failure(result: GateResult) -> bool:
     if result.exit_code != 1:
         return False
     output = re.sub(r"\x1b\[[0-9;]*m", "", result.tail)
+    if result.command.startswith("python3 -m unittest "):
+        return bool(re.fullmatch(r"FAILED \(failures=[1-9]\d*\)", output.strip().split("\n")[-1]))
     if re.search(r"(?:^|[ /])vitest run\b", result.command):
         # A failed assertion alongside a suite load error is inconclusive.
         if re.search(

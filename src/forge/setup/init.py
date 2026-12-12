@@ -238,6 +238,7 @@ def init(
     use_bd: bool = True,
     use_uv: bool = True,
     github: str = "private",
+    local_only: bool = False,
     run: Run = subprocess.run,
 ) -> Result:
     directory = Path(directory).resolve()
@@ -253,6 +254,16 @@ def init(
         slots=slots,
         use_uv=use_uv,
     )
+    if not use_uv and (gate or "").startswith("python3 "):
+        text += """
+[tests]
+command = "python3 -m unittest {files}"
+
+[review]
+repro_command = "python3 -m unittest {file}"
+"""
+    if local_only:
+        text = text.replace("[ship]\n", '[ship]\npush = false\ngithub = "off"\n', 1)
     if (
         not use_uv
         and (gate or "").strip().startswith("npm ")

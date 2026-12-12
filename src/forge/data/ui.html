@@ -421,6 +421,7 @@
   }
   @media(prefers-reduced-motion:reduce) { .dot.on { animation: none; } }
 /* preview.css */
+/* create.css */
 </style>
 </head>
 <body>
@@ -446,7 +447,13 @@
     <a id="repo" aria-label="Repository" target="_blank" rel="noopener" hidden>Repository ↗</a>
   </div>
   <span class="grow"></span>
+  <button id="backproject" hidden>Back to workspace</button>
   <div id="tools" hidden>
+    <button id="projectsbtn">Projects</button>
+    <button data-bench="code">Code</button>
+    <button data-bench="health">Health</button>
+    <button data-bench="history">History</button>
+    <button data-bench="publish">Publish</button>
     <button id="usagebtn" data-icon="usage">Usage</button>
     <button id="feedbtn" data-icon="activity">Activity</button>
     <button id="setupbtn" data-icon="setup">Setup<i class="flag" hidden></i></button>
@@ -459,29 +466,12 @@
 <div id="error" role="alert" hidden></div>
 <main id="welcome" hidden>
   <section class="intro">
-    <svg viewBox="0 0 210 130" aria-hidden="true" fill="none" stroke-linejoin="round">
-      <defs>
-        <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="currentColor" opacity=".23"/></pattern>
-        <path id="layer" d="M18 39 98 3l80 36-80 36z"/>
-      </defs>
-      <rect width="210" height="130" fill="url(#grid)"/>
-      <g stroke-width="1.5" transform="translate(7 4)">
-        <use href="#layer" y="42" fill="var(--panel)" stroke="var(--faint)"/>
-        <use href="#layer" y="22" fill="var(--raised)" stroke="var(--ink)"/>
-        <path d="M18 39v42m160-42v42M98 75v42" stroke="var(--faint)" stroke-dasharray="3 4"/>
-        <use href="#layer" stroke="#d64b14" fill="#ff692d"/>
-        <path d="m84 32-17 7 17 7m28-14 17 7-17 7m-8-20L92 52" stroke="white" stroke-width="4" stroke-linecap="round"/>
-      </g>
-    </svg>
-    <h1>Create your first project</h1>
-    <p>Start with a name and a place to save your work. You’ll plan the details with Forge next.</p>
-    <ol>
-      <li>Set up your workspace</li>
-      <li>Describe what you want to build</li>
-      <li>Review the plan and start work</li>
-    </ol>
+    <h1>What do you want to build?</h1>
+    <p>Start with an idea. Forge sets up the project, then helps you plan the work.</p>
+    <h2 class="sr-only">Create your first project</h2>
   </section>
   <section id="firstform" class="card"></section>
+  <section id="recentprojects"></section>
 </main>
 <main class="wrap" id="workspace" hidden>
   <nav aria-label="Project views" id="views">
@@ -744,13 +734,11 @@ function renderApp(d) {
     return b;
   });
   const add = el("button", "", "＋ New project…");
-  add.onclick = () => { $("switch").open = false; newProject(); };
+  add.onclick = () => { $("switch").open = false; openGallery(); };
   menu.replaceChildren(...rows, ...(rows.length ? [el("hr")] : []), add);
   const setup = app.setup;
   $("setupbtn").querySelector(".flag").hidden = !setup?.failed;
-  $("welcome").hidden = !d.empty;
-  $("picker").hidden = $("tools").hidden = $("workspace").hidden = !!d.empty;
-  if (d.empty && !$("firstform").firstChild) newProject(true);
+  gallery(d);
 }
 $("restart").onclick = async () => {
   $("restart").disabled = true;
@@ -759,71 +747,8 @@ $("restart").onclick = async () => {
 };
 document.addEventListener("click", (e) => { if (!$("switch").contains(e.target)) $("switch").open = false; });
 
-function newProject(first = false) {
-  const form = el("form", "form");
-  const field = (id, label, hint) => {
-    const input = el("input");
-    input.id = id;
-    input.type = "text";
-    input.placeholder = hint;
-    input.required = true;
-    const title = el("label", "", label);
-    title.htmlFor = id;
-    form.append(title, input);
-    return input;
-  };
-  const name = field("projectname", "Project name", "Garden log");
-  const folder = field("folder", "Project folder", "~/projects/garden-log");
-  let typed = false;
-  folder.oninput = () => { typed = true; };
-  name.oninput = () => {
-    const slug = name.value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
-    if (!typed) folder.value = slug ? "~/projects/" + slug : "";
-  };
-  const hosting = el("fieldset");
-  hosting.append(el("legend", "", "Where to save changes"));
-  const choices = [
-    ["private", "Private GitHub repository", "Push completed work to a private repository."],
-    ["public", "Public GitHub repository", "Anyone can see your code on GitHub."],
-    ["off", "Local only", "Keep your project on this computer."]
-  ];
-  choices.forEach(([value, title, hint], i) => {
-    const row = el("label", "radio");
-    const radio = el("input"); radio.type = "radio"; radio.name = "github"; radio.value = value; radio.checked = i === 0;
-    const text = el("div"); text.append(title, el("span", "", hint));
-    row.append(radio, text);
-    hosting.append(row);
-  });
-  const go = el("button", "primary", "Create project");
-  const said = el("div", "reply");
-  said.setAttribute("role", "status");
-  form.onsubmit = async event => {
-    event.preventDefault();
-    if (go.disabled) return;
-    go.disabled = true;
-    said.className = "reply";
-    said.textContent = "Setting up files, checks and task tracking. This can take up to a minute.";
-    const github = form.querySelector("input[name=github]:checked").value;
-    try {
-      const out = await post("new-project", {name: name.value, folder: folder.value, github});
-      if (out.ok && out.data.key) { location.href = "?p=" + encodeURIComponent(out.data.key) + "#plan"; return; }
-      said.className = "reply" + (out.ok ? "" : " bad");
-      said.textContent = out.text;
-    } catch (err) {
-      said.className = "reply bad";
-      said.textContent = "Couldn’t reach Forge. Check the connection and try again.";
-    } finally {
-      go.disabled = false;
-    }
-  };
-  form.append(hosting, go, said);
-  if (first) $("firstform").append(form);
-  else {
-    drawer = {kind: "new"};
-    showDrawer("New project", [el("span", "", "You can plan the details in chat after setup.")], [form]);
-    name.focus();
-  }
-}
+/* create.js */
+/* workbench.js */
 
 async function showSetup() {
   drawer = {kind: "setup"};
@@ -1237,6 +1162,7 @@ async function sendChat(picked) {
   $("newchat").disabled = true;
   const out = await act("chat", {text}, $("send"));
   sendingChat = false;
+  if (out.ok) { sessionStorage.removeItem("plan:"+KEY); box.style.height=""; }
   if (!out.ok) {
     if (!box.value) box.value = text;
     $("chaterror").textContent = out.text || "Message failed. Try again.";
@@ -1426,6 +1352,7 @@ async function refresh() {
     renderApp(data);
     if (data.empty) return;
     last = data;
+    if (galleryOpen) return;
     render();
     if (drawer && drawer.kind === "bead") loadBead(drawer.id, false);
   } catch (err) {
@@ -1440,7 +1367,9 @@ refresh().then(() => {
   if (hash === "plan" && last) startPlanning();
   if (hash === "activity" && last) $("feedbtn").onclick();
   if (hash === "setup" && last) showSetup();
-  if (hash === "new" && last) newProject();
+  if (last) resumeBrief();
+  if (hash === "preview" && last) selectView("preview");
+  if (hash === "new" && last) openGallery();
   if (hash === "projects") $("switch").open = true;
 });
 setInterval(refresh, 2000);
