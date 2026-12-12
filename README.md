@@ -55,6 +55,7 @@ cd ~/projects/my-thing
 - `--mode local` means forge merges into `main` itself. `--mode pr` opens pull requests for you to merge.
 - By default forge also creates a private GitHub repository. Add `--no-github` to skip that.
 - For a project that is not Python, add `--no-uv` and set your own check with `--gate "<command>"`.
+- For npm with Vitest, commit both `package.json` and `package-lock.json` and use `--no-uv --gate "npm test"`. For an unknown npm runner, Forge warns and disables tester sessions and proof checks until configured. [See the setup notes](docs/CODER_PILOT.md#reliability-changes).
 
 `forge init` writes `forge.toml`, the project's settings. The settings you are most likely to change:
 
@@ -84,6 +85,8 @@ forge plan apply .forge/plan/activity.json             # creates the beads, in o
 forge lead check                                       # reads them against your plan
 ```
 
+When you revise an existing plan, run the dry run again. It lists changed fields and removed tasks. Reconcile changes with the tracker before using `--assign`. Forge leaves removed tasks untouched.
+
 **By hand**, one bead at a time:
 
 1. Write a bead.
@@ -98,7 +101,7 @@ forge lead check                                       # reads them against your
 
    Number the criteria and say what is supported. A tester writes tests from exactly this text.
 
-   Some things only you can judge: how a page reads, anything on real hardware. Start such a criterion with `LOOK:` (`4. LOOK: the greeting reads friendly`). No test is written for it, a review cannot block on it, and `forge inbox` lists it for you after the merge. `forge spec` warns when a criterion reads like a judgment by eye and is not marked.
+   Some things only you can judge: how a page reads, anything on real hardware. Start such a criterion with `LOOK:` (`4. LOOK: the greeting reads friendly`). No test is written for it, a review cannot block on it, and `forge inbox` lists it for you after the merge. In the app, click **I checked the result** when you finish that check. `forge spec` warns when a criterion reads like a judgment by eye and is not marked.
 
 2. Give it a difficulty, check it, and assign it. The id is printed by `bd create`.
 
@@ -196,6 +199,8 @@ forge decide mt-a1b "Look again." --review
 | See costs | `forge spend`, `forge stats` |
 
 ## Models and usage
+
+The shorter coder prompt is opt-in with `minimal_coder = true` under `[routing]`. [Pilot results and FreeHand replay](docs/CODER_PILOT.md) explain what was measured.
 
 ```sh
 forge route                    # which model does which job

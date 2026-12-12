@@ -210,6 +210,44 @@ def _existing(project: Project, name: str) -> dict[str, Bead]:
     return found
 
 
+def _description(task: dict[str, Any], spec: str) -> str:
+    description = str(task["description"])
+    if spec and spec not in description:
+        description += f"\n\nThe specification this task belongs to: `{spec}`."
+    return description
+
+
+def _changes(
+    project: Project, ordered: list[dict[str, Any]], existing: dict[str, str], spec: str
+) -> dict[str, list[str]]:
+    """Compare with the tracker itself, including edits made outside Forge."""
+    changed = {}
+    for task in ordered:
+        key = task["key"]
+        if key not in existing:
+            continue
+        # bd list may omit dependency detail.
+        bead = project.tracker.show(existing[key])
+        expected = dict(task, description=_description(task, spec))
+        fields = [
+            name
+            for name in ("title", "description", "design", "acceptance", "tier")
+            if (getattr(bead, name) or "").strip() != expected[name].strip()
+        ]
+        # Dispatch may promote a task after assignment. Its live tier is
+        # no longer an instruction for a future assignment.
+        if "tier" in fields and (
+            bead.status not in OPEN_STATUSES or bead.assignee or state_of(bead) != NEW
+        ):
+            fields.remove("tier")
+        blockers = {d.id for d in bead.dependencies if d.dep_type == "blocks"}
+        if blockers != {existing.get(k) for k in task["depends_on"]}:
+            fields.append("depends_on")
+        if fields:
+            changed[key] = fields
+    return changed
+
+
 def _line(task: dict[str, Any]) -> str:
     criteria = speccheck.count_criteria(task["acceptance"])
     look = len(speccheck.look_items(task["acceptance"]))
@@ -243,6 +281,20 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
     ordered = _check_order(tasks)
     beads = _existing(project, name)
     existing = {key: bead.id for key, bead in beads.items()}
+    changed = _changes(project, ordered, existing, spec)
+    removed = sorted(existing.keys() - {t["key"] for t in ordered})
+    if changed:
+        detail = "; ".join(
+            f"{key} ({existing[key]}): {', '.join(fields)}" for key, fields in changed.items()
+        )
+        warning = f"Plan differs for {detail}. Reconcile before assignment."
+        if assign and not dry_run:
+            return Result.fail(
+                warning + " Nothing created or assigned.", 2, changed=changed, removed=removed
+            )
+        warnings.append(warning)
+    if removed:
+        warnings.append("Absent from this file and left untouched: " + ", ".join(removed))
     todo = [t for t in ordered if t["key"] not in existing]
     noted = "\nFor you to check:\n" + "\n".join(f"  - {w}" for w in warnings) if warnings else ""
     if dry_run:
@@ -253,17 +305,19 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
         return Result(
             True,
             f"{head}:\n{listing}{noted}" if todo else f"{head}.{noted}",
-            data={"would_create": [t["key"] for t in todo], "existing": existing},
+            data={
+                "would_create": [t["key"] for t in todo],
+                "existing": existing,
+                "changed": changed,
+                "removed": removed,
+            },
         )
     made = dict(existing)
     created: dict[str, str] = {}
     for task in todo:
-        description = task["description"]
-        if spec and spec not in description:
-            description += f"\n\nThe specification this task belongs to: `{spec}`."
         bead = project.tracker.create(
             task["title"],
-            description=description,
+            description=_description(task, spec),
             design=task["design"],
             acceptance=task["acceptance"],
             labels=[f"tier:{task['tier']}"],
@@ -322,6 +376,8 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
         data={
             "created": created,
             "existing": existing,
+            "changed": changed,
+            "removed": removed,
             "assigned": assigned,
             "not_assigned": failed,
             "warnings": warnings,

@@ -144,6 +144,7 @@ class Routing:
     # provider anyway. Measured on six beads (BUILD_LOG.md): the same tests
     # passed, a quarter less cost per bead, about twice the coding time.
     ladder: str = "haiku"
+    minimal_coder: bool = False  # Experimental shorter role instructions only.
 
     def tier(self, tier: str) -> TierRoutes:
         return typing.cast(TierRoutes, getattr(self, tier))

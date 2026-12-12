@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forge import gitops
-from forge.gate import GateResult, run_gate
+from forge.gate import GateResult, run_gate, test_failure
 
 DETAIL_CHARS = 1500
 
@@ -126,6 +126,13 @@ def prove(
     detail = result.tail[-DETAIL_CHARS:]
     if result.timed_out:
         return Proof("error", files, f"The tests timed out.\n{detail}".strip(), result.seconds)
+    if result.exit_code != 0 and not test_failure(result):
+        return Proof(
+            "error",
+            files,
+            f"No reliable test failure (exit {result.exit_code}).\n{detail}",
+            result.seconds,
+        )
     if result.exit_code != 0:
         return Proof("proved", files, detail, result.seconds)
     return Proof("not-proved", files, detail, result.seconds)

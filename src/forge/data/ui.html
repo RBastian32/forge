@@ -712,7 +712,7 @@ function followUp(item) {
 }
 function other(item) {
   const box = el("div", "card ask minor");
-  const titles = {plan: "A plan waits for you", merge: "A pull request waits for you", "broken-main": "The main branch fails its checks", blocked: "Waiting on something else"};
+  const titles = {merged: "Check the merged result", plan: "A plan waits for you", merge: "A pull request waits for you", "broken-main": "The main branch fails its checks", blocked: "Waiting on something else"};
   box.append(el("div", "from", titles[item.kind] || item.kind.replace(/-/g, " ")));
   const about = el("div", "about");
   about.append("“" + item.title + "” · ", beadLink(item.bead));
@@ -817,6 +817,15 @@ function renderBead(b) {
   if (b.round > 1) sub.push(el("span", "", b.round + " review rounds"));
   if (b.sessions) sub.push(el("span", "", money(b.cost_usd) + " est." + (b.unpriced ? " (+" + b.unpriced + " unpriced)" : "")));
   const body = [];
+  if (b.look && b.look.length) {
+    const confirm = el("button", "primary", "I checked the result");
+    confirm.onclick = async () => {
+      const response = await act("done", {bead: b.id}, confirm);
+      if (response.ok) closeDrawer();
+      else confirm.textContent = "Could not save. Try again";
+    };
+    body.push(...section("Needs your review", ...b.look.map(text => el("div", "prose", text)), confirm));
+  }
   body.push(...section("What it asks for",
     b.description ? el("div", "prose", b.description) : null,
     b.design ? el("div", "prose", "Design: " + b.design) : null,
@@ -878,7 +887,7 @@ async function loadBead(id, first) {
     const top = $("drawerbody").scrollTop;
     renderBead(data);
     $("drawerbody").scrollTop = first ? 0 : top;
-    if (first && data.state === "accept") post("seen", {bead: id});
+    if (first && data.state === "accept" && !data.look.length) post("seen", {bead: id});
   } catch (err) {
     if (first) showDrawer(id, [], [el("div", "reply bad", "Could not load this bead: " + err.message)]);
   }

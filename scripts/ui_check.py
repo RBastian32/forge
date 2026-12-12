@@ -37,7 +37,7 @@ CHROMES = (
     "chromium",
     "chromium-browser",
 )
-EXPECTED = ("decide", "follow-up", "drop", "run", "chat", "chat-clear", "new-project", "seen")
+EXPECTED = ("decide", "follow-up", "drop", "run", "chat", "chat-clear", "new-project", "seen", "done")
 # Animations and transitions are switched off, so that a click acts at once and
 # nothing waits on frames being drawn.
 DRIVER = """
@@ -143,6 +143,8 @@ def build(root: Path) -> Any:
     actions.park(project, doomed.id, "Is this still wanted?", role="coder")
     tracker.create("Next in line", assignee="Ralph", **spec)
 
+    visual = tracker.create("Review layout", acceptance="1. LOOK: Labels are legible.")
+    tracker.update(visual.id, Update(status="closed", add_labels=("loop:accept",)))
     merged = tracker.create("Letter grades", assignee="Ralph", **spec)
     tracker.update(merged.id, Update(status="closed", add_labels=("loop:accept",)))
     proven = Finding(

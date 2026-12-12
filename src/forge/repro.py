@@ -29,7 +29,7 @@ from forge.api import Project
 from forge.beads import Bead
 from forge.config import Config, parse_duration
 from forge.findings import Finding, Review
-from forge.gate import run_gate
+from forge.gate import run_gate, test_failure
 
 UNTESTABLE = "UNTESTABLE"
 BLOCKS_REASON = "Proved by a test that passes on the base and fails on this change."
@@ -61,7 +61,7 @@ def run_test(cfg: Config, worktree: Path, name: str) -> str:
     result = run_gate(command, worktree, timeout=parse_duration(cfg.review.repro_timeout))
     if result.passed:
         return "passes"
-    return "fails" if result.exit_code == 1 else "broken"
+    return "fails" if test_failure(result) else "broken"
 
 
 def kept(bead_dir: Path, finding: Finding) -> Path:

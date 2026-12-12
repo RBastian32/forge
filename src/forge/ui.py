@@ -370,13 +370,13 @@ def needs_you(
 ) -> list[dict[str, Any]]:
     """What waits for the human, each with what is needed to answer it.
 
-    Merged work is not in this list: nothing waits on it, and the board shows it.
+    Merged work stays here only when an explicit visual check remains.
     """
     cfg = project.cfg
     items = inbox.collect(project) if waiting is None else waiting
     out = []
     for item in items:
-        if item.kind == "merged":
+        if item.kind == "merged" and not item.extra.get("look"):
             continue
         row: dict[str, Any] = {
             "kind": item.kind,
@@ -499,6 +499,7 @@ def bead_detail(project: Project, bead_id: str) -> Result:
             "description": bead.description.strip(),
             "design": bead.design.strip(),
             "acceptance": bead.acceptance.strip(),
+            "look": speccheck.look_items(bead.acceptance) if state == "accept" else [],
             "people": list(people.values()),
             "findings": found,
             "history": history,
@@ -848,9 +849,10 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Result:
     if action == "drop":
         return _for_page(actions.drop(project, bead, text, via="app"))
     if action == "seen":
-        # Opening a merged bead is looking it over.
+        # Opening the drawer never acknowledges a human-only criterion.
         try:
-            waits = project.tracker.show(bead).loop == "accept"
+            shown = project.tracker.show(bead)
+            waits = shown.loop == "accept" and not speccheck.look_items(shown.acceptance)
         except TrackerError:
             waits = False
         return actions.done(project, bead) if waits else Result(True, "")

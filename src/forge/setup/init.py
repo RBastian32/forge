@@ -7,6 +7,7 @@ reported in ``Result.data["steps"]``. No token is read or printed here.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tomllib
@@ -161,6 +162,66 @@ def _sh(run: Run, argv: list[str], cwd: Path) -> tuple[bool, str]:
     return proc.returncode == 0, tail
 
 
+NPM_SETUP = "npm ci --ignore-scripts --no-audit --no-fund"
+
+
+def _npm_profile(directory: Path, text: str) -> str:
+    """Configure the same runner for the gate, base checks and review tests."""
+    try:
+        package = json.loads((directory / "package.json").read_text())
+    except (OSError, ValueError):
+        package = None
+    if not isinstance(package, dict):
+        raise ValueError("Cannot determine the npm runner. A valid package.json is required.")
+    if not any(
+        isinstance(package.get(k), dict) and "vitest" in package[k]
+        for k in ("dependencies", "devDependencies")
+    ):
+        # Do not run Python proof commands against an unrelated npm project.
+        return (
+            text
+            + """
+# Configure single-file test commands for your runner before enabling proof checks.
+[tests]
+first = "off"
+tester = []
+patterns = []
+command = ""
+
+[review]
+require_repro = "off"
+repro_command = ""
+"""
+        )
+    if not (directory / "package-lock.json").is_file():
+        raise ValueError("Vitest needs package-lock.json for reproducible npm ci in each checkout.")
+    if (directory / ".git").exists():
+        for name in ("package.json", "package-lock.json"):
+            if not gitops.ok(directory, "cat-file", "-e", f"HEAD:{name}") or not gitops.ok(
+                directory, "diff", "--quiet", "HEAD", "--", name
+            ):
+                raise ValueError(f"Commit {name} first so npm ci can use it in every checkout.")
+    patterns = [
+        f"*.{kind}.{ext}"
+        for kind in ("test", "spec")
+        for ext in ("js", "jsx", "ts", "tsx", "mjs", "mts", "cjs", "cts")
+    ]
+    text = text.replace('setup = ""', f'setup = "{NPM_SETUP}"', 1)
+    runner = "node_modules/.bin/vitest run --no-color"
+    return (
+        text
+        + f"""
+[tests]
+patterns = {json.dumps(patterns)}
+command = "{runner} {{files}}"
+
+[review]
+repro_command = "{runner} {{file}}"
+repro_name = "review_{{bead}}_r{{round}}_{{n}}.test.js"
+"""
+    )
+
+
 def init(
     directory: Path | str,
     *,
@@ -192,6 +253,15 @@ def init(
         slots=slots,
         use_uv=use_uv,
     )
+    if (
+        not use_uv
+        and (gate or "").strip().startswith("npm ")
+        and not (directory / config_mod.CONFIG_NAME).exists()
+    ):
+        try:
+            text = _npm_profile(directory, text)
+        except ValueError as exc:
+            return Result.fail(f"forge init changed nothing. {exc}", 2)
     problems = _problems(directory, text, mode=mode, force=force, use_bd=use_bd, use_uv=use_uv)
     if problems:
         return Result.fail(
@@ -200,6 +270,14 @@ def init(
             problems=problems,
         )
     steps = _Steps()
+    if 'require_repro = "off"' in text:
+        steps.add(
+            "test runner",
+            "warning",
+            "Unknown npm runner. The gate remains active. Tester, tests-first and review "
+            "proofs are off until you configure [tests] and [review] in forge.toml.",
+        )
+
     result = _apply(
         directory, text, steps,
         mode=mode, use_bd=use_bd, use_uv=use_uv, run=run,
@@ -323,7 +401,8 @@ def _apply(
     added = update.fix_gitignore(cfg)
     gi = directory / ".gitignore"
     have = {line.strip() for line in gi.read_text().splitlines()}
-    extra_lines = [line for line in EXTRA_IGNORE if line not in have]
+    ignores = EXTRA_IGNORE + (("node_modules/",) if (directory / "package.json").exists() else ())
+    extra_lines = [line for line in ignores if line not in have]
     if extra_lines:
         body = gi.read_text()
         gi.write_text(
@@ -399,6 +478,17 @@ def _apply(
         )
     else:
         steps.add("worktrees", "skipped", "all exist")
+
+    # A fresh clone has no dependencies in the primary checkout. npm ci removes
+    # existing modules, so never run it over a developer's installation.
+    modules = cfg.primary / "node_modules"
+    if cfg.project.setup == NPM_SETUP and not modules.exists() and not modules.is_symlink():
+        setup = gate.run_gate(
+            NPM_SETUP, cfg.primary, timeout=config_mod.parse_duration(cfg.project.gate_timeout)
+        )
+        if not setup.passed:
+            return stop("npm", setup.tail[-300:] or setup.summary())
+        steps.add("npm", "done", "installed dependencies in primary checkout")
 
     # the gate, once
     result = gate.run_gate(

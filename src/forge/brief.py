@@ -549,7 +549,10 @@ def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str
     parts = [maker(project, bead, ctx)]
     if extra:
         parts.append(extra)
-    parts.append(_fill(role_prompt(ctx.role), project, bead, base))
+    instructions = role_prompt(ctx.role)
+    if ctx.role == "coder" and project.cfg.routing.minimal_coder:
+        instructions = resources.files("forge.prompts").joinpath("coder_minimal.md").read_text()
+    parts.append(_fill(instructions, project, bead, base))
     if ctx.role != "classifier":
         parts.append(render_facts(project.cfg))
     return "\n\n".join(part.strip() for part in parts) + "\n"

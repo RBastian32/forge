@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import signal
 import subprocess
 import time
@@ -35,6 +36,28 @@ class GateResult:
         if self.timed_out:
             return f"gate timed out after {self.seconds:.0f}s"
         return f"gate failed (exit {self.exit_code}) after {self.seconds:.0f}s"
+
+
+def test_failure(result: GateResult) -> bool:
+    """A failed test, as distinct from a runner or suite that did not start."""
+    if result.exit_code != 1:
+        return False
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.tail)
+    if re.search(r"(?:^|[ /])vitest run\b", result.command):
+        return bool(re.search(r"(?m)^\s*Tests\s+\d+ failed\b", output))
+    if re.search(r"(?:^|[ /])pytest\b", result.command):
+        # Counts in assertion messages are not pytest outcomes. At -qq only
+        # the individual FAILED/ERROR lines survive.
+        summary = output.strip().splitlines()[-1:] or [""]
+        last = summary[0].strip("= ")
+        if re.match(r"^\d+ \w+.* in [\d.]+s", last):
+            return bool(re.search(r"\b[1-9]\d* failed\b", last)) and not re.search(
+                r"\b[1-9]\d* errors?\b", last
+            )
+        return bool(re.search(r"(?m)^FAILED .+::", output)) and not re.search(
+            r"(?m)^ERROR ", output
+        )
+    return True  # Custom commands agree to use 1 only for a failing test.
 
 
 def tail(text: str) -> str:

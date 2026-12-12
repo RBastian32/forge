@@ -579,6 +579,13 @@ def tests_first(
         return Result.fail(
             f"{bead.id} was not handed off. {text} {why}", 2, bead=bead.id, tests_first=proof.status
         ), ""
+    if proof.status == "error" and cfg.tests.first == "require":
+        return Result.fail(
+            f"{bead.id} was not handed off. {text} Correct the check and retry.",
+            2,
+            bead=bead.id,
+            tests_first=proof.status,
+        ), ""
     if proof.status == "error":
         return None, f" {text}"  # the reason, where the person and the reviewer read it
     return None, f" Tests first: {proof.status}."
@@ -754,6 +761,7 @@ def decide(
     outcome: str | None = None,
     via: str = "",
     rule: str = "",
+    budget_only: bool = False,
 ) -> Result:
     """Record the human's decision on an escalated or parked bead and route it.
 
@@ -793,7 +801,7 @@ def decide(
         return Result.fail(f"{bead_id}: {exc}", 2)
     store = project.store
     state = store.bead_state(bead_id)
-    if outcome == "fix" and state.get("tester_files"):
+    if not budget_only and outcome == "fix" and state.get("tester_files"):
         # The tests written first were the definition of done until the human
         # ruled; the ruling now is. The coder may bring those tests in line
         # with it (a reviewer still reads every change to a test).
@@ -810,7 +818,7 @@ def decide(
     store.set_bead_state(
         bead_id,
         decisions=decisions,
-        rounds_base=bead.round,
+        rounds_base=state.get("rounds_base", 0) if budget_only else bead.round,
         gate_failures=0,
         no_progress=0,
         crashes=0,

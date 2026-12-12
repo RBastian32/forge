@@ -278,7 +278,9 @@ def answer(project: Project, bead_id: str, number: int, *, via: str = "") -> Res
         # paid a coder session for a bead with nothing left to code.
         if _stopped_in(project, bead_id) in ("review", "judge", "rebased"):
             outcome = "review"
-    return actions.decide(project, bead_id, words, outcome=outcome, via=via)
+    return actions.decide(
+        project, bead_id, words, outcome=outcome, via=via, budget_only=picked.outcome == "budget"
+    )
 
 
 def _stopped_in(project: Project, bead_id: str) -> str:
