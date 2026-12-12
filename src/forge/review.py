@@ -541,6 +541,12 @@ def conclude_judge(project: Project, bead: Bead, *, session: str = "") -> str:
                 # again, the bead that exists is not filed a second time.
                 findings.save(bead_dir, review)
     blocks = review.blocking()
+    # Each confirmed finding becomes a short rule the coder reads from now on.
+    from forge import lessons
+
+    learned = lessons.record_review(cfg, bead.id, review)
+    if learned:
+        store.event("notice", bead=bead.id, text=f"{len(learned)} lesson(s) recorded")
     questions = [f for f in review.findings if f.ruling == "spec_question"]
     if questions:
         question = review.question or "; ".join(f"{f.title} ({f.ruling_reason})" for f in questions)
@@ -578,12 +584,6 @@ def conclude_judge(project: Project, bead: Bead, *, session: str = "") -> str:
         session=session,
     )
     store.set_bead_state(bead.id, disputed=False)
-    # Each confirmed finding becomes a short rule the coder reads from now on.
-    from forge import lessons
-
-    learned = lessons.record_review(cfg, bead.id, review)
-    if learned:
-        store.event("notice", bead=bead.id, text=f"{len(learned)} lesson(s) recorded")
     fresh = project.tracker.show(bead.id)
     cheap = actions.on_cheap_rung(project, bead.id)  # its one try is used up
     if actions.tier_of(fresh) == "trivial" or cheap or rounds_used >= cfg.review.promote_after:

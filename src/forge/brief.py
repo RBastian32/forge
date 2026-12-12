@@ -8,6 +8,7 @@ short role prompt and the project facts.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -201,6 +202,7 @@ def _context(project: Project, bead: Bead, ctx: Context) -> list[str]:
     the bead probably touches, and the lessons of earlier reviews."""
     cfg = project.cfg
     lines: list[str] = []
+    paths: list[str] = []
     if cfg.context.pack and ctx.worktree is not None:
         from forge import contextpack
 
@@ -212,13 +214,14 @@ def _context(project: Project, bead: Bead, ctx: Context) -> list[str]:
                 test_patterns=cfg.tests.patterns,
             )
             text = contextpack.render(pack)
+            paths = [*pack.files, *pack.tests]
         except Exception:  # noqa: BLE001 - a hint; never a reason not to start
             text = ""
         if text:
             lines += ["", text]
     from forge import lessons
 
-    learned = lessons.render(cfg)
+    learned = lessons.render(cfg, query=bead.spec(), files=paths)
     if learned:
         lines += ["", learned]
     return lines
@@ -341,7 +344,7 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
             stat = ""
         if stat:
             lines += ["", "## Files changed", "", "```", stat[-2500:], "```"]
-    lines += _reviewer_context(project)
+    lines += _reviewer_context(project, bead, ctx)
     lines += ["", "## The bead", "", bead.spec()]
     return "\n".join(lines)
 
@@ -368,7 +371,7 @@ def _proving_tests(bead_dir: Path, blockers: list[findings.Finding]) -> list[str
     return lines
 
 
-def _reviewer_context(project: Project) -> list[str]:
+def _reviewer_context(project: Project, bead: Bead, ctx: Context) -> list[str]:
     """What the reviewer should know before it proposes a blocker: how the
     human ruled on earlier findings, and what earlier reviews confirmed.
 
@@ -390,7 +393,11 @@ def _reviewer_context(project: Project) -> list[str]:
             "Use these to set severity: a finding of a kind ruled not blocking is P1 or P2. "
             "Still report it.",
         ]
-    learned = lessons.load(cfg, limit=cfg.lessons.max_in_prompt)
+    paths: list[str] = []
+    if ctx.worktree is not None and ctx.base and lessons.path(cfg).exists():
+        with contextlib.suppress(gitops.GitError):
+            paths = gitops.changed_files(ctx.worktree, ctx.base)
+    learned = lessons.select(cfg, query=bead.spec(), files=paths)
     if learned:
         lines += [
             "",

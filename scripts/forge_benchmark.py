@@ -108,9 +108,15 @@ def prepare(tree, key, *, review=False):
     data = git("archive", task.base, "src", "tests", "pyproject.toml")
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         archive.extractall(tree, filter="data")
-    shutil.copyfile(FIXTURES / f"{key}.py", tree / "tests/test_contract.py")
-    if review:
-        shutil.copyfile(FIXTURES / f"{key}_review.py", tree / "tests/test_hold.py")
+    if hasattr(task, "contracts"):
+        shown, hidden = task.contracts()
+        (tree / "tests/test_contract.py").write_text(shown)
+        if review:
+            (tree / "tests/test_hold.py").write_text(hidden)
+    else:
+        shutil.copyfile(FIXTURES / f"{key}.py", tree / "tests/test_contract.py")
+        if review:
+            shutil.copyfile(FIXTURES / f"{key}_review.py", tree / "tests/test_hold.py")
     (tree / "check.sh").write_text(CHECK)
     # The shell can't use the developer's Python or their home directory.
     prefix = Path(sys.base_prefix)
@@ -174,7 +180,7 @@ def failures(tail):
     return out
 
 
-def grade(key, patch, *, audit=False):
+def grade(key, patch, *, audit=False, control=False):
     task = TASKS[key]
     with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
         root = Path(tmp) / "review"
@@ -188,6 +194,9 @@ def grade(key, patch, *, audit=False):
             (root / "check.sh").write_text(CHECK.replace("test_contract.py", "test_audit.py"))
             return confined_gate("bash check.sh tests/test_repro.py", root, timeout=120)
         suites = " ".join(f"tests/test_{m}.py" for m in task.regression.split())
+        if control:
+            for name in task.calibration_exclusions():
+                suites += f" --deselect=tests/test_{task.regression}.py::test_{name}"
         return confined_gate(f"bash check.sh tests/test_hold.py {suites}", root, timeout=90)
 
 
@@ -234,21 +243,29 @@ def session(key, engine, tree, private, feedback):
         },
         private,
     )
-    route = config.Route(engine, MODEL, "low")
+    route = config.Route(engine, "claude-sonnet-5-5" if engine == "claude" else MODEL, "low")
     adapter = engines.get(engine)
     if problem := adapter.preflight(cfg, route):
         raise RuntimeError(problem)
     project = Project.for_config(cfg, tracker=MemoryTracker())
     bead = project.tracker.create(
-        "Fix " + key + " behavior in Forge",
+        f"Forge {key} ({task.tier})"
+        if hasattr(task, "tier")
+        else "Fix " + key + " behavior in Forge",
         description=task.request,
         acceptance=(
             "1. Meet the contract above, pass the supplied regression "
             "and preserve existing behavior."
         ),
-        labels=["loop:coding"],
+        labels=["loop:coding", "tier:" + getattr(task, "tier", "standard")],
     )
-    prompt = brief.build(project, bead, brief.Context(role="coder", base="main", branch="feature"))
+    prompt = brief.build(
+        project,
+        bead,
+        brief.Context(
+            role="coder", base="main", branch="feature", tier=getattr(task, "tier", "standard")
+        ),
+    )
     prompt += (
         "\n"
         + """Trial workflow replaces all version control, test-writing, and Forge CLI steps above.
@@ -265,9 +282,26 @@ Only edit these files: """
             "\nThe first attempt is already applied. Failed review checks to correct:\n" + feedback
         )
     spec = SessionSpec(
-        "trial", "coder", bead.id, prompt, route, tree, cfg, private / "session", 16, 0
+        "trial",
+        "coder",
+        bead.id,
+        prompt,
+        route,
+        tree,
+        cfg,
+        private / "session",
+        16,
+        1.5 if engine == "claude" else 0,
     )
     launch = adapter.launch(spec)
+    if engine == "claude":
+        path = Path(launch.argv[launch.argv.index("--settings") + 1])
+        settings = json.loads(path.read_text())
+        settings["sandbox"]["network"] = {"allowedDomains": [], "allowLocalBinding": False}
+        settings["sandbox"]["filesystem"]["allowWrite"] = [str(tree)]
+        settings["permissions"]["additionalDirectories"] = []
+        path.write_text(json.dumps(settings))
+        launch.argv += ["--no-session-persistence"]
     if engine == "codex":
         # Tighten Forge's ordinary sandbox. No extra writable roots, network or history.
         launch.argv = [
@@ -286,7 +320,7 @@ Only edit these files: """
         cwd=tree,
         env=clean_env(),
         log_path=private / "run.jsonl",
-        header={"engine": engine, "model": MODEL},
+        header={"engine": engine, "model": route.model},
         timeout=180,
         kill_grace=3,
     )
@@ -303,7 +337,7 @@ def evaluate(key, engine, attempt, tree, before, result):
         gate_seconds=0,
         input=(
             t.sent.get("input", 0) + t.sent.get("cache_write", 0)
-            if engine == "freehand" and t.sent
+            if engine in ("freehand", "claude") and t.sent
             else t.sent.get("input")
         ),
         cached=t.sent.get("cache_read"),
@@ -311,10 +345,20 @@ def evaluate(key, engine, attempt, tree, before, result):
         tools=t.tools,
         status="returned",
     )
+    if hasattr(TASKS[key], "tier"):
+        row.update(
+            tier=TASKS[key].tier,
+            kind=TASKS[key].kind,
+            cost_usd=t.cost_usd if engine == "claude" else None,
+            model="claude-sonnet-5-5" if engine == "claude" else MODEL,
+        )
     if not (any(t.sent.values()) or t.output_tokens):
         row["input"] = row["cached"] = row["output"] = None
     if ratelimit.detect(t):
         row["status"] = "limit"
+        return row, {}, ""
+    if t.subtype == "error_max_budget_usd":
+        row["status"] = "budget"
         return row, {}, ""
     if t.subtype == "error_max_turns":
         row["status"] = "turn_limit"

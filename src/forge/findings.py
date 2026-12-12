@@ -134,6 +134,7 @@ class Finding:
     repro: str = ""  # what forge saw when it ran it: fails, passes, broken or missing
     repro_base: str = ""  # the same test on the base commit
     auto: bool = False  # ruled by forge from the test, not by the judge
+    fallback_ruling: bool = False  # block conservatively, without teaching it as fact
 
     @property
     def blocks(self) -> bool:
@@ -337,6 +338,7 @@ def apply_rulings(review: Review, data: Any) -> Review:
             by_id[str(item["id"])] = item
     for finding in review.for_judge():
         item = by_id.get(finding.id)
+        finding.fallback_ruling = item is None or str(item.get("ruling", "")) not in RULINGS
         if item is None:
             finding.ruling = "blocks"
             finding.ruling_reason = "the judge gave no ruling on this finding"

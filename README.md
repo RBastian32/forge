@@ -198,9 +198,13 @@ forge decide mt-a1b "Look again." --review
 | Mark merged work as looked over | `forge done <bead>` |
 | See costs | `forge spend`, `forge stats` |
 
+## Project memory
+
+Run `forge lessons search "file or topic"` to see what earlier reviews found. [Project memory](docs/PROJECT_MEMORY.md) prioritizes relevant lessons for coders, testers and reviewers.
+
 ## Models and usage
 
-[Adaptive coder routing](docs/ADAPTIVE_ROUTING.md) compares review results, time and estimated cost per accepted task. Add candidates to a tier and run `forge route show` to preview recommendations. Automatic switching is opt-in.
+[Adaptive coder routing](docs/ADAPTIVE_ROUTING.md) compares review results, time and estimated cost per accepted task. Add candidates to a tier and run `forge route show` to preview recommendations. Automatic switching is opt-in. The [20-task benchmark](docs/evidence/phase3.md) compares reliability and speed.
 
 The shorter coder prompt is opt-in with `minimal_coder = true` under `[routing]`. [Pilot results and FreeHand replay](docs/CODER_PILOT.md) explain what was measured. The [experimental FreeHand coder](docs/FREEHAND.md) is available on macOS.
 

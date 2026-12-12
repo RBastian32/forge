@@ -9,13 +9,18 @@ It is plain Markdown that can be edited by hand; forge only appends.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import re
-from pathlib import Path
+from collections import defaultdict
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from forge.api import Result
 from forge.config import Config
 from forge.findings import Finding, Review
+from forge.records import append_jsonl, read_jsonl
 
 HEADER = """# Lessons
 
@@ -122,7 +127,7 @@ def _plain(text: str) -> str:
 
 
 def _area(file: str) -> str:
-    file = file.strip().lstrip("./")
+    file = _safe_path(file.strip())
     if not file:
         return ""
     head, _, rest = file.partition("/")
@@ -149,17 +154,146 @@ def record_review(cfg: Config, bead_id: str, review: Review) -> list[str]:
     """Add a lesson for every finding the judge ruled as blocking."""
     added = []
     for finding in review.findings:
-        if finding.ruling != "blocks":
+        if finding.ruling != "blocks" or finding.fallback_ruling:
             continue
-        line = add(cfg, from_finding(finding), bead=bead_id)
+        rule = as_rule(from_finding(finding))
+        if not rule:
+            continue
+        line = add(cfg, rule, bead=bead_id)
+        with contextlib.suppress(OSError):
+            append_jsonl(
+                _sources(cfg),
+                dict(rule=_identifier(rule), bead=bead_id, file=_safe_path(finding.file)),
+            )
         if line:
             added.append(line)
     return added
 
 
-def render(cfg: Config) -> str:
+# Metadata contains no review prose. The editable Markdown remains authoritative.
+def _sources(cfg: Config) -> Path:
+    return cfg.state_dir / "lesson-sources.jsonl"
+
+
+def _identifier(rule: str) -> str:
+    return hashlib.sha256(_key(rule).encode()).hexdigest()
+
+
+def _safe_path(value: Any) -> str:
+    if not isinstance(value, str) or not value or len(value) > 512 or not value.isprintable():
+        return ""
+    p = PurePosixPath(value.replace("\\", "/"))
+    if p.is_absolute() or ".." in p.parts or ":" in value or not p.name:
+        return ""
+    return str(p)
+
+
+_STOP = frozenset(
+    [
+        "this",
+        "that",
+        "these",
+        "those",
+        "with",
+        "without",
+        "from",
+        "when",
+        "into",
+        "after",
+        "before",
+        "should",
+        "must",
+        "does",
+        "have",
+        "change",
+        "project",
+        "file",
+        "files",
+        "test",
+        "tests",
+        "task",
+        "check",
+        "make",
+        "update",
+        "forge",
+    ]
+)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]{4,}", text.casefold())) - _STOP
+
+
+def search(cfg: Config, query: str, *, files: Sequence[str] = ()) -> list[dict[str, Any]]:
+    """Return relevant active rules. A file match outranks words, then recurrence and recency."""
+    return _rank(cfg, load(cfg), query, files)
+
+
+def _rank(cfg: Config, rules: list[str], query: str, files: Sequence[str]) -> list[dict[str, Any]]:
+    if not rules:
+        return []
+    by_rule: dict[str, set[str]] = defaultdict(set)
+    tasks: dict[str, set[str]] = defaultdict(set)
+    with contextlib.suppress(OSError):
+        for row in read_jsonl(_sources(cfg)):
+            key, bead = row.get("rule"), row.get("bead")
+            if not isinstance(key, str) or not isinstance(bead, str) or not bead:
+                continue
+            tasks[key].add(bead)
+            if name := _safe_path(row.get("file")):
+                by_rule[key].add(name)
+    paths = set(files)
+    paths.update(token.removeprefix("./").rstrip(".") for token in re.findall(r"[\w./-]+", query))
+    words = _words(query)
+    results = []
+    for number, rule in enumerate(rules, 1):
+        key = _identifier(rule)
+        locations = by_rule[key]
+        direct = sorted(locations & paths)
+        overlap = sorted(words & _words(_key(rule)))
+        if not direct and not overlap:
+            continue
+        why = []
+        if direct:
+            why.append("file " + ", ".join(direct))
+        if overlap:
+            why.append("terms " + ", ".join(overlap))
+        rank = (bool(direct), len(overlap), len(tasks[key]), number)
+        results.append(
+            (
+                rank,
+                dict(
+                    number=number,
+                    rule=rule,
+                    reason=", ".join(why),
+                    tasks=len(tasks[key]),
+                    files=sorted(locations),
+                ),
+            )
+        )
+    return [item for _, item in sorted(results, reverse=True)]
+
+
+def select(cfg: Config, *, query: str = "", files: Sequence[str] = ()) -> list[str]:
+    """Keep the existing prompt budget and fill unused slots with recent rules."""
+    limit = cfg.lessons.max_in_prompt
+    if limit <= 0:
+        return []
+    rules = load(cfg)
+    if len(rules) <= limit or not (query or files):
+        return rules[-limit:]
+    matches = _rank(cfg, rules, query, files)
+    indices = {m["number"] - 1 for m in matches[:limit]}
+    for i in reversed(range(len(rules))):
+        if len(indices) >= limit:
+            break
+        indices.add(i)
+    return [rules[i] for i in sorted(indices)]
+
+
+def render(cfg: Config, *, query: str = "", files: Sequence[str] = ()) -> str:
     """A section for the session brief; empty when there are no lessons."""
-    rules = load(cfg, limit=cfg.lessons.max_in_prompt)
+    rules = select(cfg, query=query, files=files)
     if not rules:
         return ""
     body = "\n".join(f"- {r}" for r in rules)
@@ -176,6 +310,15 @@ def _handler(args: argparse.Namespace) -> Result:
 
     cfg = cli._project(args).cfg
     action = args.action or "show"
+    if action == "search":
+        if not args.value or not args.value.strip():
+            raise cli.UsageError('forge lessons search "<words or path>"')
+        matches = search(cfg, args.value)
+        message = "\n".join(
+            f"{m['number']}. {m['rule']} ({m['reason']}, {m['tasks']} confirmed tasks)"
+            for m in matches
+        )
+        return Result(True, message or "No matching lessons.", data={"matches": matches})
     if action == "show":
         rules = load(cfg)
         if not rules:
@@ -200,5 +343,7 @@ def _handler(args: argparse.Namespace) -> Result:
 
 def register(add_command: Any) -> None:
     p = add_command("lessons", _handler, "Show or edit the lessons the coder reads each session.")
-    p.add_argument("action", nargs="?", default="show", choices=("show", "add", "remove"))
-    p.add_argument("value", nargs="?", help='add: the rule; remove: its number (see "show")')
+    p.add_argument("action", nargs="?", default="show", choices=("show", "search", "add", "remove"))
+    p.add_argument(
+        "value", nargs="?", help="Supply search text, a new rule or the number to remove"
+    )
