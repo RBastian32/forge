@@ -1171,9 +1171,8 @@ class Hub:
                         continue
                     if wanted(project):
                         run_control(project, "keep")
-                    # The setup checks start every tool once (and `agy` signs in
-                    # each time it starts), so they run once per project here
-                    # and again only when the person opens Setup.
+                    # Run the setup checks once per project here and again only
+                    # when the person opens Setup. Usage is read from local files.
                     if str(project.cfg.primary) not in self.setup:
                         self.check_setup(project)
                 except Exception:  # noqa: BLE001 - one broken project must not stop the rest

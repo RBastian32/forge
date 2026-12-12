@@ -31,6 +31,8 @@ When something stops (an agent has a question, a review cannot be settled, a ses
 | `gh`, signed in | optional | creating a private GitHub repository, pull requests |
 | Herdr (`herdr-app`) | optional | a ready-made window layout |
 
+The app and setup checks use cached Gemini usage. A missing or expired reading appears as unknown. To let the router run `agy -p /usage`, set `agy_usage_probe = true` under `[rate_limits]` in `forge.toml`. That command can open a browser sign-in. Actual Gemini coding and review sessions still use `agy` when assigned.
+
 ## Install
 
 ```sh

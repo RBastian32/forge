@@ -5,7 +5,7 @@ Ported from loop-engineering's ``swap.py``. The sources are:
 * Claude: the ``rate_limit_event`` lines of forge's own sessions (saved to
   ``.forge/state/usage.json`` as they arrive) and the herdr usage cache;
 * Codex: the newest ``rate_limits`` record in ``~/.codex/sessions``;
-* agy: ``agy -p /usage``, which prints the remaining share of each limit.
+* agy: the shared usage file. Only opted-in routing starts ``agy -p /usage``.
 
 The router asks ``hot(provider)`` before it starts a job, and switches to a
 configured fallback when a window is nearly full, so that a session is not
@@ -19,7 +19,6 @@ import json
 import re
 import shutil
 import subprocess
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -221,10 +220,15 @@ def peek_agy_shared(now: float | None = None, *, max_age: float | None = None) -
     """Gemini's usage as the shared reading has it, if it is recent enough.
     Never starts ``agy``: for a caller that only shows the figure."""
     now = time.time() if now is None else now
-    saved = read_json(agy_shared_path(), {})
     limit = 2 * AGY_CACHE_SECONDS if max_age is None else max_age
-    if not isinstance(saved, dict) or now - float(saved.get("at") or 0) >= limit:
-        return Quota("agy")
+    return _shared_quota(read_json(agy_shared_path(), {}), now, limit) or Quota("agy")
+
+
+def _shared_quota(data: object, now: float, limit: float) -> Quota | None:
+    saved = _table(data)
+    at = epoch(saved.get("at"))
+    if at is None or not 0 <= now - at < limit:
+        return None
     return Quota(
         "agy",
         five_hour=_pct(saved.get("five_hour")),
@@ -247,15 +251,9 @@ def read_agy_shared(binary: str = "agy", *, now: float | None = None) -> Quota:
     now = time.time() if now is None else now
     path = agy_shared_path()
     saved = read_json(path, {})
-    if isinstance(saved, dict) and now - float(saved.get("at") or 0) < AGY_CACHE_SECONDS:
-        return Quota(
-            "agy",
-            five_hour=_pct(saved.get("five_hour")),
-            five_hour_resets_at=epoch(saved.get("five_hour_resets_at")),
-            weekly=_pct(saved.get("weekly")),
-            weekly_resets_at=epoch(saved.get("weekly_resets_at")),
-            source=str(saved.get("source") or ""),
-        )
+    cached = _shared_quota(saved, now, AGY_CACHE_SECONDS)
+    if cached is not None:
+        return cached
     # Claim the slot before the probe runs, so that another process that looks
     # in the next seconds does not start a second one.
     with contextlib.suppress(OSError):
@@ -303,7 +301,6 @@ class Usage:
         self.clock = clock
         self.path = cfg.state_dir / "usage.json"
         self._cache: dict[str, tuple[float, Quota]] = {}
-        self._probing = False
 
     # ---- what forge saw itself ----
     def observe(self, provider: str, rate: RateInfo) -> None:
@@ -341,6 +338,9 @@ class Usage:
     # ---- snapshots ----
     def quota(self, provider: str) -> Quota:
         now = self.clock()
+        if provider == "agy" and not self.cfg.rate_limits.agy_usage_probe:
+            # A second TTL would extend the lifetime of a nearly expired reading.
+            return peek_agy_shared(now)
         cached = self._cache.get(provider)
         ttl = AGY_CACHE_SECONDS if provider == "agy" else CACHE_SECONDS
         if cached and now - cached[0] < ttl:
@@ -350,29 +350,10 @@ class Usage:
         return quota
 
     def quota_soon(self, provider: str) -> Quota:
-        """Like ``quota``, for a caller that must not wait (the app's page).
-
-        Gemini's reading comes from running ``agy``, which can take up to
-        twenty seconds. Here the last reading is returned at once, and a
-        reading that has run out is fetched again in the background.
-        """
-        if provider != "agy":
-            return self.quota(provider)  # these are read from files
-        now = self.clock()
-        cached = self._cache.get(provider)
-        if cached and now - cached[0] < AGY_CACHE_SECONDS:
-            return cached[1]
-        if not self._probing:
-            self._probing = True
-
-            def probe() -> None:
-                try:
-                    self._cache[provider] = (self.clock(), self._read(provider, self.clock()))
-                finally:
-                    self._probing = False
-
-            threading.Thread(target=probe, daemon=True).start()
-        return cached[1] if cached else Quota(provider)
+        """Read usage for a display without launching an authentication flow."""
+        if provider == "agy":
+            return peek_agy_shared(self.clock())
+        return self.quota(provider)
 
     def _read(self, provider: str, now: float) -> Quota:
         cfg = self.cfg
@@ -383,8 +364,6 @@ class Usage:
         if provider == "codex":
             return read_codex(Path(cfg.paths.codex_sessions).expanduser())
         if provider == "agy":
-            if not cfg.rate_limits.agy_usage_probe:
-                return Quota("agy")
             return read_agy_shared(cfg.engines.agy.bin or "agy", now=now)
         return Quota(provider)
 
@@ -406,7 +385,7 @@ class Usage:
         limits = self.cfg.rate_limits
         rows = []
         for provider in providers:
-            quota = self.quota(provider)
+            quota = self.quota_soon(provider)
             rows.append(
                 {
                     **asdict(quota),

@@ -212,6 +212,14 @@ def main() -> int:
     browser_env = dict(os.environ)  # Chrome keeps the real home folder: it hangs without one
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["HOME"] = tmp  # the list of known projects is written under the home folder
+        # A temporary HOME has no Gemini login. Keep accidental quota probes
+        # away from the real CLI and make them fail this smoke check.
+        guard = Path(tmp) / "bin"
+        guard.mkdir()
+        agy = guard / "agy"
+        agy.write_text('#!/bin/sh\n: > "$HOME/agy-called"\nexit 97\n')
+        agy.chmod(0o755)
+        os.environ["PATH"] = str(guard) + os.pathsep + os.environ["PATH"]
         from forge import ui
         from forge.api import Result
 
@@ -258,6 +266,9 @@ def main() -> int:
         finally:
             server.shutdown()
             server.server_close()
+        if (Path(tmp) / "agy-called").exists():
+            print("ui-check FAILED: a page action tried to launch agy")
+            return 1
     found = re.search(r'<pre id="ui-check">(.*?)</pre>', proc.stdout, re.DOTALL)
     if not found:
         print("ui-check: the page never finished its clicks.\n" + proc.stderr[-800:])

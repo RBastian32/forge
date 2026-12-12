@@ -308,7 +308,7 @@ class RateLimits:
     on_limit: Literal["wait", "fallback"] = "wait"
     five_hour_threshold: float = 0.85
     weekly_threshold: float = 0.95
-    agy_usage_probe: bool = True  # ask `agy -p /usage` how full its windows are
+    agy_usage_probe: bool = False  # opt in to live router checks that may open a browser
     fallback: Fallbacks = field(default_factory=Fallbacks)
 
 

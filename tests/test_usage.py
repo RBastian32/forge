@@ -138,7 +138,7 @@ def test_agy_is_only_asked_when_the_project_allows_it(tmp_path: Path, fake_bin: 
     )
     off = Usage(make(tmp_path, {"rate_limits": {"agy_usage_probe": False}}), clock=lambda: NOW)
     assert off.hot("agy") == "" and not marker.exists()
-    on = Usage(make(tmp_path), clock=lambda: NOW)
+    on = Usage(make(tmp_path, {"rate_limits": {"agy_usage_probe": True}}), clock=lambda: NOW)
     assert on.hot("agy") == "5-hour window at 95%"
     on.hot("agy")
     assert marker.read_text() == "x"  # cached, not asked again
@@ -155,42 +155,25 @@ def test_the_swap_thresholds_come_from_the_configuration(tmp_path: Path) -> None
     assert Usage(weekly).hot("claude") == "weekly window at 90%"
 
 
-def test_the_page_never_waits_for_the_gemini_probe(cfg, monkeypatch) -> None:
-    # Found by the page check: `agy -p /usage` can take twenty seconds, and it
-    # ran inside the page's data call.
-    import threading
+def test_the_page_uses_only_fresh_local_gemini_readings(tmp_path: Path) -> None:
+    from forge import ui, usage
 
-    from forge import usage as usage_mod
-
-    release, calls = threading.Event(), []
-
-    def slow(binary: str = "agy") -> usage_mod.Quota:
-        calls.append(binary)
-        release.wait(5)
-        return usage_mod.Quota("agy", five_hour=40.0, weekly=10.0, source="agy -p /usage")
-
-    monkeypatch.setattr(usage_mod, "read_agy", slow)
-    meter = usage_mod.Usage(cfg)
-    first = meter.quota_soon("agy")  # returns at once, with nothing known yet
-    assert first.five_hour is None
-    from forge import ui
-
-    rows = ui.windows(cfg, meter, 0.0)  # everything the page shows about usage
+    cfg = make(tmp_path)
+    now = NOW
+    meter = Usage(cfg, clock=lambda: now)
+    path = usage.agy_shared_path()
+    assert meter.quota_soon("agy").five_hour is None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"at": now, "five_hour": 40, "weekly": 10}))
+    rows = ui.windows(cfg, meter, now)
     assert [r["provider"] for r in rows] == ["claude", "codex", "agy"]
-    for _ in range(200):  # the probe starts in the background
-        if calls:
-            break
-        threading.Event().wait(0.01)
-    assert meter.quota_soon("agy").five_hour is None and len(calls) == 1  # one probe, not two
-    release.set()
-    for _ in range(200):
-        if meter.quota_soon("agy").five_hour is not None:
-            break
-        threading.Event().wait(0.01)
-    assert meter.quota_soon("agy").five_hour == 40.0 and len(calls) == 1
+    assert rows[2]["five_hour"] == 40 and rows[2]["weekly"] == 10
+    now += 2 * usage.AGY_CACHE_SECONDS
+    assert meter.quota_soon("agy").five_hour is None
 
 
-def test_gemini_is_asked_once_for_every_process_and_project(cfg, monkeypatch) -> None:
+def test_gemini_is_asked_once_for_every_process_and_project(tmp_path, monkeypatch) -> None:
+    cfg = make(tmp_path, {"rate_limits": {"agy_usage_probe": True}})
     # Found on a real day: forge started `agy` about once a minute, because each
     # process and each project asked on its own, and every start signs in.
     from forge import usage as usage_mod
@@ -219,3 +202,80 @@ def test_gemini_is_asked_once_for_every_process_and_project(cfg, monkeypatch) ->
     assert usage_mod.Usage(cfg, clock=far).quota("agy").five_hour is None and len(calls) == 3
     assert usage_mod.Usage(cfg, clock=lambda: far() + 600).quota("agy").five_hour is None
     assert len(calls) == 3
+
+
+def test_default_quota_checks_never_launch_agy(tmp_path: Path, fake_bin: Path) -> None:
+    from conftest import write_script
+
+    marker = tmp_path / "launched"
+    write_script(fake_bin / "agy", f"open({str(marker)!r}, 'a').write('start')")
+    cfg = make(tmp_path)
+    for age in (0, 1801, 3602):
+        meter = Usage(cfg, clock=lambda age=age: NOW + age)
+        meter.hot("agy")
+        meter.headroom("agy")
+        meter.status()
+    assert not marker.exists()
+
+
+def test_app_and_setup_are_passive_even_with_routing_probes_enabled(tmp_path, monkeypatch):
+    import threading
+
+    from forge import ui, usage
+    from forge.setup import doctor
+
+    launched = threading.Event()
+
+    def probe(binary="agy"):
+        launched.set()
+        return Quota("agy")
+
+    monkeypatch.setattr(usage, "read_agy", probe)
+    monkeypatch.setattr(doctor, "_used_engines", lambda cfg: {"agy"})
+    cfg = make(tmp_path, {"rate_limits": {"agy_usage_probe": True}})
+    meter = Usage(cfg)
+    for _ in range(3):
+        ui.windows(cfg, meter, meter.clock())
+    assert not launched.wait(0.15)
+    doctor.update_usage(cfg)
+    assert not launched.is_set()
+    assert not usage.agy_shared_path().exists()
+
+
+def test_setup_never_invokes_agy_for_quota(tmp_path, fake_bin, monkeypatch):
+    from forge.setup import doctor
+
+    from conftest import write_script
+
+    marker = tmp_path / "launched"
+    write_script(fake_bin / "agy", f"open({str(marker)!r}, 'a').write('start')")
+    cfg = make(tmp_path, {"rate_limits": {"agy_usage_probe": True}})
+    monkeypatch.setattr(doctor, "_used_engines", lambda cfg: {"agy"})
+    doctor.update_usage(cfg)
+    assert not marker.exists()
+
+
+def test_passive_router_expires_shared_reading_at_same_time_as_ui(tmp_path):
+    from forge import usage
+
+    now = NOW
+    meter = Usage(make(tmp_path), clock=lambda: now)
+    path = usage.agy_shared_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"at": now - 3599, "five_hour": 99}))
+    assert meter.hot("agy")
+    now += 2
+    assert meter.status(("agy",))[0]["hot"] == ""
+    assert meter.hot("agy") == ""
+
+
+def test_malformed_shared_timestamp_cannot_break_usage_display(tmp_path):
+    from forge import usage
+
+    path = usage.agy_shared_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meter = Usage(make(tmp_path), clock=lambda: NOW)
+    for at in ("broken", "nan", {}, NOW + 3600):
+        path.write_text(json.dumps({"at": at, "weekly": 95}))
+        assert not meter.quota_soon("agy").known()
+        assert not meter.quota("agy").known()
