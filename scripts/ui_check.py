@@ -37,7 +37,17 @@ CHROMES = (
     "chromium",
     "chromium-browser",
 )
-EXPECTED = ("decide", "follow-up", "drop", "run", "chat", "chat-clear", "new-project", "seen", "done")
+EXPECTED = (
+    "decide",
+    "follow-up",
+    "drop",
+    "run",
+    "chat",
+    "chat-clear",
+    "new-project",
+    "seen",
+    "done",
+)
 # Animations and transitions are switched off, so that a click acts at once and
 # nothing waits on frames being drawn.
 DRIVER = """
@@ -62,7 +72,11 @@ DRIVER = """
       (b) => !b.disabled && b.getClientRects().length && !seen.has(name(b)));
     // What a click just opened comes first (a form in the drawer, the answers in
     // the chat); "Close" and "New conversation" would take those away, so they go last.
-    const rank = (b) => b.id === "newchat" ? 3 : b.id === "drawerclose" ? 2 :
+    // Finish the current view (including expanded questions) before changing views.
+    // Exercise the confirmed clear action here. The browser suite covers Cancel.
+    const rank = (b) => b.id === "clearchat" ? -1 :
+      b.closest("#views") || b.id === "viewteam" ? 4 :
+      b.id === "newchat" ? 3 : b.id === "drawerclose" ? 2 :
       (open && b.closest("#drawer")) || b.closest("#talk") ? 0 : 1;
     const next = fresh.sort((a, b) => rank(a) - rank(b))[0];
     if (!next) {

@@ -7,17 +7,18 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff8f45'/%3E%3Cg fill='%231a0f06'%3E%3Cpath d='M3 17.5 10 16.5H27.5V20.5H20.5C20 22 20 23 21.5 24.5H23.5V27.5H10V24.5H12C13.5 23 13.500 22 13 20.500H10C7 20.500 4.500 19.500 3 17.500Z'/%3E%3Cg transform='rotate(-27 17 8)'%3E%3Crect x='10' y='7' width='18' height='2.200' rx='1.100'/%3E%3Crect x='5.500' y='3.800' width='7' height='8.600' rx='1.400'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #131211; --panel: #1b1a18; --raised: #232120; --line: #302d2a; --ink: #f1ebe3;
-    --soft: #aaa296; --faint: #7a7368; --ember: #ff8f45; --ember-ink: #1a0f06;
+    --bg: #13151a; --panel: #1c1f26; --raised: #242831; --line: #343942; --ink: #f1ebe3;
+    --soft: #a9b1bd; --faint: #949dac; --ember: #ff8f45; --ember-ink: #1a0f06;
     --go: #74d39b; --review: #7db4ff; --you: #ffcf5c; --you-bg: #2a2416; --bad: #ff8478;
+    --tint: color-mix(in srgb,var(--ember) 8%,var(--panel));
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
     --shadow: 0 18px 50px rgba(0, 0, 0, .45);
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #f4f1ec; --panel: #ffffff; --raised: #f7f4ef; --line: #e3ded5; --ink: #1d1b18;
-      --soft: #686258; --faint: #979084; --ember: #d9601a; --ember-ink: #ffffff;
-      --go: #1f8a52; --review: #2f6fd0; --you: #9a6b00; --you-bg: #fff6dc; --bad: #c0392b;
+      --bg: #f6f7f9; --panel: #ffffff; --raised: #f5f6f8; --line: #e2e5ea; --ink: #191d26;
+      --soft: #596272; --faint: #70798a; --ember: #c44310; --ember-ink: #ffffff;
+      --go: #167849; --review: #2f6fd0; --you: #9a6b00; --you-bg: #fff6dc; --bad: #c0392b;
       --shadow: 0 18px 50px rgba(60, 40, 10, .18);
     }
   }
@@ -45,11 +46,10 @@
 
   /* ---- top bar ---- */
   .top {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px;
-    padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel);
+    display: flex; align-items: center; border-bottom: 1px solid var(--line); background: var(--panel);
   }
-  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .brand svg { width: 34px; height: 34px; flex: none; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand svg { width: 31px; height: 31px; flex: none; }
   .brand h1 { margin: 0; font-size: 18px; font-weight: 680; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .switch { position: relative; }
   .switch summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; color: inherit; font-size: inherit; }
@@ -93,7 +93,7 @@
   .dot.on { background: var(--go); box-shadow: 0 0 0 0 var(--go); animation: pulse 1.8s infinite; }
   @keyframes pulse { 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
   .fuel { display: flex; gap: 22px; flex-wrap: wrap; }
-  .tank { width: 172px; }
+  .tank { width: 100%; }
   .tank .name { font-size: 13px; font-weight: 650; margin-bottom: 4px; }
   .level { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; gap: 8px; font-size: 12.5px; color: var(--soft); }
   .level + .level { margin-top: 4px; }
@@ -106,33 +106,24 @@
   .figures b { color: var(--ink); font-weight: 680; font-variant-numeric: tabular-nums; }
 
   /* ---- layout ---- */
-  .wrap { display: grid; gap: 24px; padding: 22px 24px 36px; grid-template-columns: minmax(0, 1fr); max-width: 1760px; margin: 0 auto; }
+  .wrap { display: grid; max-width: 1760px; margin: 0 auto; }
   .col { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
   .col > * { min-width: 0; }
   .rail { min-width: 0; }
-  @media (min-width: 1180px) {
-    body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-    .wrap { grid-template-columns: minmax(0, 1fr) 440px; flex: 1; min-height: 0; width: 100%; padding-bottom: 0; }
-    .col { overflow: auto; height: 100%; padding-bottom: 36px; scrollbar-width: thin; }
-    .rail { height: 100%; padding-bottom: 22px; }
-    .rail .chat { height: 100%; min-height: 0; }
-  }
   h2 {
-    margin: 0 0 12px; font-size: 12.5px; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--soft); font-weight: 680; display: flex; align-items: center; gap: 10px;
+    margin: 0 0 12px; font-size: 19px; letter-spacing: -.035em; font-weight: 680; display: flex; align-items: center; gap: 10px;
   }
-  h2 .count { background: var(--you); color: var(--ember-ink); border-radius: 999px; padding: 0 8px; letter-spacing: 0; font-size: 12.5px; }
+  h2 .count { border-radius: 999px; letter-spacing: 0; font-size: 12.5px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 
   /* ---- forge needs you ---- */
   .asks { display: flex; flex-direction: column; gap: 14px; }
-  .ask { padding: 20px 22px; border-color: color-mix(in srgb, var(--you) 55%, var(--line)); background: linear-gradient(var(--you-bg), var(--panel) 120px); }
   .ask.minor { background: var(--panel); border-color: var(--line); }
   .ask .from { color: var(--you); font-size: 13px; font-weight: 680; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
   .ask .from span { color: var(--soft); font-weight: 450; }
   .ask .about { font-size: 13px; color: var(--soft); margin-top: 2px; }
   .ask .q { font-size: 17px; line-height: 1.45; margin: 10px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; }
-  .choices { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .choices { display: grid; gap: 10px; }
   .choice {
     text-align: left; padding: 12px 14px; border-radius: 11px; background: var(--raised);
     display: flex; flex-direction: column; gap: 3px; min-height: 58px;
@@ -161,8 +152,8 @@
   .badge.proven { color: var(--go); border-color: color-mix(in srgb, var(--go) 45%, var(--line)); }
 
   /* ---- the team ---- */
-  .working { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
-  .agent { padding: 16px 18px; border-color: color-mix(in srgb, var(--go) 40%, var(--line)); display: flex; flex-direction: column; min-width: 0; }
+  .working { display: grid; gap: 14px; }
+  .agent { padding: 16px 18px; display: flex; flex-direction: column; min-width: 0; }
   .agent header { display: flex; align-items: center; gap: 12px; }
   .face {
     width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
@@ -223,11 +214,11 @@
   .none { color: var(--faint); font-size: 13.5px; padding: 10px 2px 4px; }
 
   /* ---- chat ---- */
-  .chat { padding: 18px; display: flex; flex-direction: column; min-height: 460px; }
+  .chat { display: flex; flex-direction: column; min-height: 460px; }
   .talk { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 14px; min-height: 160px; }
   .msg { max-width: 90%; padding: 10px 13px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .msg.you { align-self: flex-end; background: var(--ember); color: var(--ember-ink); border-bottom-right-radius: 5px; }
-  .msg.forge { align-self: flex-start; background: var(--raised); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+  .msg.you { align-self: flex-end; border-bottom-right-radius: 5px; }
+  .msg.forge { align-self: flex-start; border-bottom-left-radius: 5px; }
   .msg.wait { color: var(--soft); font-style: italic; }
   .msg code { font-family: var(--mono); font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
   .picks { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
@@ -265,22 +256,170 @@
   #overview h2 { margin-bottom: 9px; }
   #insights { margin-left: auto; font-size: 13px; text-transform: none; letter-spacing: 0; }
   .measures { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--line); overflow:hidden; }
-  .measure { background:var(--panel); padding:15px 17px; min-width:0; }
-  .measure strong { font-size:25px; font-weight:640; font-variant-numeric:tabular-nums; letter-spacing:-.03em; }
-  .measure .gauge { margin-top:10px; height:4px; }
-  .measure .gauge i { background:var(--ember); }
-  .measure:last-child .gauge i { background:var(--go); }
   #workfilter { width:100%; padding:8px; border-radius:8px; border:1px solid var(--line); background:var(--raised); }
   #outcomes article { padding:13px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
   #outcomes .gauge { margin:7px 0; height:5px; }
   .drawer .lesson { border-left:3px solid var(--ember); padding:3px 12px; margin-bottom:12px; overflow-wrap:anywhere; }
-  @media(max-width:680px) {
-    .measures { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .wrap { padding:16px; } .top { padding:14px 16px; gap:10px; }
-    .top .brand { max-width:100%; } .tank { width:100%; }
-    .fuel { display:grid; grid-template-columns:repeat(auto-fit,minmax(138px,1fr)); gap:12px; width:100%; }
-    .board { grid-template-columns:minmax(0,1fr); }
+  /* Project workspace */
+  .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  [data-icon] { display: flex; align-items: center; gap: 8px; }
+  :focus-visible { outline: 3px solid var(--review); outline-offset: 2px; }
+  .top { flex: none; gap: 12px; padding: 13px clamp(16px, 2.4vw, 40px); }
+  .wordmark { font-size: 21px; letter-spacing: -.05em; font-weight: 750; }
+  #picker { min-width: 0; border-left: 1px solid var(--line); padding-left: 18px; margin-left: 9px; }
+  .switch { margin: 0; }
+  .switch summary { padding: 4px; }
+  .switch h1 { font-size: 16px; letter-spacing: -.02em; }
+  .menu { max-height: 65dvh; overflow: auto; max-width: min(360px, 90vw); }
+  .menu button { overflow-wrap: anywhere; }
+  #tools { display: flex; gap: 8px; }
+  #tools button, #views button { font-size: 14px; background: transparent; color: var(--soft); font-weight: 550; border: 0; padding: 8px 12px; }
+  #tools button:hover, #views button:hover { background: var(--raised); color: var(--ink); }
+  #views { display: flex; gap: 4px; grid-area: nav; align-self: center; }
+  #views [aria-pressed=true] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px #11182712, 0 0 0 1px var(--line); }
+  #views [aria-pressed=true] svg { color: var(--ember); }
+  #attention { width: 6px; height: 6px; background: var(--ember); border-radius: 50%; }
+  .fuel { margin: 18px 0; }
+  .run { grid-area: run; justify-content: end; }
+  .pill { padding: 4px; border: 0; background: none; color: var(--soft); }
+  #runbtn { font-size: 13px; font-weight: 550; background: var(--panel); }
+  #runbtn.primary { background: var(--ember); }
+  .wrap { grid-template-areas: "nav run rail" "content content rail"; grid-template-columns: 1fr auto clamp(330px,29vw,460px);
+    grid-template-rows: auto minmax(0,1fr); gap: 24px; padding: 24px clamp(16px,2.4vw,40px); }
+  .col { grid-area: content; gap: 25px; }
+  .rail { grid-area: rail; }
+  .wrap:not([data-view=tasks]) #tasks, .wrap:not([data-view=team]) #chips,
+  .wrap[data-view=home] #getstarted:not([hidden]) ~ #team,
+  .wrap:not([data-view=home]) :is(#getstarted,#overview,#needs,#viewteam), [data-view=home] .log,
+  .wrap[data-view=tasks] #team { display: none; }
+  #views [data-view=plan] { display: none; }
+  h2 .quiet { margin-left: auto; font-size: 13px; font-weight: 530; letter-spacing: 0; }
+  h2 .count { background: var(--tint); color: var(--ember); font-weight: 680; padding: 1px 8px; }
+  .card { box-shadow: 0 2px 4px #12192904; }
+  .measure { background: var(--panel); min-width: 0; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; padding: 18px 20px; }
+  .measure strong { font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; }
+  .measure span { grid-column: 1/-1; }
+  .measure .icon, .hint .icon { width: 30px; height: 30px; padding: 6px; background: var(--tint); border-radius: 9px; color: var(--ember); }
+  .measure:nth-child(2) .icon { color: var(--review); background: color-mix(in srgb,var(--review) 10%,var(--panel)); }
+  .measure:nth-child(3) .icon { color: var(--you); background: var(--you-bg); }
+  .measure:last-child .icon { color: var(--go); background: color-mix(in srgb,var(--go) 10%,var(--panel)); }
+  .asks.collapsed > :not(:first-child) { display: none; }
+  .ask { padding: 19px 22px; background: var(--panel); border-color: var(--line); overflow-wrap: anywhere; }
+  .ask .from { color: var(--ember); }
+  .ask .q { font-size: 18px; font-weight: 590; letter-spacing: -.018em; }
+  .choices { grid-template-columns: repeat(auto-fit, minmax(min(100%,200px),1fr)); }
+  .choice { background: var(--panel); }
+  .choice.pick { background: var(--tint); }
+  .choice.other { align-items: center; }
+  .agent .task { text-align: left; padding: 0; border: 0; background: none; }
+  .working { grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); }
+  .figures { margin-bottom: 14px; }
+  .board { gap: 12px; }
+  .lane { padding: 12px; }
+  .bead .b { overflow-wrap: anywhere; }
+  .chat { overflow: hidden; }
+  .chat h2 { font-size: 17px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .chat h2 svg { color: var(--ember); }
+  .talk { padding: 8px 18px 14px; }
+  .msg.you { background: var(--tint); color: var(--ink); }
+  .msg.forge { background: var(--panel); border: 0; padding-left: 0; }
+  .hint { color: var(--soft); padding: 8px; font-size: 14px; }
+  .hint .icon { width: 44px; height: 44px; padding: 10px; border-radius: 14px; }
+  .hint b { color: var(--ink); margin: 8px 0; font-size: 19px; letter-spacing: -.03em; }
+  .hint button { display: block; width: 100%; margin-top: 9px; text-align: left; padding: 10px 12px; background: var(--panel); }
+  .hint button:first-of-type { margin-top: 22px; }
+  .hint button::after { content: "↗"; float: right; color: var(--soft); }
+  .say-row { margin: 15px; background: var(--bg); padding: 10px; border-radius: 13px; border: 1px solid var(--line); }
+  .say-row:focus-within { border-color: var(--ember); }
+  .say-row textarea { padding: 5px; border: 0; resize: none; }
+  #send { font-size: 14px; flex: none; padding: 7px 12px; }
+  #chaterror { margin: 0 15px; }
+
+  #getstarted { padding: 24px; }
+  #getstarted p { color: var(--soft); margin: 8px 0 18px; max-width: 55ch; }
+  /* First project */
+  #welcome { display: grid; grid-template-columns: 1fr 1.12fr; margin: auto; gap: 8%; max-width: 1050px;
+    padding: clamp(24px,5vw,72px) 40px; width: 100%; align-items: center; }
+  .intro svg { width: 190px; }
+  .intro h1 { margin: 20px 0 12px; font-size: clamp(34px,3.5vw,50px); letter-spacing: -.035em; line-height: 1.05; text-wrap: balance; }
+  .intro p { font-size: 17px; color: var(--soft); }
+  .intro ol { list-style: none; padding: 0; margin: 32px 0 0; counter-reset: step; }
+  .intro li { display: flex; gap: 12px; align-items: center; color: var(--soft); margin-top: 16px; }
+  .intro li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; font-size: 13px;
+    width: 26px; height: 26px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); }
+  .intro li:first-child { font-weight: 620; color: var(--ink); }
+  .intro li:first-child::before { background: var(--ember); color: var(--ember-ink); border-color: var(--ember); }
+  #firstform { padding: 28px; box-shadow: 0 10px 40px #12192909; min-width: 0; }
+  .form > label:first-child { margin-top: 0; }
+  .form fieldset { margin: 20px 0; padding: 0; border: 0; min-width: 0; }
+  .form legend { padding: 0; font-weight: 620; }
+  .form .radio { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 8px; cursor: pointer; font-weight: 560; }
+  .form .radio span { font-weight: 420; }
+  .form input { accent-color: var(--ember); }
+  .form .radio:has(:checked) { border-color: var(--ember); background: var(--tint); }
+  .form button { width: 100%; padding: 11px 16px; }
+  .form .reply:empty { display: none; }
+  dialog { color: var(--ink); width: min(390px, 90vw); padding: 22px; }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  dialog .actions { justify-content: flex-end; }
+  @media(min-width:961px) {
+    body:has(.wrap:not([hidden])) { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+    .wrap { flex: 1; min-height: 370px; width: 100%; }
+    body:has(.wrap:not([hidden])) { overflow-y: auto; }
+    .talk { min-height: 0; }
+    .col { overflow: auto; scrollbar-width: thin; padding: 1px 3px 24px; }
+    .rail .chat { height: 100%; min-height: 0; }
   }
+  @media(max-width:1179px) {
+    .wrap { gap: 16px; }
+    #views button { padding: 8px 9px; }
+    .measure { padding: 14px 12px; }
+    .measure strong { font-size: 19px; }
+    .board { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  }
+  @media(max-width:960px) {
+    .wrap { grid-template-areas: "nav run" "content content"; grid-template-columns: 1fr auto; grid-template-rows: auto auto; }
+    #views [data-view=plan] { display: flex; }
+    .wrap:not([data-view=plan]) .rail, .wrap[data-view=plan] :is(.col,.run) { display: none; }
+    .wrap[data-view=plan] { grid-template-areas: "nav" "rail"; grid-template-columns: 1fr; }
+    .rail .chat { height: calc(100dvh - 165px); min-height: 410px; }
+  }
+  @media(max-width:760px) {
+    #welcome { display: block; padding: 24px 16px; max-width: 520px; }
+    #firstform { padding: 18px; }
+    .intro svg, .intro ol, .wordmark { display: none; }
+    .brand #repo { font-size: 0; padding: 4px; }
+    .brand #repo::after { content: "↗"; font-size: 18px; }
+    .intro h1 { font-size: 29px; margin-top: 0; }
+    .intro p { font-size: 15px; }
+    .top:has(#picker[hidden]) .wordmark { display: block; }
+    #picker { padding: 0; margin: 0; border: 0; }
+    .menu { left: -36px; min-width: min(280px,85vw); max-width: 85vw; }
+    #tools { gap: 0; }
+    #tools button { font-size: 12px; padding: 5px 7px; }
+    #tools .icon, #views .icon { display: none; }
+    .wrap { grid-template-areas: "nav" "run" "content"; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto auto; padding: 16px 12px; }
+    #views { justify-content: space-between; }
+    #views button { padding: 9px 8px; font-size: 13px; gap: 4px; }
+    .run { justify-content: space-between; }
+    .measures { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .ask { padding: 16px; }
+    h2 { font-size: 17px; }
+    .board { grid-template-columns: minmax(0,1fr); }
+    .col { gap: 18px; }
+  }
+  @media(max-width:480px) {
+    .top { flex-wrap: wrap; gap: 6px; padding-bottom: 9px; }
+    .top .grow { display: none; }
+    .brand { width: 100%; }
+    .brand #repo { margin-left: auto; flex: none; font-size: 13px; }
+    .brand #repo::after { content: none; }
+    #tools { width: 100%; justify-content: space-between; }
+    #tools button { padding: 8px 4px; gap: 6px; }
+    #tools .icon { display: block; width: 15px; height: 15px; }
+    .rail .chat { height: calc(100dvh - 200px); }
+  }
+  @media(prefers-reduced-motion:reduce) { .dot.on { animation: none; } }
 </style>
 </head>
 <body>
@@ -296,56 +435,106 @@
         </g>
       </g>
     </svg>
-    <div>
+    <strong class="wordmark">Forge</strong>
+    <div id="picker" hidden>
       <details class="switch" id="switch">
-        <summary><h1 id="project">forge</h1></summary>
+        <summary><h1 id="project">Forge</h1></summary>
         <div class="menu" id="menu"></div>
       </details>
-      <a id="repo" target="_blank" rel="noopener" hidden></a>
     </div>
+    <a id="repo" aria-label="Repository" target="_blank" rel="noopener" hidden>Repository ↗</a>
   </div>
-  <div class="run">
-    <span class="pill"><i class="dot" id="dot"></i><span id="runtext">…</span></span>
-    <button id="runbtn" hidden></button>
-  </div>
-  <div class="fuel" id="fuel"></div>
   <span class="grow"></span>
-  <button id="setupbtn" title="What forge needs on this computer, and whether it is there">Setup</button>
-  <button id="feedbtn" title="Everything that happened, newest first">Activity</button>
+  <div id="tools" hidden>
+    <button id="usagebtn" data-icon="usage">Usage</button>
+    <button id="feedbtn" data-icon="activity">Activity</button>
+    <button id="setupbtn" data-icon="setup">Setup<i class="flag" hidden></i></button>
+  </div>
 </div>
 <div class="notice" id="notice" hidden>
-  <span>forge was updated since this started. Restart to use the new version; work that is running finishes first.</span>
-  <button class="primary" id="restart">Restart forge</button>
+  <span>Forge has an update. Restart to apply it once current work finishes.</span>
+  <button class="primary" id="restart">Restart Forge</button>
 </div>
-<div id="error" hidden></div>
-<div class="wrap">
+<div id="error" role="alert" hidden></div>
+<main id="welcome" hidden>
+  <section class="intro">
+    <svg viewBox="0 0 210 130" aria-hidden="true" fill="none" stroke-linejoin="round">
+      <defs>
+        <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="currentColor" opacity=".23"/></pattern>
+        <path id="layer" d="M18 39 98 3l80 36-80 36z"/>
+      </defs>
+      <rect width="210" height="130" fill="url(#grid)"/>
+      <g stroke-width="1.5" transform="translate(7 4)">
+        <use href="#layer" y="42" fill="var(--panel)" stroke="var(--faint)"/>
+        <use href="#layer" y="22" fill="var(--raised)" stroke="var(--ink)"/>
+        <path d="M18 39v42m160-42v42M98 75v42" stroke="var(--faint)" stroke-dasharray="3 4"/>
+        <use href="#layer" stroke="#d64b14" fill="#ff692d"/>
+        <path d="m84 32-17 7 17 7m28-14 17 7-17 7m-8-20L92 52" stroke="white" stroke-width="4" stroke-linecap="round"/>
+      </g>
+    </svg>
+    <h1>Create your first project</h1>
+    <p>Start with a name and a place to save your work. You’ll plan the details with Forge next.</p>
+    <ol>
+      <li>Set up your workspace</li>
+      <li>Describe what you want to build</li>
+      <li>Review the plan and start work</li>
+    </ol>
+  </section>
+  <section id="firstform" class="card"></section>
+</main>
+<main class="wrap" id="workspace" hidden>
+  <nav aria-label="Project views" id="views">
+    <button data-view="home" data-icon="home" aria-pressed="true">Overview<i id="attention" hidden></i></button>
+    <button data-view="tasks" data-icon="tasks">Tasks</button>
+    <button data-view="team" data-icon="team">Team</button>
+    <button data-view="plan" data-icon="plan">Plan</button>
+  </nav>
+  <div class="run">
+    <span class="pill"><i class="dot" id="dot"></i><span id="runtext"></span></span>
+    <button id="runbtn" hidden></button>
+  </div>
   <div class="col">
+    <section id="getstarted" class="card" hidden>
+      <h2>Plan your first task</h2>
+      <p>Tell Forge what you want to build. Review the proposed tasks in chat, then press Start when you’re ready for the team to work.</p>
+      <button class="primary" id="startplanning" data-icon="plan">Start planning</button>
+    </section>
     <section id="overview" hidden>
       <h2>Project overview <button id="insights" class="quiet">Results &amp; lessons →</button></h2>
       <div id="metrics" class="measures card"></div>
     </section>
     <section id="needs" hidden>
-      <h2>forge needs you <span class="count" id="needcount"></span></h2>
+      <h2>Needs your input <span class="count" id="needcount"></span><button class="quiet" id="expand" aria-controls="asks"></button></h2>
       <div class="asks" id="asks"></div>
     </section>
-    <section>
-      <h2>The team</h2>
+    <section id="team">
+      <h2><span id="teamtitle">In progress</span><button id="viewteam" class="quiet">View team →</button></h2>
       <div class="working" id="working"></div>
       <div class="chips" id="chips"></div>
     </section>
-    <section><h2>Beads <span class="figures" id="figures"></span></h2><div class="board" id="board"></div></section>
+    <section id="tasks"><h2>Task board</h2><div class="figures" id="figures"></div><div class="board" id="board"></div></section>
   </div>
   <aside class="rail">
     <section class="card chat">
-      <h2>Plan with forge <button class="quiet" id="newchat" title="Start a new conversation" style="margin-left:auto">New conversation</button></h2>
-      <div class="talk" id="talk"></div>
+      <h2 data-icon="plan">Plan with Forge <button class="quiet" id="newchat" title="Start a new conversation">New chat</button></h2>
+      <div class="talk" id="talk" role="log" aria-label="Planning conversation"></div>
+      <div class="reply bad" id="chaterror" role="alert" hidden></div>
       <div class="say-row">
-        <textarea id="say" placeholder="What do you want to build?"></textarea>
-        <button class="primary" id="send">Send</button>
+        <textarea id="say" aria-label="Message Forge" placeholder="What do you want to build?"></textarea>
+        <button class="primary" id="send">Send ↑</button>
       </div>
     </section>
   </aside>
-</div>
+</main>
+<div hidden id="usagehome"><div class="fuel" id="fuel"></div></div>
+<dialog class="card" id="confirmclear" aria-labelledby="cleartitle">
+  <h2 id="cleartitle">Clear this conversation?</h2>
+  <p class="soft">This deletes the chat history for this project. Tasks and files stay in place.</p>
+  <div class="actions">
+    <button id="cancelclear" autofocus>Cancel</button>
+    <button id="clearchat" class="primary">Clear chat</button>
+  </div>
+</dialog>
 <div class="veil" id="veil" hidden></div>
 <aside class="drawer" id="drawer" hidden>
   <header>
@@ -413,6 +602,57 @@ async function act(action, body, button) {
   return out;
 }
 
+// Static line icons use the surrounding text color in both themes.
+const icons = {
+  home: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  tasks: "M3 6l2 2 4-4M12 6h9M3 16l2 2 4-4m3 2h9",
+  team: "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M8.5 3a4 4 0 1 0 .01 0M17 4a4 4 0 0 1 0 7m1 4q4 1 4 6",
+  plan: "M21 11a9 9 0 0 1-13 8L3 21l1-6a9 9 0 1 1 17-4ZM8 10h8m-8 4h5",
+  usage: "M3 20h18M5 15v-4m7 4V4m7 11V8",
+  activity: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2",
+  setup: "M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z",
+  ready: "M7 4v16l13-8Z",
+  waiting: "M8 5v14m8-14v14",
+  accepted: "M3 12l6 6L21 6",
+};
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("icon");
+  path.setAttribute("d", icons[name]);
+  svg.append(path);
+  return svg;
+}
+document.querySelectorAll("[data-icon]").forEach(node => node.prepend(icon(node.dataset.icon)));
+
+let view = "home", expanded = false;
+const compact = matchMedia("(max-width: 960px)");
+function selectView(next) {
+  view = next === "plan" && !compact.matches ? "home" : next;
+  $("workspace").dataset.view = view;
+  $("views").querySelectorAll("button").forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.view === view));
+  });
+  $("teamtitle").textContent = view === "home" ? "In progress" : "Your team";
+  document.querySelector(".col").scrollTop = 0;
+  if (view === "plan") $("talk").scrollTop = $("talk").scrollHeight;
+}
+$("views").querySelectorAll("button").forEach(b => b.onclick = () => selectView(b.dataset.view));
+$("viewteam").onclick = () => selectView("team");
+compact.onchange = () => selectView(view);
+selectView(view);
+$("expand").onclick = () => {
+  expanded = !expanded;
+  renderNeeds(last);
+};
+$("usagebtn").onclick = () => {
+  drawer = {kind: "usage"};
+  showDrawer("Usage", [el("span", "", "Remaining allowance by provider")],
+    [$("fuel"), el("p", "soft", "A dash means the provider hasn’t reported a reading yet.")]);
+};
+
 /* ---- the app around one project: the list, a restart, setup, a new project ---- */
 function renderApp(d) {
   const app = d.app || {projects: []};
@@ -429,12 +669,10 @@ function renderApp(d) {
   add.onclick = () => { $("switch").open = false; newProject(); };
   menu.replaceChildren(...rows, ...(rows.length ? [el("hr")] : []), add);
   const setup = app.setup;
-  $("setupbtn").replaceChildren("Setup", ...(setup && setup.failed ? [el("i", "flag")] : []));
-  if (d.empty) {
-    $("project").textContent = "forge";
-    document.querySelector(".wrap").hidden = true;
-    if (!drawer) newProject(true);
-  }
+  $("setupbtn").querySelector(".flag").hidden = !setup?.failed;
+  $("welcome").hidden = !d.empty;
+  $("picker").hidden = $("tools").hidden = $("workspace").hidden = !!d.empty;
+  if (d.empty && !$("firstform").firstChild) newProject(true);
 }
 $("restart").onclick = async () => {
   $("restart").disabled = true;
@@ -443,48 +681,70 @@ $("restart").onclick = async () => {
 };
 document.addEventListener("click", (e) => { if (!$("switch").contains(e.target)) $("switch").open = false; });
 
-function newProject(first) {
-  drawer = {kind: "new"};
-  const form = el("div", "form");
-  const field = (label, hint) => {
-    const input = el("input"); input.type = "text"; input.placeholder = hint;
-    form.append(el("label", "", label), input);
+function newProject(first = false) {
+  const form = el("form", "form");
+  const field = (id, label, hint) => {
+    const input = el("input");
+    input.id = id;
+    input.type = "text";
+    input.placeholder = hint;
+    input.required = true;
+    const title = el("label", "", label);
+    title.htmlFor = id;
+    form.append(title, input);
     return input;
   };
-  const name = field("What is it called?", "chore chart");
-  const folder = field("Where should it live?", "~/projects/chore-chart");
+  const name = field("projectname", "Project name", "Garden log");
+  const folder = field("folder", "Project folder", "~/projects/garden-log");
   let typed = false;
   folder.oninput = () => { typed = true; };
   name.oninput = () => {
     const slug = name.value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
     if (!typed) folder.value = slug ? "~/projects/" + slug : "";
   };
-  form.append(el("label", "", "Its GitHub repository"));
-  const choices = [["private", "Private", "Only you can see it. forge pushes there after every merge."], ["public", "Public", "Anyone can see it."], ["off", "None", "Keep it on this computer only."]];
+  const hosting = el("fieldset");
+  hosting.append(el("legend", "", "Where to save changes"));
+  const choices = [
+    ["private", "Private GitHub repository", "Push completed work to a private repository."],
+    ["public", "Public GitHub repository", "Anyone can see your code on GitHub."],
+    ["off", "Local only", "Keep your project on this computer."]
+  ];
   choices.forEach(([value, title, hint], i) => {
     const row = el("label", "radio");
     const radio = el("input"); radio.type = "radio"; radio.name = "github"; radio.value = value; radio.checked = i === 0;
     const text = el("div"); text.append(title, el("span", "", hint));
     row.append(radio, text);
-    form.append(row);
+    hosting.append(row);
   });
-  const row = el("div", "actions");
-  const go = el("button", "primary", "Create the project");
+  const go = el("button", "primary", "Create project");
   const said = el("div", "reply");
-  go.onclick = async () => {
+  said.setAttribute("role", "status");
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (go.disabled) return;
     go.disabled = true;
-    said.className = "reply"; said.textContent = "Creating it: the folder, git, the checks, the bead tracker and the repository. This takes up to a minute.";
+    said.className = "reply";
+    said.textContent = "Setting up files, checks and task tracking. This can take up to a minute.";
     const github = form.querySelector("input[name=github]:checked").value;
-    const out = await post("new-project", {name: name.value, folder: folder.value, github});
-    go.disabled = false;
-    if (out.ok && out.data.key) { location.search = "?p=" + encodeURIComponent(out.data.key); return; }
-    said.className = "reply" + (out.ok ? "" : " bad"); said.textContent = out.text;
+    try {
+      const out = await post("new-project", {name: name.value, folder: folder.value, github});
+      if (out.ok && out.data.key) { location.href = "?p=" + encodeURIComponent(out.data.key) + "#plan"; return; }
+      said.className = "reply" + (out.ok ? "" : " bad");
+      said.textContent = out.text;
+    } catch (err) {
+      said.className = "reply bad";
+      said.textContent = "Couldn’t reach Forge. Check the connection and try again.";
+    } finally {
+      go.disabled = false;
+    }
   };
-  row.append(go);
-  form.append(row, said);
-  const lead = el("div", "prose", first ? "forge does not know a project on this computer yet. Create the first one here; then tell the helper in the chat what to build." : "forge sets up the folder, git, the checks and the bead tracker. Then tell the helper in the chat what to build.");
-  showDrawer("A new project", [], [lead, form]);
-  name.focus();
+  form.append(hosting, go, said);
+  if (first) $("firstform").append(form);
+  else {
+    drawer = {kind: "new"};
+    showDrawer("New project", [el("span", "", "You can plan the details in chat after setup.")], [form]);
+    name.focus();
+  }
 }
 
 async function showSetup() {
@@ -518,13 +778,13 @@ function renderTop(d) {
   document.title = d.project + " · forge";
   const repo = $("repo");
   repo.hidden = !d.repo;
-  if (d.repo) { repo.href = d.repo; repo.textContent = d.repo.replace(/^https?:\/\//, ""); }
+  if (d.repo) { repo.href = d.repo; repo.title = d.repo; }
   $("dot").className = "dot" + (d.running ? " on" : "");
   const busy = d.agents.reduce((n, a) => n + a.jobs.length, 0);
-  $("runtext").textContent = d.running ? (busy ? busy + " working" : "running, nothing to do") : "stopped";
+  $("runtext").textContent = d.running ? (busy ? busy + " working" : "Running") : "Stopped";
   const btn = $("runbtn");
   btn.hidden = false;
-  btn.textContent = d.running ? "Stop after this" : "Start";
+  btn.textContent = d.running ? "Stop after current work" : "Start";
   btn.title = d.running ? "Let the sessions that are running finish, then stop" : "Start working through the queue";
   btn.className = d.running ? "" : "primary";
   btn.onclick = () => act("run", {what: d.running ? "stop" : "start"}, btn);
@@ -551,7 +811,7 @@ function renderTop(d) {
   const figures = [[t.merged, "merged"]];
   if (t.merged) figures.push([t.first_round + " of " + t.merged, "passed their first review"]);
   figures.push([money(t.cost_usd), "spent" + (t.unpriced ? " (+" + plural(t.unpriced, "session") + " without a price)" : "")]);
-  if (t.cost_per_merged != null) figures.push([money(t.cost_per_merged), "per merged bead"]);
+  if (t.cost_per_merged != null) figures.push([money(t.cost_per_merged), "per merged task"]);
   $("figures").replaceChildren(...figures.map(([big, small]) => {
     const f = el("span");
     f.append(el("b", "", big), " " + small);
@@ -570,16 +830,15 @@ function gauge(value) {
 function renderOverview(o) {
   $("overview").hidden = !o;
   if (!o) return;
-  const all = o.ready + o.blocked;
   const cards = [
-    ["Worker slots in use", o.busy + " / " + o.slots, o.slots ? o.busy / o.slots : 0],
-    ["Ready to start", o.ready, all ? o.ready / all : 0],
-    ["Waiting on work", o.blocked, all ? o.blocked / all : 0],
-    ["Accepted / attempts", o.accepted + " / " + o.attempts, o.attempts ? o.accepted / o.attempts : 0]
+    ["Worker slots in use", o.busy + " / " + o.slots, "team"],
+    ["Ready to start", o.ready, "ready"],
+    ["Waiting on tasks", o.blocked, "waiting"],
+    ["Accepted / attempts", o.accepted + " / " + o.attempts, "accepted"]
   ];
-  $("metrics").replaceChildren(...cards.map(([title, value, fraction]) => {
+  $("metrics").replaceChildren(...cards.map(([title, value, symbol]) => {
     const node = el("div", "measure");
-    node.append(el("div", "small soft", title), el("strong", "", value), gauge(fraction));
+    node.append(icon(symbol), el("strong", "", value), el("span", "small soft", title));
     return node;
   }));
   if (drawer && drawer.kind === "insights" && $("outcomes")) renderOutcomes(o);
@@ -629,7 +888,7 @@ function renderTeam(d) {
     names.append(el("div", "name", a.agent + (a.slot && busy.filter((b) => b.role === a.role).length > 1 ? " " + a.slot.split("-")[1] : "")), el("div", "doing", job.doing));
     head.append(el("div", "face " + a.role, (a.agent || "?").slice(0, 1)), names, el("div", "clock", since(job.started, d.now)));
     card.append(head);
-    const task = el("div", "task", job.title || job.bead);
+    const task = el("button", "task", job.title || job.bead);
     task.onclick = () => openBead(job.bead);
     card.append(task, el("div", "meta", job.bead + " · " + job.model + (job.effort ? " @" + job.effort : "")));
     const log = el("div", "log");
@@ -652,8 +911,8 @@ function renderTeam(d) {
     const ready = d.board.filter((l) => l.key !== "done").reduce((n, l) => n + l.beads.filter((b) => !b.waits && b.note !== "not assigned yet").length, 0);
     const asked = d.inbox.some((i) => i.kind === "parked" || i.kind === "spec-question");
     const note = el("div", "card quietnote");
-    if (!d.running) note.append(el("b", "", "forge is stopped. "), ready ? "Press Start to work through the queue." : "Plan something in the chat, then press Start.");
-    else note.append(el("b", "", "Nobody is working. "), ready ? "The next bead starts in a moment." : asked ? "forge waits for your answer above." : "The queue is empty: plan something in the chat.");
+    if (!d.running) note.append(el("b", "", "Work is paused. "), ready ? "Press Start to work through the queue." : "Plan something in the chat, then press Start.");
+    else note.append(el("b", "", "No active tasks. "), ready ? "The next task will start shortly." : asked ? "Check Overview for questions." : "Use chat to plan your next task.");
     $("working").replaceChildren(note);
     $("working").style.gridTemplateColumns = "1fr";
   } else $("working").style.gridTemplateColumns = "";
@@ -703,7 +962,7 @@ function beadLink(id) {
 function spec(item) {
   if (!item.description && !item.acceptance) return null;
   const more = el("details");
-  more.append(el("summary", "", "What this bead asks for"));
+  more.append(el("summary", "", "Task requirements"));
   more.append(el("pre", "", (item.description || "") + (item.acceptance ? "\n\nDone when:\n" + item.acceptance : "")));
   return more;
 }
@@ -712,8 +971,8 @@ function replyLine(bead) {
   return note && note.text ? el("div", "reply" + (note.bad ? " bad" : ""), note.text) : null;
 }
 function dropButton(item) {
-  const drop = el("button", "quiet", armed[item.bead] ? "Really drop it? Click again" : "Drop this bead");
-  drop.title = "Close the bead; nothing of it is merged";
+  const drop = el("button", "quiet", armed[item.bead] ? "Really drop it? Click again" : "Drop task");
+  drop.title = "Close this task without merging changes";
   drop.onclick = () => {
     if (!armed[item.bead]) { armed[item.bead] = true; render(); return; }
     act("drop", {bead: item.bead, text: drafts[item.bead] || ""}, drop);
@@ -723,7 +982,7 @@ function dropButton(item) {
 function question(item) {
   const box = el("div", "card ask");
   const from = el("div", "from");
-  from.append(item.by_forge && item.kind === "parked" ? "forge stopped this bead" : item.kind === "spec-question" ? "The reviewer and the spec disagree" : (item.asked_by || "An agent") + " asks");
+  from.append(item.by_forge && item.kind === "parked" ? "Forge paused this task" : item.kind === "spec-question" ? "The reviewer and the spec disagree" : (item.asked_by || "An agent") + " asks");
   box.append(from);
   const about = el("div", "about");
   about.append("about “" + item.title + "” · ", beadLink(item.bead), item.tier ? " · " + item.tier : "");
@@ -810,10 +1069,15 @@ function other(item) {
 }
 function renderNeeds(d) {
   const items = d.inbox;
-  const urgent = items.filter((i) => i.kind !== "follow-up" && i.kind !== "blocked");
+  if (items.length < 2) expanded = false;
+  $("expand").hidden = items.length < 2;
+  $("expand").textContent = expanded ? "Show first only" : "View all " + items.length;
+  $("expand").setAttribute("aria-expanded", String(expanded));
+  $("attention").hidden = !items.length;
+  $("asks").classList.toggle("collapsed", !expanded);
   $("needs").hidden = !items.length;
-  $("needcount").textContent = urgent.length || items.length;
-  const key = JSON.stringify([items.map((i) => [i.bead, i.kind, i.why, i.options, i.estimate_usd]), replies, own, armed]);
+  $("needcount").textContent = items.length;
+  const key = JSON.stringify([items, replies, own, armed]);
   const box = $("asks");
   if (box.dataset.key === key) return;   // unchanged: do not disturb what is being typed
   box.dataset.key = key;
@@ -831,9 +1095,11 @@ function rich(text) {
   });
   return out;
 }
+let starter = "";
+$("say").addEventListener("input", () => { starter = ""; });
 function renderChat(d) {
   const talk = $("talk");
-  const key = JSON.stringify([d.chat.messages.length, d.chat.busy]);
+  const key = JSON.stringify([d.chat.messages, d.chat.busy]);
   if (talk.dataset.key !== key) {
     talk.dataset.key = key;
     const rows = d.chat.messages.map((m) => {
@@ -854,36 +1120,79 @@ function renderChat(d) {
     if (d.chat.busy) rows.push(el("div", "msg forge wait", "thinking…"));
     if (!rows.length) {
       const hint = el("div", "hint");
-      hint.append(el("b", "", "What do you want to build?"), "Tell the helper in a sentence. It asks what it needs, writes the beads with you, and hands them to the team when you say so.");
+      hint.append(icon("plan"), el("b", "", "What do you want to build?"),
+        "Describe an idea or pick a starting point. Edit it before you send.");
+      const examples = [
+        ["Build a website", "Help me plan a website for "],
+        ["Create an app", "I want to make an app that "],
+        ["Improve a feature", "I’d like to improve the way "]
+      ];
+      for (const [title, prompt] of examples) {
+        const button = el("button", "", title);
+        button.onclick = () => {
+          const input = $("say");
+          if (!input.value.trim() || input.value === starter) {
+            starter = prompt;
+            input.value = prompt;
+          }
+          input.focus();
+        };
+        hint.append(button);
+      }
       rows.push(hint);
     }
     talk.replaceChildren(...rows);
     talk.scrollTop = talk.scrollHeight;
     $("say").placeholder = d.chat.messages.length ? "Type your own answer…" : "What do you want to build?";
   }
-  $("send").disabled = d.chat.busy;
+  $("send").disabled = d.chat.busy || sendingChat;
+  $("newchat").disabled = d.chat.busy || sendingChat || !d.chat.messages.length;
 }
+let sendingChat = false;
 async function sendChat(picked) {
   const box = $("say");
   const text = (typeof picked === "string" ? picked : box.value).trim();
-  if (!text) return;
+  if (!text || $("send").disabled) return;
+  $("chaterror").hidden = true;
   if (typeof picked !== "string") box.value = "";
+  sendingChat = true;
+  $("newchat").disabled = true;
   const out = await act("chat", {text}, $("send"));
-  if (!out.ok && typeof picked !== "string") box.value = text;
+  sendingChat = false;
+  if (!out.ok) {
+    if (!box.value) box.value = text;
+    $("chaterror").textContent = out.text || "Message failed. Try again.";
+    $("chaterror").hidden = false;
+  }
 }
 $("send").onclick = () => sendChat();
 $("say").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
 });
-$("newchat").onclick = () => act("chat-clear", {}, $("newchat"));
+$("newchat").onclick = () => $("confirmclear").showModal();
+$("cancelclear").onclick = () => $("confirmclear").close();
+$("clearchat").onclick = async () => {
+  $("confirmclear").close();
+  $("chaterror").hidden = true;
+  const out = await act("chat-clear", {}, $("newchat"));
+  if (!out.ok) {
+    $("chaterror").textContent = out.text || "Couldn’t clear chat. Try again.";
+    $("chaterror").hidden = false;
+  }
+};
 
 /* ---- drawer: one bead, or everything that happened ---- */
+function releaseUsage() {
+  if ($("drawer").contains($("fuel"))) $("usagehome").append($("fuel"));
+}
 function closeDrawer() {
+  releaseUsage();
   drawer = null;
   $("drawer").hidden = true;
   $("veil").hidden = true;
 }
 function showDrawer(title, sub, body) {
+  releaseUsage();
   $("drawertitle").textContent = title;
   $("drawersub").replaceChildren(...sub);
   $("drawerbody").replaceChildren(...body);
@@ -965,7 +1274,7 @@ function renderBead(b) {
       rows.append(row);
     });
     body.push(...section("What happened", rows));
-  } else body.push(el("div", "none", "forge has not started on this bead yet."));
+  } else body.push(el("div", "none", "Forge hasn’t started this task yet."));
   showDrawer(b.title, sub, body);
 }
 async function loadBead(id, first) {
@@ -982,7 +1291,7 @@ async function loadBead(id, first) {
     $("drawerbody").scrollTop = first ? 0 : top;
     if (first && data.state === "accept" && !data.look.length) post("seen", {bead: id});
   } catch (err) {
-    if (first) showDrawer(id, [], [el("div", "reply bad", "Could not load this bead: " + err.message)]);
+    if (first) showDrawer(id, [], [el("div", "reply bad", "Could not load this task: " + err.message)]);
   }
 }
 function openBead(id) {
@@ -1007,8 +1316,16 @@ $("drawerclose").onclick = closeDrawer;
 $("veil").onclick = closeDrawer;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawer) closeDrawer(); });
 
+function startPlanning() {
+  selectView(compact.matches ? "plan" : "home");
+  $("say").focus();
+}
+$("startplanning").onclick = startPlanning;
+
 function render() {
   if (!last) return;
+  $("getstarted").hidden = last.running || last.inbox.length || last.chat.busy ||
+    last.chat.messages.length || last.overview?.attempts || last.board.some(lane => lane.total);
   renderTop(last); renderOverview(last.overview); renderTeam(last); renderBoard(last); renderNeeds(last); renderChat(last);
   if (drawer && drawer.kind === "feed") {
     const key = JSON.stringify(last.feed.slice(0, 3));
@@ -1042,9 +1359,10 @@ async function refresh() {
 const hash = decodeURIComponent(location.hash.slice(1));
 if (hash.startsWith("bead=")) openBead(hash.slice(5));
 refresh().then(() => {
-  if (hash === "activity") $("feedbtn").onclick();
-  if (hash === "setup") showSetup();
-  if (hash === "new") newProject();
+  if (hash === "plan" && last) startPlanning();
+  if (hash === "activity" && last) $("feedbtn").onclick();
+  if (hash === "setup" && last) showSetup();
+  if (hash === "new" && last) newProject();
   if (hash === "projects") $("switch").open = true;
 });
 setInterval(refresh, 2000);

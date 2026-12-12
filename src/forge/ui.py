@@ -81,7 +81,7 @@ ROLE_WORDS = {
     "reviewer": "reviewing",
     "judge": "ruling on findings",
     "planner": "planning",
-    "classifier": "sizing the bead",
+    "classifier": "estimating task size",
     "lead": "deciding a question",
     "forge": "merging and checking",
 }
@@ -477,8 +477,8 @@ def needs_you(
             )
             row.update(answers)
             row["after"] = (
-                f"Your answer goes into the bead and {cfg.agents.coder} continues with it. "
-                "Other beads keep moving meanwhile."
+                f"{cfg.agents.coder} continues this task with your answer. "
+                "Other tasks can continue in the meantime."
             )
         elif item.kind == "follow-up" and bead is not None:
             parent, finding = review.source_of(project, bead)

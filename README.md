@@ -43,7 +43,9 @@ forge doctor                           # checks the tools, the sign-ins and bd
 
 ## Set up a project
 
-For a new project:
+Run `forge app` to [create your first project](docs/evidence/forge-welcome.png) in the browser. Choose **Local only** to keep the code on your computer or choose a GitHub repository. The default creates a private repository. In **Plan with Forge**, describe your idea and review the proposed tasks before approving them. On a narrow screen, open **Plan** to reach the chat.
+
+You can also create a project from the terminal.
 
 ```sh
 forge init ~/projects/my-thing --prefix mt --human yourname --mode local

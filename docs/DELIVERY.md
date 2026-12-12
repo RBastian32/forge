@@ -76,8 +76,13 @@ A step can also fill a form field with `{"fill":"#title","value":"Weekly report"
 
 A changed pixel, horizontal document overflow, a JavaScript exception or failed step fails the check. Image differences are written beside current captures. Comparisons cover the viewport at the end of each scenario. Dynamic content, clocks, fonts and platform changes can cause differences. Stabilize these inputs before approving a baseline. Keep `LOOK:` criteria for subjective checks.
 
-## Desktop dashboard
+## Project workspace
 
-Open `forge app` and select a project. The overview shows worker slots, ready and blocked tasks, and accepted tasks against attempts. Open **Results & lessons** to compare engine, model, effort and task type. Estimates exclude pending reviews and display missing prices as unpriced. A task approved on two different routes counts once overall and once on each route. Task details include matching lessons and the latest stored routing recommendation when available.
+Run `forge app`. If you have no projects, [set up your first project](evidence/forge-welcome.png). Otherwise, open the project menu beside the Forge logo to switch projects or create another. A private GitHub repository is selected by default. Choose **Local only** to skip GitHub.
 
-[Project overview](evidence/forge-overview.png) and [results drawer](evidence/forge-results.png) show a simulated demo project. Use the benchmark report for measured model results.
+1. **Plan with Forge** opens alongside your work on desktop. On a narrow screen, choose [Plan](evidence/forge-plan-mobile.png). Type your idea or pick a starter and edit it before sending. Review the proposed tasks and tell Forge which to create and assign. **Start** lets the team work through the queue.
+2. [Overview](evidence/forge-overview.png) shows active workers, the queue and the first item that needs input. Choose **View all** to expand the list. You can switch views while writing an answer. Refreshing the browser or changing projects discards unsent drafts.
+3. **Tasks** shows the board. Select a task to see its history, matching lessons and the last routing recommendation when available. **Team** shows active work, logs and idle workers. **Usage** shows remaining provider allowances.
+4. [Results & lessons](evidence/forge-results.png) compares engines, models, effort and task types. Pending reviews are excluded. Missing prices appear as unpriced. A task approved on two different routes counts once overall and once on each route.
+
+The screenshots use a simulated project. See the [benchmark report](evidence/phase3.md) for measured results.
