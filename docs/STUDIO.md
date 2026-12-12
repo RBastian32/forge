@@ -1,6 +1,6 @@
 # Forge Studio and desktop
 
-Open Forge and choose **Connect tools** on the project gallery. Forge looks up installed commands without running provider CLIs. The selected project determines which providers are required. Choose **Install** or **Sign in** to review the command before opening Terminal. Finish there and refresh the list. Setup offers Claude, Codex and GitHub sign-in. It never opens a Gemini login. Inside a project, use **Setup → Connect tools**. Installing from the Mac panel requires Homebrew.
+[Download the Mac app](https://github.com/RBastian32/forge/releases/latest/download/Forge-macOS-arm64.zip) or [install the CLI](../README.md#install-the-forge-command). Open Forge and choose **Connect tools** on the project gallery. Forge looks up installed commands without running provider CLIs. The selected project determines which providers are required. Choose **Install** or **Sign in** to review the command before opening Terminal. Finish there and refresh the list. Setup offers Claude, Codex and GitHub sign-in. It never opens a Gemini login. Inside a project, use **Setup → Connect tools**. Installing from the Mac panel requires Homebrew.
 
 ## Create, inspect and refine
 

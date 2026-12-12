@@ -1,8 +1,46 @@
-# forge
+# Forge
 
 Forge is a software development workspace for your desktop, browser and terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it. Independent tasks can run in parallel. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
 
-It is built for one person (or a family) who has subscriptions to Claude, and optionally Codex and Gemini, and wants a large piece of work done without sitting in front of it.
+## Get started
+
+**[Download Forge for Apple silicon Macs](https://github.com/RBastian32/forge/releases/latest/download/Forge-macOS-arm64.zip)** · [Release notes and checksums](https://github.com/RBastian32/forge/releases/latest) · [Windows preview via WSL2](docs/STUDIO.md#windows-preview)
+
+### Open the Mac app
+
+1. On an Apple silicon Mac running macOS 14 or later, unzip the download and move **Forge.app** to Applications.
+2. Open **Forge** and choose **Connect tools**. Git, uv and Beads are needed for project work. Sign in to Claude for planning. Other tools depend on the project.
+3. Describe an idea, choose **Review plan**, then **Create project**. New projects default to local storage.
+
+This early build is signed ad hoc and has not been notarized by Apple. If macOS blocks it, use the source install below. The app includes Python and the visual testing libraries. Install Chrome separately for visual checks. The app and the terminal command are separate installs.
+
+### Install the `forge` command
+
+With Git and [uv](https://docs.astral.sh/uv/) installed, run the following in Terminal.
+
+```sh
+git clone https://github.com/RBastian32/forge.git
+cd forge
+uv tool install --python 3.13 --editable '.[visual]'
+forge app
+```
+
+Already downloaded the source ZIP? Unzip it, open Terminal in the folder containing `pyproject.toml`, and run just the last two commands. Keep the folder in place because the install uses its files directly.
+
+If the shell cannot find `forge`, run `uv tool update-shell`, reopen Terminal and try `forge app` again. Leave the terminal running while you work. The default local address is [http://127.0.0.1:8765](http://127.0.0.1:8765). Press Control-C to stop the server.
+
+### Update an existing install
+
+For a Git checkout, stop Forge and run these commands in the checkout.
+
+```sh
+git switch main
+git pull --ff-only
+uv tool install --reinstall --python 3.13 --editable '.[visual]'
+forge app
+```
+
+For the Mac app, quit Forge and replace it with the latest download. This release has no online update feed. For a source ZIP, download a fresh copy and run the last two commands in its extracted folder.
 
 See the [Studio and desktop guide](docs/STUDIO.md) or explore [five generated apps and their measured results](docs/evidence/product/README.md).
 
@@ -26,24 +64,16 @@ When something stops (an agent has a question, a review cannot be settled, a ses
 |---|---|---|
 | macOS | recommended | built and tested on Mac, with an experimental [Windows launcher via WSL2](docs/STUDIO.md#windows-preview) |
 | `git` | yes | branches and merges |
-| [`uv`](https://docs.astral.sh/uv/) | yes | installs forge; Python 3.13 comes with it |
+| [`uv`](https://docs.astral.sh/uv/) | yes | installs the CLI and manages Python 3.13 |
 | [`bd`](https://github.com/gastownhall/beads) (beads) | yes | stores the beads |
 | `claude` (Claude Code), signed in | yes | the agents |
 | `codex`, `agy` (Gemini), signed in | depends on routes | a second and third provider, so reviews come from another model and usage is spread |
-| `gh`, signed in | optional | creating a private GitHub repository, pull requests |
+| `gh`, signed in | for GitHub projects | creating a private GitHub repository, pull requests |
 | Herdr (`herdr-app`) | optional | a ready-made window layout |
 
 The app and setup checks use cached Gemini usage. A missing or expired reading appears as unknown. To let the router run `agy -p /usage`, set `agy_usage_probe = true` under `[rate_limits]` in `forge.toml`. That command can open a browser sign-in. Actual Gemini coding and review sessions still use `agy` when assigned.
 
-## Install
-
-```sh
-git clone <this repository> ~/forge
-uv tool install --editable ~/forge     # puts the `forge` command on your PATH
-forge doctor                           # checks the tools, the sign-ins and bd
-```
-
-`forge doctor` lists anything that is missing and how to fix it.
+Run `forge doctor` to see which tools are missing and how to set them up.
 
 ## Set up a project
 
