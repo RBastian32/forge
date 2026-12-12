@@ -41,6 +41,7 @@ from forge import (
     forecast,
     inbox,
     lessons,
+    preview,
     questions,
     registry,
     review,
@@ -940,7 +941,11 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Result:
 
 
 def page() -> str:
-    return resources.files("forge.data").joinpath("ui.html").read_text()
+    assets = resources.files("forge.data")
+    html = assets.joinpath("ui.html").read_text()
+    for name in ("preview.js", "preview.css"):
+        html = html.replace(f"/* {name} */", assets.joinpath(name).read_text())
+    return html
 
 
 # ---- the app: several projects, kept running, restarted after an update ----------------
@@ -1011,6 +1016,7 @@ class Hub:
         self.setup: dict[str, dict[str, Any]] = {}
         self.stamp = code_stamp()
         self.port = 0
+        self.previews = preview.Previews()
         self.stop = threading.Event()
         if first is not None:
             registry.add(first.cfg.primary, first.cfg.project.name)
@@ -1207,6 +1213,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result = self.hub.restart()
             elif project is None:
                 result = Result.fail("There is no project yet. Create one first.", 2)
+            elif action == "preview":
+                key = body.get("project", "")
+                if key and not any(
+                    row["key"] == key and row["path"] == str(project.cfg.primary)
+                    for row in self.hub.projects()
+                ):
+                    result = Result.fail("Unknown preview project.", 2)
+                else:
+                    result = self.hub.previews.status(project.cfg, body.get("source", "main"))
             else:
                 result = act(project, action, body)
         except Exception as exc:  # noqa: BLE001 - said on the page, never a dead server
@@ -1234,8 +1249,15 @@ def make_server(
     handler = type(
         "AppHandler", (Handler,), {"hub": hub, "token": token or secrets.token_urlsafe(24)}
     )
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
-    hub.port = server.server_address[1]
+
+    class AppServer(http.server.ThreadingHTTPServer):
+        def server_close(self) -> None:
+            hub.stop.set()
+            hub.previews.close()
+            super().server_close()
+
+    server = AppServer(("127.0.0.1", port), handler)
+    hub.port = hub.previews.app_port = server.server_port
     return server
 
 

@@ -81,6 +81,8 @@ The lead decides from what is written. Put the plan, the reference facts and the
 
 [The delivery guide](docs/DELIVERY.md) covers parallel groups, browser interactions, screenshot checks and the desktop dashboard. Run `forge app` to see [worker activity](docs/evidence/forge-overview.png) and compare [results by task type](docs/evidence/forge-results.png).
 
+Choose **Preview** in `forge app` to [try a local web build alongside chat](docs/DELIVERY.md#live-web-preview). Switch between the main project and a worker’s copy, test three screen sizes and see changes after a rebuild.
+
 ## Give it work
 
 **From an idea.** In Claude Code, describe what you want ("I want a page that shows steps and distance"). The forge-spec skill asks you at most five questions, writes a one-page spec to `docs/spec/`, writes the tasks to a file, and creates and checks them:

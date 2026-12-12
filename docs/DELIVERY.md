@@ -48,6 +48,28 @@ The first two tasks can run together. The formatter waits for the CSV fix becaus
 
 If approval of an epic stops after creating some children, retry `forge plan approve <epic>` with the same plan. If the plan has changed or Forge cannot verify the original after an upgrade, use `forge plan reject <epic> "<why>"` to close those partial children and request a fresh plan.
 
+## Live web preview
+
+Run `forge app` and open **Preview**. Choose **Main project** to see the primary checkout or **Worker 1**, **Worker 2** and so on to inspect an individual coder’s worktree. A worker’s files can change as the worker takes another task. Check the source before sharing feedback in chat.
+
+[Desktop workspace](evidence/forge-preview.png) · [Phone workspace](evidence/forge-preview-mobile.png)
+
+Forge looks for a UTF-8 `index.html` in the first matching folder under the selected checkout, in this order.
+
+1. `dist/`
+2. `build/`
+3. `out/`
+4. `site/`
+5. `public/`
+
+Use a folder containing only the files intended for the browser. Keep secrets, private JSON and source files outside it. The preview reads the build on disk. For a compiled site, run its usual build or watch command in the selected checkout. Forge does not run project scripts or start a backend when you open Preview. If there’s no build, **Plan a web build** opens chat with an editable request when the composer is empty. Nothing is sent until you choose **Send**.
+
+- The page opens when a build appears. Forge checks the entry page and up to 2,047 other requested paths roughly every two seconds. Changes reload the entry page and reset in-page state. **Reload preview** forces a refresh.
+- **Desktop**, **Tablet** and **Mobile** set the viewport to 1440 × 900, 768 × 1024 and 390 × 844. The workspace scales it to fit. Changing sizes keeps the current page and its state. Use **Expand preview** for more room and **Escape** to return.
+- Switching views unloads the page and stops polling. Unsent chat text stays in the workspace. The preview address expires after a minute without polling. Closing Forge stops the listener.
+- Use a browser that resolves `*.localhost` to loopback. Tested in Chrome. Each build is served on a separate local origin in a sandboxed frame. Scripts can run and fetch local assets. External API calls, hosted fonts, persisted browser storage, sign-in and form submissions may be blocked. Use trusted builds. This preview does not emulate device hardware or replace testing the deployed application.
+- The server reads supported web assets up to 32 MiB each. Hidden paths, links and files outside the build are excluded. Use actual HTML pages or hash routes for navigation.
+
 ## Browser checks for static websites
 
 Install Chrome and the optional dependencies from the Forge checkout with `uv tool install --editable '.[visual]'`. In your project, build a static site under `dist/` and place `visual.json` beside that directory. Serve only assets intended for the browser in this directory.
