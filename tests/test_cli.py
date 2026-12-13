@@ -225,3 +225,9 @@ def test_project_pointing_at_a_worktree_means_the_one_project(bd_project, bead, 
     inside = forge("status", "--json", cwd=worktree)
     assert json.loads(inside.stdout) == json.loads(proc.stdout)
     assert [row["id"] for row in json.loads(proc.stdout)["beads"]] == [bead.id]
+
+
+def test_config_reports_dynamic_capacity(bd_project, repo) -> None:
+    path = repo / "forge.toml"
+    path.write_text(path.read_text().replace("[slots]", "[slots]\ndynamic = true"))
+    assert "dynamic, up to 8 coder slots and 4 review slots" in forge("config", cwd=repo).stdout

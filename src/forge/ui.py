@@ -187,7 +187,10 @@ def overview(
             for b in beads
         ),
         blocked=sum(b.get("waiting_on") == "blockers" for b in beads),
-        slots=len(cfg.coder_worktrees()),
+        slots=cfg.slots.coder_limit,
+        review_slots=cfg.slots.reviewer_limit,
+        review_busy=sum(s.get("role") in ("reviewer", "judge") for s in live),
+        dynamic=cfg.slots.dynamic,
         busy=sum(str(s.get("slot", "")).startswith("coder-") for s in live),
         lessons=_lesson_rows(cfg),
         adaptive=cfg.schedule.adaptive
@@ -277,6 +280,8 @@ def _job(session: dict[str, Any], events: list[dict[str, Any]]) -> dict[str, Any
         "title": session.get("title", ""),
         "doing": ROLE_WORDS.get(role, role),
         "slot": session.get("slot", ""),
+        "pair": session.get("pair", ""),
+        "review_type": session.get("review_type", ""),
         "model": session.get("label", ""),
         "effort": session.get("effort", ""),
         "started": session.get("started", ""),
@@ -294,10 +299,26 @@ def agents(
     reviewer and the judge (and the planner once it has worked). Each says what
     it is doing now, or what it did last and how much it has done."""
     cfg = project.cfg
-    slots = [f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees()))]
+    active = {s.get("slot") for s in live}
+    slots = [
+        f"coder-{i}"
+        for i in range(1, cfg.slots.coder_limit + 1)
+        if i <= cfg.slots.coder or f"coder-{i}" in active
+    ]
     roster: list[tuple[str, str]] = [("tester", "")]
     roster += [("coder", slot) for slot in slots]
-    roster += [("reviewer", ""), ("judge", "")]
+    # A fixed single-reviewer project keeps its original combined panel.
+    reviews = (
+        [
+            name
+            for i, name in enumerate(cfg.reviewer_slots(expanded=True), 1)
+            if i <= cfg.slots.reviewer or name in active
+        ]
+        if cfg.slots.reviewer_limit > 1
+        else [""]
+    )
+    roster += [("reviewer", slot) for slot in reviews]
+    roster.append(("judge", ""))
     planned = any(s.get("role") == "planner" for s in [*sessions, *live])
     if planned:
         roster.insert(0, ("planner", ""))
@@ -563,6 +584,16 @@ def bead_detail(project: Project, bead_id: str) -> Result:
             "id": bead.id,
             "title": bead.title,
             "state": state,
+            "pair": {
+                "task": bead.id,
+                "coder": cfg.agents.coder,
+                "reviewer": cfg.agents.reviewer,
+                "integration": list(
+                    project.store.bead_state(bead.id).get("integration_inputs") or {}
+                ),
+            }
+            if cfg.slots.dynamic and not bead.is_epic
+            else None,
             "state_words": "dropped"
             if LABEL_DROPPED in bead.labels
             else STATE_WORDS.get(state, state),

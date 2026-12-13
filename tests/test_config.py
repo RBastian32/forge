@@ -261,3 +261,38 @@ def test_inside_a_worktree_the_project_is_still_the_primary_checkout(
     plain.mkdir(parents=True)
     (repo.parent / "plain" / "forge.toml").write_text((repo / "forge.toml").read_text())
     assert config_mod.find(plain) == (repo.parent / "plain" / "forge.toml").resolve()
+
+
+def test_reviewer_slots_are_opt_in_and_isolated(tmp_path: Path) -> None:
+    cfg = load(MIN, tmp_path)
+    assert cfg.slots.reviewer == 1
+    assert cfg.reviewer_worktrees() == [cfg.reviewer_worktree()]
+    cfg = load({**MIN, "slots": {"reviewer": 2}, "worktrees": {"reviewer": "../alice"}}, tmp_path)
+    assert cfg.reviewer_worktrees() == [tmp_path / "alice", tmp_path / "alice-2"]
+    for n in [0, 17]:
+        assert "slots.reviewer: must be at least 1" in " ".join(
+            errors({**MIN, "slots": {"reviewer": n}}, tmp_path)
+        )
+    collision = {"reviewer": "../alice", "merge": "../alice-2"}
+    assert "every worktree needs its own directory" in " ".join(
+        errors({**MIN, "slots": {"reviewer": 2}, "worktrees": collision}, tmp_path)
+    )
+
+
+@pytest.mark.parametrize("target", ["demo", "demo-forge/review", "demo-forge/merge"])
+def test_review_checkout_must_not_alias_another_checkout(tmp_path: Path, target: str) -> None:
+    root = tmp_path / "demo-forge"
+    root.mkdir()
+    dest = tmp_path / target
+    dest.mkdir()
+    (root / "review-2").symlink_to(dest, target_is_directory=True)
+    found = errors({**MIN, "slots": {"reviewer": 2}}, tmp_path)
+    assert any("worktrees:" in e for e in found)
+
+
+def test_reviewer_pool_rejects_a_filesystem_root(tmp_path: Path) -> None:
+    for n in (1, 2):
+        found = errors(
+            {**MIN, "slots": {"reviewer": n}, "worktrees": {"reviewer": tmp_path.anchor}}, tmp_path
+        )
+        assert "worktrees.reviewer" in " ".join(found)

@@ -240,3 +240,29 @@ def hunks_near(cwd: Path, base: str, ref: str, path: str, line: int, *, context:
     near = [h for h in hunks if line and h[0] - context <= line <= h[1] + context]
     chosen = near or hunks
     return "\n".join(header + [row for h in chosen for row in h[2]])
+
+
+def _worker_marker(path: Path) -> Path:
+    # A linked checkout's private Git directory survives branch changes and
+    # git clean, but disappears with git worktree remove.
+    return Path(out(path, "rev-parse", "--absolute-git-dir")) / "forge-worker"
+
+
+def mark_worker(path: Path) -> None:
+    _worker_marker(path).write_text(str(path.resolve()))
+
+
+def owns_worker(primary: Path, path: Path) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    try:
+        marker = _worker_marker(path)
+        return (
+            not marker.is_symlink()
+            and marker.read_text() == str(path.resolve())
+            and toplevel(path) == path.resolve()
+            and common_dir(path) == common_dir(primary)
+            and not is_primary(path)
+        )
+    except (GitError, OSError, UnicodeError):
+        return False

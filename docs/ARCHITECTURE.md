@@ -93,9 +93,15 @@ This document describes the modules, the bead state machine and the data flow. T
     logs/<session>.jsonl     the raw event stream of each session, with a header line
 <primary>-forge/             worktrees (configurable; migrate reuses existing ones)
   coder-1/ coder-2/ ...      the coder slots
-  review/                    the reviewer worktree (detached)
+  review/ review-2/ ...      detached worktrees for reviews and rulings
   merge/                     the trial-merge worktree (detached)
 ```
+
+Each project sets `slots.coder` (default 2) and `slots.reviewer` (default 1). A review or ruling takes one free review slot. The first keeps the name `review` and path `worktrees.reviewer`. Additional checkout paths append `-2`, `-3` and so on to that path. The merge queue still owns a single checkout.
+
+With `slots.dynamic`, the dispatcher expands the two pools up to `slots.max_coders` and `slots.max_reviewers` (defaults 8 and 4). Setup creates only the initial checkouts. Git metadata records ownership of the extra ones on first use. Branch switches and merge cleanup share a short lock. Trial gates run outside it.
+
+A pair is keyed by task ID. The dispatcher prefers the last slot for that role and falls back to any free one. The briefs load role-specific summaries from the task directory, without resuming a provider session from a reused checkout. New writers wait for claimed tasks with overlapping declared paths. Standalone tasks record merged blocking dependencies reachable from the base as `integration_inputs`. Their reviews use the integration route with those commits in the brief. Planned epics retain their aggregate review.
 
 ## Bead states
 

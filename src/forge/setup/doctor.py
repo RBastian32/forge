@@ -181,7 +181,10 @@ def _git_checks(cfg: Config) -> list[Check]:
     known = {w.path: w for w in gitops.worktrees(cfg.primary)}
     expected = {
         **{f"coder worktree {i + 1}": p for i, p in enumerate(cfg.coder_worktrees())},
-        "reviewer worktree": cfg.reviewer_worktree(),
+        **{
+            ("reviewer worktree" if i == 1 else f"reviewer worktree {i}"): path
+            for i, path in enumerate(cfg.reviewer_worktrees(), 1)
+        },
         "merge worktree": cfg.merge_worktree(),
     }
     for name, path in expected.items():

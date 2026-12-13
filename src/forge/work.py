@@ -99,3 +99,20 @@ def describe(waves: list[list[str]]) -> str:
     return "Parallel groups (subject to available workers)\n" + "\n".join(
         f"  {i}. {', '.join(keys)}" for i, keys in enumerate(waves, 1)
     )
+
+
+def declared_paths(bead: Bead) -> tuple[PurePosixPath, ...]:
+    """Compare independent tasks using the same path rules as the plan builder."""
+    try:
+        writes = details({"writes": json.loads(bead.metadata.get(FILES_KEY, "[]"))})["writes"]
+    except (ValueError, TypeError):
+        return ()
+    return tuple(PurePosixPath(unicodedata.normalize("NFC", p).casefold()) for p in writes)
+
+
+def overlaps(wanted: tuple[PurePosixPath, ...], other: Bead) -> bool:
+    return any(
+        p.is_relative_to(path) or path.is_relative_to(p)
+        for path in declared_paths(other)
+        for p in wanted
+    )

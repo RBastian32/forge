@@ -106,6 +106,7 @@ class PullRequest:
     url: str
     state: str = "OPEN"  # OPEN, MERGED or CLOSED
     mergeable: str = ""  # MERGEABLE, CONFLICTING or UNKNOWN
+    merged_sha: str = ""
 
 
 class Remote:
@@ -155,7 +156,7 @@ class Remote:
             proc = self._run(
                 role,
                 "pr-view",
-                ["gh", "pr", "view", branch, "--json", "number,url,state,mergeable"],
+                ["gh", "pr", "view", branch, "--json", "number,url,state,mergeable,mergeCommit"],
             )
         except RemoteError:
             return None
@@ -199,7 +200,14 @@ class Remote:
             proc = self._run(
                 "forge",
                 "pr-view",
-                ["gh", "pr", "view", str(number), "--json", "number,url,state,mergeable"],
+                [
+                    "gh",
+                    "pr",
+                    "view",
+                    str(number),
+                    "--json",
+                    "number,url,state,mergeable,mergeCommit",
+                ],
             )
         except RemoteError:
             return None
@@ -227,7 +235,10 @@ def _json(text: str) -> Any:
 def _pr(data: Any) -> PullRequest | None:
     if not isinstance(data, dict) or not data.get("number"):
         return None
+    merge = data.get("mergeCommit")
+    sha = str(merge.get("oid")) if isinstance(merge, dict) else ""
     return PullRequest(
+        merged_sha=sha if re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha) else "",
         number=int(data["number"]),
         url=str(data.get("url") or ""),
         state=str(data.get("state") or "OPEN").upper(),

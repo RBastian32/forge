@@ -1562,3 +1562,53 @@ def test_changes_under_dot_forge_and_dot_beads_do_not_make_the_primary_busy(
     h.run(merge=True)
     assert h.show(bead.id).loop == "accept", h.log()
     assert "merge    waiting" not in h.log()
+
+
+def test_three_coders_two_reviews_then_serial_merges(repo: Path, engines: FakeEngines) -> None:
+    h = harness_with(repo, engines, "", replace=("coder = 2", "coder = 3\nreviewer = 2"))
+    beads = [h.bead(f"Create file {i}") for i in range(3)]
+    engines.plan(
+        *[
+            {"match": {"role": "coder", "bead": b.id}, "steps": code(f"{b.id}.txt", b.title)}
+            for b in beads
+        ],
+        {"match": {"role": "reviewer"}, "steps": [{"sleep": 0.5}, *review_with()]},
+    )
+    h.run(max_sessions=3)
+    assert {r["slot"] for r in h.sessions()} == {"coder-1", "coder-2", "coder-3"}
+    rows = h.dispatcher().preview()
+    assert [r["slot"] for r in rows] == ["review", "review-2", ""]
+    assert rows[-1]["wait"] == "waits for a free slot"
+    h.run(merge=True)
+    sessions = [s for s in h.sessions() if s["role"] == "reviewer"]
+    assert len(sessions) == 3
+    assert {s["slot"] for s in sessions} == {"review", "review-2"}
+    events = [
+        e["type"]
+        for e in h.project.store.events()
+        if e.get("role") == "reviewer" and e["type"] in ("session_started", "session_ended")
+    ]
+    assert events[:3] == ["session_started", "session_started", "session_ended"]
+    assert {Path(c["cwd"]) for c in engines.calls() if c["role"] == "reviewer"} == set(
+        h.project.cfg.reviewer_worktrees()
+    )
+    merges = [line.split()[2:] for line in h.lines if line.split()[1:2] == ["merge"]]
+    assert [parts[1] for parts in merges] == ["trial", "merged:"] * 3
+    assert all(start[0] == end[0] for start, end in zip(merges[::2], merges[1::2], strict=True))
+    for b in beads:
+        assert (repo / f"{b.id}.txt").read_text() == b.title
+
+
+def test_judges_and_reviewers_share_capacity(repo: Path, engines: FakeEngines) -> None:
+    from forge.dispatcher import Job
+
+    h = harness_with(repo, engines, "", replace=("coder = 2", "coder = 2\nreviewer = 2"))
+    d = h.dispatcher()
+    judge = Job("judge", "judge", h.bead(), "standard")
+    review = Job("review", "reviewer", h.bead(), "standard")
+    d.running["review"] = judge
+    assert d.free_slot(review) == "review-2"
+    d.running["review-2"] = review
+    assert d.free_slot(judge) is None
+    del d.running["review"]
+    assert d.free_slot(judge) == "review"

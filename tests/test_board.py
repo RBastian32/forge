@@ -420,3 +420,41 @@ def test_the_judge_has_a_seat_with_its_rulings(repo: Path, engines: FakeEngines)
     assert len(short) <= 12
     assert " Rulings in this run" in short and " What it did then" not in short
     assert "blocks: The greeting is lost" in " ".join("\n".join(short).split())
+
+
+def test_second_alice_has_her_own_seat_panel_and_pane(repo: Path, engines: FakeEngines) -> None:
+    from forge import ui
+    from forge.setup import layout
+
+    h = harness_with(repo, engines, "", replace=("coder = 2", "coder = 3\nreviewer = 2"))
+    cfg = h.project.cfg
+    live = [
+        {"slot": "review", "role": "reviewer", "bead": h.bead("One").id},
+        {"slot": "review-2", "role": "reviewer", "bead": h.bead("Two").id},
+    ]
+    assert "review-2" in board.seats(cfg)
+    assert "agent-review-2" in layout.all_kinds(cfg)
+    assert layout.pane_argv(cfg, "agent-review-2")[:3] == ["forge", "agent", "review-2"]
+    panels = [p for p in ui.agents(h.project, live, [], []) if p["role"] == "reviewer"]
+    assert [p["slot"] for p in panels] == ["review", "review-2"]
+    for panel, job in zip(panels, live, strict=True):
+        assert [j["bead"] for j in panel["jobs"]] == [job["bead"]]
+        h.project.store.event("session_ended", **job, session=job["slot"], outcome="ok")
+    second = board.gather_seat(h.project, "review-2")
+    assert second["who"] == "Alice" and second["bead"] == live[1]["bead"]
+    assert "REVIEW 2" in " ".join(board.render_seat(second, 78, 24))
+
+
+def test_ruling_follows_the_review_even_when_the_judge_uses_another_slot(
+    repo: Path, engines: FakeEngines
+) -> None:
+    h = harness_with(repo, engines, "", replace=("coder = 2", "coder = 2\nreviewer = 2"))
+    b = h.bead()
+    event = h.project.store.event
+    event("session_ended", role="reviewer", slot="review-2", session="s1", bead=b.id)
+    event("session_ended", role="judge", slot="review", session="s2", bead=b.id)
+    assert not board.gather_seat(h.project, "review")["bead"]
+    second = board.gather_seat(h.project, "review-2")
+    assert second["bead"] == b.id and second["ruled"]["who"] == "Judge"
+    event("session_ended", role="reviewer", slot="review", session="s3", bead=b.id)
+    assert "ruled" not in board.gather_seat(h.project, "review")

@@ -218,7 +218,11 @@ def tabs_of(cfg: Config) -> list[tuple[str, list[tuple[str, str, str]]]]:
     coders = [f"agent-coder-{i + 1}" for i in range(max(1, len(cfg.coder_worktrees())))]
     agents: list[tuple[str, str, str]] = [(coders[0], "", "")]
     agents += [(kind, before, "right") for before, kind in zip(coders, coders[1:], strict=False)]
-    agents.append(("agent-review", coders[0], "down"))
+    for index, slot in enumerate(cfg.reviewer_slots()):
+        if index < max(1, len(coders) - 1):
+            agents.append((f"agent-{slot}", coders[index], "down"))
+        else:
+            agents.append((f"agent-{slot}", agents[-1][0], "right"))
     if len(coders) > 1:
         agents.append(("agent-tester", coders[-1], "down"))
     else:

@@ -193,6 +193,18 @@ class Ship:
 @dataclass(frozen=True)
 class Slots:
     coder: int = 2
+    reviewer: int = 1
+    dynamic: bool = False
+    max_coders: int = 8
+    max_reviewers: int = 4
+
+    @property
+    def coder_limit(self) -> int:
+        return self.max_coders if self.dynamic else self.coder
+
+    @property
+    def reviewer_limit(self) -> int:
+        return self.max_reviewers if self.dynamic else self.reviewer
 
 
 @dataclass(frozen=True)
@@ -581,15 +593,33 @@ class Config:
             return _resolve(self.worktrees.dir, self.primary)
         return self.primary.parent / f"{self.primary.name}-forge"
 
-    def coder_worktrees(self) -> list[Path]:
-        if self.worktrees.coder:
-            return [_resolve(p, self.primary) for p in self.worktrees.coder]
-        return [self.worktree_root / f"coder-{i + 1}" for i in range(self.slots.coder)]
+    def coder_worktrees(self, *, expanded: bool = False) -> list[Path]:
+        count = self.slots.coder_limit if expanded else self.slots.coder
+        paths = [_resolve(p, self.primary) for p in self.worktrees.coder]
+        paths.extend(self.worktree_root / f"coder-{i}" for i in range(len(paths) + 1, count + 1))
+        return paths
 
     def reviewer_worktree(self) -> Path:
         if self.worktrees.reviewer:
             return _resolve(self.worktrees.reviewer, self.primary)
         return self.worktree_root / "review"
+
+    def reviewer_slots(self, *, expanded: bool = False) -> list[str]:
+        count = self.slots.reviewer_limit if expanded else self.slots.reviewer
+        return ["review", *(f"review-{i}" for i in range(2, count + 1))]
+
+    def reviewer_worktrees(self, *, expanded: bool = False) -> list[Path]:
+        """Keep the original detached checkout and put extra slots beside it."""
+        first = self.reviewer_worktree()
+        count = self.slots.reviewer_limit if expanded else self.slots.reviewer
+        return [first, *(first.with_name(f"{first.name}-{i}") for i in range(2, count + 1))]
+
+    def all_worktrees(self, *, expanded: bool = False) -> list[Path]:
+        return [
+            *self.coder_worktrees(expanded=expanded),
+            *self.reviewer_worktrees(expanded=expanded),
+            self.merge_worktree(),
+        ]
 
     def merge_worktree(self) -> Path:
         if self.worktrees.merge:
@@ -764,6 +794,12 @@ def _check(cfg: Config, errors: list[str]) -> None:
         errors.append("project.base: required (the branch work starts from and merges into)")
     if not 1 <= cfg.slots.coder <= 16:
         errors.append("slots.coder: must be at least 1 and at most 16")
+    if not 1 <= cfg.slots.reviewer <= 16:
+        errors.append("slots.reviewer: must be at least 1 and at most 16")
+    for key, minimum in (("max_coders", cfg.slots.coder), ("max_reviewers", cfg.slots.reviewer)):
+        low = minimum if cfg.slots.dynamic else 1
+        if not low <= getattr(cfg.slots, key) <= 16:
+            errors.append(f"slots.{key}: must be at least {low} and at most 16")
     if cfg.session.max_failures < 1:
         errors.append("session.max_failures: must be at least 1")
     if cfg.local.max_context_tokens < 1024:
@@ -774,10 +810,15 @@ def _check(cfg: Config, errors: list[str]) -> None:
         )
     if not cfg.telegram.api_url.startswith(("http://", "https://")):
         errors.append("telegram.api_url: must start with http:// or https://")
-    trees = [*cfg.coder_worktrees(), cfg.reviewer_worktree(), cfg.merge_worktree()]
+    # Match Git's resolved worktree identity before any detached checkout or clean.
+    trees: list[Path] = []
+    if not cfg.reviewer_worktree().name:
+        errors.append("worktrees.reviewer: a filesystem root cannot be a checkout")
+    elif max(cfg.slots.coder_limit, cfg.slots.reviewer_limit) <= 16:
+        trees = [path.resolve() for path in cfg.all_worktrees(expanded=True)]
     if len(set(trees)) != len(trees):
         errors.append("worktrees: every worktree needs its own directory")
-    if any(tree == cfg.primary.resolve() or tree == cfg.primary for tree in trees):
+    if cfg.primary.resolve() in trees:
         errors.append("worktrees: a worktree cannot be the primary checkout itself")
     if cfg.worktrees.coder and len(cfg.worktrees.coder) != cfg.slots.coder:
         errors.append(
@@ -1001,6 +1042,10 @@ mode = "{mode}"
 {account}
 [slots]
 coder = {slots}
+# reviewer = 1  # Detached checkouts shared by review and judge jobs.
+# dynamic = true  # Start extra workers only when independent tasks are ready.
+# max_coders = 8
+# max_reviewers = 4
 
 # Routing by difficulty. Uncomment to change a default.
 # [routing.trivial.coder]

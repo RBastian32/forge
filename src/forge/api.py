@@ -8,6 +8,7 @@ prints it as text or JSON, and an app would read the same fields.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,21 @@ class Project:
     cfg: Config
     tracker: Tracker
     store: Store
+    # Only branch switches and retirements need exclusion, never the model or gate.
+    checkout_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+
+    def manages_coder(self, path: Path) -> bool:
+        from forge import gitops
+
+        cfg = self.cfg
+        return any(
+            not p.is_symlink()
+            and p.resolve() == path
+            and (p in cfg.coder_worktrees() or gitops.owns_worker(cfg.primary, p))
+            for p in cfg.coder_worktrees(expanded=True)
+        )
 
     @classmethod
     def open(cls, start: Path | None = None, *, actor: str | None = None) -> Project:

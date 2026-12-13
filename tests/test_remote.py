@@ -244,6 +244,12 @@ def test_forge_notices_the_merge_closes_the_bead_and_updates_main(pr: Harness, h
     assert (got.loop, got.status) == ("done", "closed")
     assert "Pull request merged. https://github.com/octo/demo/pull/1" in got.notes
     assert (cfg.primary / "hello.txt").read_text() == "hello\n"  # main was fast-forwarded
+    assert pr.project.store.bead_state(bead.id)["merged_sha"] == git(origin, "rev-parse", "main")
+
+
+def test_remote_preserves_squash_merge_commit() -> None:
+    pr = remote._pr({"number": 1, "state": "MERGED", "mergeCommit": {"oid": "f" * 40}})
+    assert pr and pr.merged_sha == "f" * 40
 
 
 def test_a_conflicting_pull_request_goes_back_for_a_rebase_and_is_force_pushed_with_lease(

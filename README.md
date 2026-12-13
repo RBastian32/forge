@@ -184,7 +184,7 @@ To see what it is doing, in other terminals, or all at once with `forge layout` 
 `forge layout` builds one Herdr space for the project with three tabs:
 
 - **status**: the board on the left; on the right the lead's decisions, with the lead's own seat and the judge's under them (both are idle most of the time). The judge's pane lists its rulings in the run.
-- **agents**: one pane per working seat: the coders side by side, the reviewer and the tester under them. The tester writes a task's tests at a coder's desk before the coder starts; its pane follows it there and lists the tests written in this run, and the coder's pane says when it is waiting for them.
+- **agents**: one pane per working seat: the coders side by side, the reviewers and the tester under them. The tester writes a task's tests at a coder's desk before the coder starts; its pane follows it there and lists the tests written in this run, and the coder's pane says when it is waiting for them.
 - **run**: `forge run` itself. If `forge run` is already going somewhere else, this tab is left out.
 
 `forge layout --dry-run` prints the steps without running them. After forge is updated the open panes still run the old code: `forge layout --rebuild` closes the status and agents tabs and makes them again (it never touches `forge run` or a tab that holds a pane of yours). `forge layout --restart` restarts a pane whose program has ended.
@@ -192,6 +192,36 @@ To see what it is doing, in other terminals, or all at once with `forge layout` 
 forge tells you when it needs you and when it is finished: a macOS notification, and Telegram if you set it up (`forge telegram check` tests the connection). Set `[notices] desktop = false` to turn the macOS notification off.
 
 To stop: `forge pause` starts nothing new, `forge stop` ends the run after the sessions that are running, `forge stop --force` ends it now. Nothing is lost; `forge run` picks up where it stopped.
+
+### Run more workers
+
+Forge defaults to two coder slots and one review slot. To try three coders and two reviewers in one project, edit the existing section in its `forge.toml`.
+
+```toml
+[slots]
+coder = 3
+reviewer = 2
+```
+
+Each setting accepts 1–16. Run `forge update` with the dispatcher stopped to create the extra checkouts. Use `forge run --dry-run` to see which tasks can start together. After starting a run, `forge agent review-2 --watch` follows the second reviewer.
+
+Reviews and judge decisions share these review slots. They work on separate tasks in separate checkouts. Local merges still run one at a time. More workers share your existing provider quotas and can use them faster.
+
+### Give each task a Ralph and an Alice
+
+With the dispatcher stopped, add these lines under the same `[slots]` heading to let Forge start extra workers as tasks become ready.
+
+```toml
+dynamic = true
+max_coders = 8
+max_reviewers = 4
+```
+
+The limits count all workers of each kind, including the checkouts prepared by `forge update`. Set each limit between the corresponding initial count and 16. Dynamic mode is off by default. The Activity view shows current usage and capacity. Use `forge run --dry-run` to inspect the queue before starting.
+
+Each task keeps its own pair of roles. Ralph gets his previous handoff on a retry. Alice gets her previous review and checks the actual change independently. Both see the task, project instructions and relevant evidence. Forge rebuilds their briefs from saved records, so a free worker can continue a task after a restart. Sessions end between stages. The checkouts stay on disk for reuse.
+
+Independent tasks can run together. Dependencies, shared branches and overlapping declared write paths can keep tasks queued. Declare the files or folders each task will change. Forge cannot predict every conflict in undeclared files. When a task depends on earlier work merged into its base, Alice also checks how the pieces fit together. Local merges and their checks remain serialized.
 
 ## The lead: let it decide, or decide yourself
 

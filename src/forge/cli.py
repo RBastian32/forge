@@ -253,10 +253,15 @@ def cmd_config(args: argparse.Namespace) -> Result:
             "REVIEWER_WORKTREE": str(cfg.reviewer_worktree()),
         }
         return Result(True, "\n".join(f"{k}={v}" for k, v in pairs.items()), data={"export": pairs})
+    capacity = f"{cfg.slots.coder_limit} coder slots"
+    if cfg.slots.dynamic or cfg.slots.reviewer > 1:
+        capacity += f" and {cfg.slots.reviewer_limit} review slots"
+    if cfg.slots.dynamic:
+        capacity = f"dynamic, up to {capacity}"
     return Result(
         True,
         f"{cfg.primary / config_mod.CONFIG_NAME}: ok ({cfg.project.name}, ship mode "
-        f"{cfg.ship.mode}, {cfg.slots.coder} coder slots)",
+        f"{cfg.ship.mode}, {capacity})",
         data={"path": str(cfg.primary / config_mod.CONFIG_NAME)},
     )
 

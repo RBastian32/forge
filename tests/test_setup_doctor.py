@@ -319,3 +319,20 @@ def test_the_cli_prints_json_and_exits_one_on_a_failure(
     (fake_bin / "claude").unlink()
     assert cli.emit(args.handler(args), True) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_more_reviewers_are_provisioned_and_checked(healthy: Config) -> None:
+    from forge.setup.update import create_worktrees, drift
+
+    path = healthy.primary / "forge.toml"
+    path.write_text(path.read_text().replace("[slots]", "[slots]\nreviewer = 2"))
+    cfg = config_mod.load(path)
+    extra = cfg.worktree_root / "review-2"
+    assert f"missing worktree {extra}" in drift(cfg)
+    assert not by_name(doctor(cfg))["reviewer worktree 2"]["ok"]
+    assert create_worktrees(cfg) == [(extra, "")]
+    from forge import gitops
+
+    assert gitops.owns_worker(cfg.primary, extra)
+    assert by_name(doctor(cfg))["reviewer worktree 2"]["ok"]
+    assert f"missing worktree {extra}" not in drift(cfg)

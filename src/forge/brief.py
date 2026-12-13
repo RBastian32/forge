@@ -86,6 +86,8 @@ def _header(project: Project, bead: Bead, ctx: Context) -> list[str]:
         f"- Your role: {ctx.role} ({cfg.agent_name(ctx.role)})",
         f"- State: {state}, review round {bead.round}, tier {ctx.tier}",
     ]
+    if cfg.slots.dynamic and ctx.role in ("coder", "reviewer"):
+        lines.append(f"- Task assignment: `{bead.id}/{ctx.role}` (continues across sessions)")
     if ctx.worktree is not None:
         lines.append(f"- Worktree (your current directory): `{ctx.worktree}`")
     if ctx.branch:
@@ -188,6 +190,19 @@ def coder_brief(project: Project, bead: Bead, ctx: Context) -> str:
             str(tail)[-1500:],
             "```",
         ]
+    if cfg.slots.dynamic:
+        # Reuse the task's artifacts instead of replaying another session's
+        # transcript or resuming an engine at a checkout used by other tasks.
+        for n in range(bead.round, max(0, bead.round - 3), -1):
+            path = bead_dir / f"summary-r{n}.md"
+            if path.is_file() and not path.is_symlink():
+                lines += [
+                    "",
+                    f"## Your previous handoff (round {n})",
+                    "",
+                    path.read_text(errors="replace")[:2000],
+                ]
+                break
     lines += _tests_first(project, bead)
     lines += ["", "## The bead", "", bead.spec()]
     notes = _recent_notes(bead)
@@ -335,7 +350,22 @@ def reviewer_brief(project: Project, bead: Bead, ctx: Context) -> str:
         }.get(str(proof["status"]), str(proof["status"]))
         lines += ["", f"Tests-first check by forge: {words}."]
     summary = bead_dir / f"summary-r{round_no}.md"
-    if summary.exists():
+    if project.cfg.slots.dynamic:
+        if previous and previous.summary:
+            lines += ["", f"## Your review of round {previous.round}", "", previous.summary[:1600]]
+        inputs = saved.get("integration_inputs")
+        if inputs:
+            lines += [
+                "",
+                "## Integration review",
+                "",
+                "Check this task against the merged prerequisites below. Inspect the actual "
+                "interfaces and caller paths together, including errors and data formats. "
+                "Run focused checks for the joins. Apply the normal evidence rules to any "
+                "failure this change introduces. These are commits on the base branch.",
+                *[f"- {task}: `{sha[:12]}`" for task, sha in list(inputs.items())[:32]],
+            ]
+    elif summary.exists():
         lines += ["", "## The coder's summary", "", summary.read_text().strip()]
     if ctx.worktree is not None and ctx.base:
         try:

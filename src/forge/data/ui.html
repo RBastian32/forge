@@ -840,7 +840,8 @@ function renderOverview(o) {
   $("overview").hidden = !o;
   if (!o) return;
   const cards = [
-    ["Worker slots in use", o.busy + " / " + o.slots, "team"],
+    [o.dynamic ? "Coders · reviewers" : "Worker slots in use",
+      o.busy + " / " + o.slots + (o.dynamic ? " · " + o.review_busy + " / " + o.review_slots : ""), "team"],
     ["Ready to start", o.ready, "ready"],
     ["Waiting on tasks", o.blocked, "waiting"],
     ["Accepted / attempts", o.accepted + " / " + o.attempts, "accepted"]
@@ -888,15 +889,20 @@ $("insights").onclick = () => {
 };
 
 function renderTeam(d) {
+  function workerLabel(a) {
+    if (!a.slot || d.agents.filter((b) => b.role === a.role).length < 2) return a.agent;
+    return a.agent + " " + (a.slot === "review" ? "1" : a.slot.split("-")[1]);
+  }
   const busy = d.agents.filter((a) => a.working);
   const panels = [];
   busy.forEach((a) => a.jobs.forEach((job) => {
     const card = el("div", "card agent");
     const head = el("header");
     const names = el("div");
-    names.append(el("div", "name", a.agent + (a.slot && busy.filter((b) => b.role === a.role).length > 1 ? " " + a.slot.split("-")[1] : "")), el("div", "doing", job.doing));
+    names.append(el("div", "name", workerLabel(a)), el("div", "doing", job.review_type === "integration" ? "Integration review" : job.doing));
     head.append(el("div", "face " + a.role, (a.agent || "?").slice(0, 1)), names, el("div", "clock", since(job.started, d.now)));
     card.append(head);
+    if (job.pair) card.append(el("div", "small soft", "Task pair · " + job.pair));
     const task = el("button", "task", job.title || job.bead);
     task.onclick = () => openBead(job.bead);
     card.append(task, el("div", "meta", job.bead + " · " + job.model + (job.effort ? " @" + job.effort : "")));
@@ -911,7 +917,7 @@ function renderTeam(d) {
   const chips = d.agents.filter((a) => !a.working).map((a) => {
     const chip = el("div", "chip");
     chip.append(el("div", "face " + a.role, (a.agent || "?").slice(0, 1)));
-    const label = a.agent + (a.slot && d.agents.filter((b) => b.role === a.role).length > 1 ? " " + a.slot.split("-")[1] : "");
+    const label = workerLabel(a);
     chip.append(el("b", "", label), el("span", "", a.last ? "idle · last " + a.last.bead : "idle"));
     chip.title = a.role + ": " + plural(a.sessions, "session") + (a.cost_usd ? ", " + money(a.cost_usd) : "") + (a.last ? ", last on " + a.last.bead + " at " + hhmm(a.last.ended) : "");
     return chip;
@@ -1219,6 +1225,12 @@ function renderBead(b) {
   if (b.round > 1) sub.push(el("span", "", b.round + " review rounds"));
   if (b.sessions) sub.push(el("span", "", money(b.cost_usd) + " est." + (b.unpriced ? " (+" + b.unpriced + " unpriced)" : "")));
   const body = [];
+  if (b.pair) {
+    const pair = b.pair;
+    const rows = [el("div", "", pair.coder + " · coding   /   " + pair.reviewer + " · independent review")];
+    if (pair.integration.length) rows.push(el("div", "small soft", "Integration with " + pair.integration.join(", ")));
+    body.push(...section("Task pair", ...rows));
+  }
   if (b.look && b.look.length) {
     const confirm = el("button", "primary", "I checked the result");
     confirm.onclick = async () => {

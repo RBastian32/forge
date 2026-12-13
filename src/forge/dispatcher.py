@@ -102,6 +102,7 @@ class Job:
     started: float = 0.0
     pgid: int = 0
     remaining_usd: float | None = None
+    integration_inputs: dict[str, str] | None = None
     state_before: str = ""
     tier_before: str = ""
     stop_key: str = ""  # a lead job: the stop the lead was shown
@@ -282,7 +283,8 @@ class Dispatcher:
         ship = f"pr as {cfg.ship.github_account}" if cfg.ship.mode == "pr" else "local"
         line = (
             f"forge {__version__} run: {cfg.project.name} ({cfg.primary}); ship {ship}; "
-            f"{cfg.slots.coder} coder slots; session limit {cfg.session.timeout}; "
+            f"{cfg.slots.coder_limit} coder slots; {cfg.slots.reviewer_limit} review slots; "
+            f"session limit {cfg.session.timeout}; "
             f"lead {'on' if lead.is_on(cfg) else 'off'}; logs {cfg.logs_dir}"
         )
         try:
@@ -629,6 +631,12 @@ class Dispatcher:
             actions.transition(self.project, bead, "pr-merged", "forge", reason=pr.url)
             store.event("merge", bead=bead.id, base=cfg.project.base, pr=pr.number, url=pr.url)
             self.sync_primary()
+            sha = pr.merged_sha
+            if not sha:
+                head = str(saved.get("reviewed_head") or saved.get("head") or "")
+                if head and gitops.is_ancestor(cfg.primary, head, cfg.project.base):
+                    sha = head
+            store.set_bead_state(bead.id, merged_sha=sha)
             self.log(f"merged   {bead.id}: {pr.url}")
             return 1
         if pr.state == "CLOSED":
@@ -1034,6 +1042,8 @@ class Dispatcher:
         if state in ("returned", "rebase") and role == "coder":
             return Job("code", "coder", bead, tier)
         if state == "review" and role == "reviewer":
+            if self.cfg.slots.dynamic and self.store.bead_state(bead.id).get("integration_inputs"):
+                return Job("review", "reviewer", bead, tier, route_role="integration")
             return Job("review", "reviewer", bead, tier)
         if state == "judge":
             return Job("judge", "judge", bead, tier)
@@ -1054,22 +1064,131 @@ class Dispatcher:
             return Job("test", "tester", bead, tier)
         return Job("code", "coder", bead, tier)
 
-    def free_slot(self, job: Job) -> str | None:
+    def pair_fields(self, job: Job) -> dict[str, str]:
+        if not self.cfg.slots.dynamic or job.kind not in ("test", "code", "review", "judge"):
+            return {}
+        return {"pair": job.bead.id, "review_type": job.route_role or "standard"}
+
+    def slots_for(self, job: Job) -> list[str]:
         if job.kind in ("code", "plan", "test"):
-            names = [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
-            free = [n for n in names if n not in self.running]
-            previous = self.store.bead_state(job.bead.id).get("slot")
+            return [f"coder-{i}" for i in range(1, self.cfg.slots.coder_limit + 1)]
+        if job.kind in ("review", "judge"):
+            return self.cfg.reviewer_slots(expanded=True)
+        return ["aux"]
+
+    def free_slot(self, job: Job, taken: set[str] | None = None) -> str | None:
+        occupied = self.running.keys() if taken is None else taken
+        free = [name for name in self.slots_for(job) if name not in occupied]
+        if not free:
+            return None
+        if job.kind in ("code", "plan", "test", "review"):
+            key = "review_slot" if job.kind == "review" else "slot"
+            previous = self.store.bead_state(job.bead.id).get(key)
             if previous in free:
-                return str(previous)
-            # Prefer a slot no other waiting bead was last using.
-            return free[0] if free else None
-        name = "review" if job.kind in ("review", "judge") else "aux"
-        return None if name in self.running else name
+                free.remove(previous)
+                free.insert(0, previous)
+        return next((slot for slot in free if self.slot_available(slot)), None)
+
+    def slot_available(self, slot: str) -> bool:
+        if slot == "aux":
+            return True
+        path = self.slot_path(slot)
+        if not self.needs_marker(path):
+            return True
+        if path.is_symlink():
+            return False
+        if not path.exists():
+            return True
+        if not gitops.owns_worker(self.cfg.primary, path):
+            return False
+        return not slot.startswith("review") or gitops.current_branch(path) == "HEAD"
+
+    def needs_marker(self, path: Path) -> bool:
+        return path in self.cfg.reviewer_worktrees(expanded=True)[1:] or (
+            self.cfg.slots.dynamic and path not in self.cfg.all_worktrees()
+        )
 
     def slot_path(self, slot: str) -> Path:
         if slot.startswith("coder-"):
-            return self.cfg.coder_worktrees()[int(slot.split("-")[1]) - 1]
+            return self.cfg.coder_worktrees(expanded=True)[int(slot.split("-")[1]) - 1]
+        if slot.startswith("review-"):
+            return self.cfg.reviewer_worktrees(expanded=True)[int(slot.split("-")[1]) - 1]
         return self.cfg.reviewer_worktree()
+
+    def write_owner(self, job: Job, reserved: list[Job]) -> str:
+        """Protect declared writes even across separately submitted plans."""
+        if not self.cfg.slots.dynamic or job.kind not in ("test", "code", "plan"):
+            return ""
+        wanted = work.declared_paths(job.bead)
+        branch = job.bead.metadata.get("forge.branch")
+        if not wanted and not branch:
+            return ""
+
+        def conflicts(other: Bead) -> bool:
+            return bool(branch and branch == other.metadata.get("forge.branch")) or (
+                bool(wanted) and work.overlaps(wanted, other)
+            )
+
+        # A task still owns its files between test/code/review and merge.
+        # Already-claimed tasks must be allowed to finish if dynamic mode was
+        # enabled with several overlapping branches in flight.
+        if state_of(job.bead) in (NEW, "blocked"):
+            for b in self._open.values():
+                if b.id == job.bead.id or state_of(b) not in (
+                    "coding",
+                    "planning",
+                    "returned",
+                    "review",
+                    "judge",
+                    "merge-wait",
+                    "merge",
+                    "rebased",
+                    "rebase",
+                ):
+                    continue
+                if conflicts(b):
+                    return b.id
+        for other in reserved:
+            if other.bead.id == job.bead.id or other.kind not in (
+                "test",
+                "code",
+                "plan",
+                "merge",
+                "review",
+                "judge",
+            ):
+                continue
+            if conflicts(other.bead):
+                return other.bead.id
+        return ""
+
+    def integration_wait(self, job: Job) -> str:
+        """A remotely merged prerequisite may not have reached this checkout yet."""
+        bead = job.bead
+        if (
+            not self.cfg.slots.dynamic
+            or job.kind not in ("code", "test")
+            or bead.is_epic
+            or bead.parent
+        ):
+            return ""
+        try:
+            # List output can omit the dependency details.
+            deps = self.tracker.show(bead.id).dependencies
+            inputs = {}
+            for dep in deps:
+                if dep.dep_type != "blocks" or dep.status != "closed":
+                    continue
+                sha = self.store.bead_state(dep.id).get("merged_sha")
+                if sha:
+                    base = actions.base_of(self.project, bead)
+                    if not gitops.is_ancestor(self.cfg.primary, str(sha), base):
+                        return f"waiting for {dep.id} ({str(sha)[:12]}) to reach {base}"
+                    inputs[dep.id] = str(sha)
+            job.integration_inputs = inputs
+        except (TrackerError, gitops.GitError) as exc:
+            return f"cannot check dependencies: {exc}"
+        return ""
 
     def schedule(self, beads: list[Bead], ready: set[str]) -> int:
         self._open = {b.id: b for b in beads}
@@ -1081,7 +1200,10 @@ class Dispatcher:
             if self.session_cap and self.sessions_started >= self.session_cap:
                 break
             slot = self.free_slot(job)
-            if slot is None:
+            if slot is None or self.write_owner(job, list(self.running.values())):
+                continue
+            if wait := self.integration_wait(job):
+                self.say_once(f"inputs:{job.bead.id}", f"wait     {job.bead.id}: {wait}")
                 continue
             if self.spec_blocked(job):
                 continue
@@ -1311,25 +1433,25 @@ class Dispatcher:
         beads = self.tracker.list()
         ready = self.tracker.ready_ids()
         self._open = {b.id: b for b in beads}
-        jobs = [j for b in beads if (j := self.job_for(b, ready))]
+        reserved = list(self.running.values())
+        busy = {j.bead.id for j in reserved}
+        jobs = [j for b in beads if b.id not in busy and (j := self.job_for(b, ready))]
         jobs.sort(key=lambda j: (job_rank(j), sort_key(j.bead)))
-        taken: set[str] = set()
+        taken = set(self.running)
         rows: list[dict[str, Any]] = []
         for job in jobs:
             choice = self.route_for(job, preview=True)
-            names = (
-                [f"coder-{i + 1}" for i in range(len(self.cfg.coder_worktrees()))]
-                if job.kind in ("code", "plan", "test")
-                else ["review" if job.kind in ("review", "judge") else "aux"]
-            )
-            free = [n for n in names if n not in taken]
+            slot = self.free_slot(job, taken)
             wait = ""
             if choice.route is None:
                 wait = choice.note
-            elif not free:
+            elif owner := self.write_owner(job, reserved):
+                wait = f"shares files or a branch with {owner}"
+            elif not slot:
                 wait = "waits for a free slot"
-            else:
-                taken.add(free[0])
+            elif not (wait := self.integration_wait(job)):
+                taken.add(slot)
+                reserved.append(job)
             rows.append(
                 {
                     "bead": job.bead.id,
@@ -1343,7 +1465,7 @@ class Dispatcher:
                     "source": choice.source,
                     **({"work_type": work.classify(job.bead)} if job.kind == "code" else {}),
                     **({"adaptive": choice.advice} if choice.advice else {}),
-                    "slot": free[0] if free and not wait else "",
+                    "slot": slot if slot and not wait else "",
                     "wait": wait or None,
                     "note": choice.note or None,
                 }
@@ -1490,6 +1612,7 @@ class Dispatcher:
             "effort": job.route.effort,
             "label": job.route.label(),
             "role": job.role,
+            **self.pair_fields(job),
             "agent": cfg.agent_name(job.role),
             "bead": job.bead.id,
             "title": job.bead.title,
@@ -1637,7 +1760,31 @@ class Dispatcher:
         return self.prepare_review(job)
 
     def ensure_worktree(self, path: Path, ref: str) -> None:
-        if gitops.ensure_worktree(self.cfg.primary, path, ref):
+        # Recheck at use time: an on-demand directory could have been
+        # redirected after config validation. Never force-checkout another slot.
+        protected = self.needs_marker(path)
+        if self.cfg.slots.dynamic or protected:
+            target = path.resolve()
+            folders = self.cfg.all_worktrees(expanded=True)
+            if (
+                path.is_symlink()
+                or target == self.cfg.primary.resolve()
+                or sum(p.resolve() == target for p in folders) != 1
+                or any(j.worktree and j.worktree.resolve() == target for j in self.running.values())
+            ):
+                raise PrepareError(f"unsafe or already active worktree: {path}")
+        created = gitops.ensure_worktree(self.cfg.primary, path, ref)
+        if protected:
+            if created:
+                gitops.mark_worker(path)
+            elif not gitops.owns_worker(self.cfg.primary, path):
+                raise PrepareError(f"refusing to reuse an unmanaged worktree: {path}")
+            if (
+                path in self.cfg.reviewer_worktrees(expanded=True)
+                and gitops.current_branch(path) != "HEAD"
+            ):
+                raise PrepareError(f"review worktree has a checked-out branch: {path}")
+        if created:
             self.log(f"created worktree {path}")
             setup = self.cfg.project.setup.strip()
             if setup:
@@ -1678,6 +1825,24 @@ class Dispatcher:
         )
         self.log(f"saved uncommitted work on {branch} before reusing {worktree.name}")
 
+    def switch_branch(self, worktree: Path, branch: str, base: str) -> None:
+        with self.project.checkout_lock:
+            if gitops.current_branch(worktree) == branch:
+                return
+            for other in gitops.worktrees(self.cfg.primary):
+                if other.branch != branch or other.path == worktree.resolve():
+                    continue
+                if not self.project.manages_coder(other.path) or any(
+                    j.worktree and j.worktree.resolve() == other.path for j in self.running.values()
+                ):
+                    raise PrepareError(
+                        f"{branch} is in an active or unmanaged worktree: {other.path}"
+                    )
+                self.save_stray_work(other.path)
+                gitops.checkout_detached(other.path, "HEAD")
+            self.save_stray_work(worktree)
+            gitops.checkout_branch(worktree, branch, create_from=base)
+
     def prepare_code(self, job: Job) -> brief.Context:
         cfg, bead = self.cfg, job.bead
         base = actions.base_of(self.project, bead)
@@ -1690,18 +1855,12 @@ class Dispatcher:
             or gitops.find_branch(cfg.primary, bead.id)
             or gitops.branch_name(bead.id, bead.title)
         )
-        current = gitops.current_branch(worktree)
-        if current != branch:
-            self.save_stray_work(worktree)
-            for other in gitops.worktrees(cfg.primary):
-                # A branch can be checked out in one worktree only.
-                if other.branch == branch and other.path != worktree.resolve():
-                    self.save_stray_work(other.path)
-                    gitops.checkout_detached(other.path, "HEAD")
-            gitops.checkout_branch(worktree, branch, create_from=base)
+        self.switch_branch(worktree, branch, base)
         if state_of(bead) in (NEW, "blocked"):
             actions.transition(self.project, bead, "claim", "forge", session=job.session_id)
             job.bead = self.tracker.show(bead.id)
+        if job.integration_inputs is not None:
+            self.store.set_bead_state(bead.id, integration_inputs=job.integration_inputs)
         self.store.set_bead_state(bead.id, slot=job.slot, branch=branch)
         job.worktree = worktree
         note = str(saved.get("session_note") or "")
@@ -1722,18 +1881,12 @@ class Dispatcher:
     def prepare_plan(self, job: Job) -> brief.Context:
         """The planner works on the epic's own branch, where it commits the
         contracts that the pieces will be built against."""
-        cfg, bead = self.cfg, job.bead
+        bead = job.bead
         base = actions.base_of(self.project, bead)
         worktree = self.slot_path(job.slot)
         self.ensure_worktree(worktree, base)
         branch = planner.epic_branch(bead.id)
-        if gitops.current_branch(worktree) != branch:
-            self.save_stray_work(worktree)
-            for other in gitops.worktrees(cfg.primary):
-                if other.branch == branch and other.path != worktree.resolve():
-                    self.save_stray_work(other.path)
-                    gitops.checkout_detached(other.path, "HEAD")
-            gitops.checkout_branch(worktree, branch, create_from=base)
+        self.switch_branch(worktree, branch, base)
         self.store.set_bead_state(bead.id, slot=job.slot, branch=branch)
         job.worktree = worktree
         return brief.Context(
@@ -1748,7 +1901,7 @@ class Dispatcher:
     def prepare_review(self, job: Job) -> brief.Context:
         cfg, bead = self.cfg, job.bead
         base = actions.base_of(self.project, bead)
-        worktree = cfg.reviewer_worktree()
+        worktree = self.slot_path(job.slot)
         self.ensure_worktree(worktree, base)
         saved = self.store.bead_state(bead.id)
         head = str(saved.get("head") or "")
@@ -1760,6 +1913,8 @@ class Dispatcher:
             raise PrepareError(f"{bead.id} has no handed-off commit to review")
         gitops.git(worktree, "checkout", "--quiet", "--force", "--detach", head)
         gitops.git(worktree, "clean", "-fdq")
+        if cfg.slots.dynamic and job.kind == "review":
+            self.store.set_bead_state(bead.id, review_slot=job.slot)
         if job.kind == "review" and not saved.get(f"review_started_r{bead.round}"):
             self.tracker.update(bead.id, Update(note=f"Review round {bead.round} started"))
             self.store.set_bead_state(bead.id, **{f"review_started_r{bead.round}": True})
@@ -2139,11 +2294,12 @@ class Dispatcher:
         engine = engines.get(job.route.engine)
         cost, cost_kind = engine.cost(totals, job.route, cfg)
         outcome = self.outcome_of(result, limited)
-        row = {
+        row: dict[str, Any] = {
             "session": job.session_id,
             "bead": job.bead.id,
             "role": job.role,
             "kind": job.kind,
+            **self.pair_fields(job),
             "agent": cfg.agent_name(job.role),
             "tier": job.tier,
             "round": job.bead.round,
@@ -2473,6 +2629,7 @@ class Dispatcher:
             "running": not stopped,
             "sessions": [
                 {
+                    **self.pair_fields(job),
                     "slot": job.slot,
                     "session": job.session_id,
                     "bead": job.bead.id,

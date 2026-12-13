@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import unquote, urlsplit
 
+from forge import gitops
 from forge.api import Result
 from forge.config import Config
 
@@ -208,11 +209,17 @@ class Previews:
 
     def status(self, cfg: Config, source: object) -> Result:
         folders = {"main": cfg.primary}
-        for i, folder in enumerate(cfg.coder_worktrees(), 1):
+        for i, folder in enumerate(cfg.coder_worktrees(expanded=True), 1):
             folders[f"coder-{i}"] = folder
         if not isinstance(source, str) or source not in folders:
             return Result.fail("Unknown preview source.", 2)
         base = folders[source]
+        if (
+            source != "main"
+            and base not in cfg.coder_worktrees()
+            and not gitops.owns_worker(cfg.primary, base)
+        ):
+            return Result.fail("No active worker checkout for this preview.", 2)
         root = next((base / r for r in ROOTS if _version(base / r, "index.html")), None)
         return self.publish(root)
 

@@ -104,14 +104,17 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
         # The base (an epic branch) will be moved by updating its ref. That
         # must not happen under a worktree that has it checked out: its files
         # would silently fall behind the branch.
-        for tree in gitops.worktrees(primary):
-            if tree.branch != base:
-                continue
-            if gitops.dirty_files(tree.path, untracked=True):
-                return MergeOutcome(
-                    "busy", f"{base} is checked out in {tree.path} with uncommitted changes"
-                )
-            gitops.checkout_detached(tree.path, "HEAD")
+        with project.checkout_lock:
+            for tree in gitops.worktrees(primary):
+                if tree.branch != base:
+                    continue
+                if gitops.dirty_files(tree.path, untracked=True):
+                    return MergeOutcome(
+                        "busy", f"{base} is checked out in {tree.path} with uncommitted changes"
+                    )
+                if cfg.slots.dynamic and not project.manages_coder(tree.path):
+                    return MergeOutcome("busy", f"{base} is in an unmanaged worktree: {tree.path}")
+                gitops.checkout_detached(tree.path, "HEAD")
     base_sha = gitops.head(primary, base)
 
     # The trial merge, on a detached copy of the base.
@@ -221,13 +224,16 @@ def merge_one(project: Project, bead: Bead) -> MergeOutcome:
 def _retire_branch(project: Project, branch: str, merged_sha: str) -> None:
     """Free the merged branch: detach any worktree that still has it checked
     out (a clean one), then delete it."""
-    primary = project.cfg.primary
-    for tree in gitops.worktrees(primary):
-        if tree.branch == branch and tree.path != primary.resolve():
-            if gitops.dirty_files(tree.path, untracked=True):
-                return  # someone left work there; keep the branch
-            gitops.checkout_detached(tree.path, merged_sha)
-    gitops.git(primary, "branch", "--quiet", "-d", branch, check=False)
+    with project.checkout_lock:
+        primary = project.cfg.primary
+        for tree in gitops.worktrees(primary):
+            if tree.branch == branch and tree.path != primary.resolve():
+                if not project.manages_coder(tree.path) or gitops.dirty_files(
+                    tree.path, untracked=True
+                ):
+                    return  # someone left work there; keep the branch
+                gitops.checkout_detached(tree.path, merged_sha)
+        gitops.git(primary, "branch", "--quiet", "-d", branch, check=False)
 
 
 def _park(project: Project, bead: Bead, why: str) -> MergeOutcome:

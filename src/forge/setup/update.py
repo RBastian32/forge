@@ -83,10 +83,12 @@ def create_worktrees(cfg: Config, run: Run = subprocess.run) -> list[tuple[Path,
     from forge.env import clean_env
 
     created: list[tuple[Path, str]] = []
-    paths = [*cfg.coder_worktrees(), cfg.reviewer_worktree(), cfg.merge_worktree()]
+    paths = cfg.all_worktrees()
     for path in paths:
         if not gitops.ensure_worktree(cfg.primary, path, cfg.project.base):
             continue
+        if path in cfg.reviewer_worktrees()[1:]:
+            gitops.mark_worker(path)
         problem = ""
         if cfg.project.setup.strip():
             try:
@@ -132,7 +134,7 @@ def _drift(cfg: Config) -> list[tuple[str, str]]:
             found.append(("interactive", f"{name}: the interactive section is not current"))
     if gitops.is_repo(cfg.primary):
         known = {w.path for w in gitops.worktrees(cfg.primary)}
-        for path in [*cfg.coder_worktrees(), cfg.reviewer_worktree(), cfg.merge_worktree()]:
+        for path in cfg.all_worktrees():
             if path.resolve() not in known:
                 found.append(("worktree", f"missing worktree {path}"))
     gi = cfg.primary / ".gitignore"

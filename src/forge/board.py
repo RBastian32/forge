@@ -693,8 +693,8 @@ def _plain_why(why: str) -> str:
 
 
 def seats(cfg: Any) -> list[str]:
-    coders = [f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees()))]
-    return [*coders, "review", "tester", "lead", "judge"]
+    coders = [f"coder-{i + 1}" for i in range(len(cfg.coder_worktrees(expanded=True)))]
+    return [*coders, *cfg.reviewer_slots(expanded=True), "tester", "lead", "judge"]
 
 
 SEAT_OF_ROLE = {
@@ -716,7 +716,8 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     most once."""
     cfg, store = project.cfg, project.store
     slot = "aux" if seat == "lead" else seat
-    roles = SEAT_OF_ROLE.get(seat, ("coder", "planner"))
+    is_review = seat in cfg.reviewer_slots(expanded=True)
+    roles = SEAT_OF_ROLE.get("review" if is_review else seat, ("coder", "planner"))
 
     def mine(row: dict[str, Any]) -> bool:
         # The tester has no desk of its own: it writes a task's tests at the
@@ -730,11 +731,11 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     session = live[0] if live else None
     events = store.events_so_far()
     last = None
-    if session is None:
+    if session is None and not is_review:
         ended = [e for e in events if e.get("type") == "session_ended" and mine(e)]
         last = ended[-1] if ended else None
     review: dict[str, Any] = {}
-    if seat == "review":
+    if is_review:
         # The seat is the reviewer's. The judge sits down for a few seconds to
         # rule on the reviewer's findings; that is a line here, not a take-over.
         judge = cfg.agent_name("judge")
@@ -743,22 +744,23 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
         if session is not None and session.get("role") == "judge":
             review["ruling"] = judge
         if session is None:
-            closed = [
-                (i, e)
-                for i, e in enumerate(events)
-                if e.get("type") == "session_ended" and e.get("slot") == slot
-            ]
-            reviews = [(i, e) for i, e in closed if e.get("role") == "reviewer"]
-            if reviews:
-                at, last = reviews[-1]
-                task = last.get("bead")
-                rulings = [
-                    e
-                    for i, e in closed
-                    if i > at and e.get("role") == "judge" and e.get("bead") == task
-                ]
-                if rulings:
-                    review["ruled"] = {"who": judge, "at": str(rulings[-1].get("ts") or "")}
+            # The ruling may have used a different free slot. Associate it
+            # with the latest review of that task, never a later round.
+            last = None
+            rulings: dict[str, str] = {}
+            for e in reversed(events):
+                if e.get("type") != "session_ended":
+                    continue
+                task = str(e.get("bead") or "")
+                if e.get("role") == "judge":
+                    rulings.setdefault(task, str(e.get("ts") or ""))
+                elif e.get("role") == "reviewer":
+                    if e.get("slot") == slot:
+                        last = e
+                        if task in rulings:
+                            review["ruled"] = {"who": judge, "at": rulings[task]}
+                        break
+                    rulings.pop(task, None)
     sid = str((session or last or {}).get("session") or "")
     steps_of = [
         e for e in events if e.get("session") == sid and e.get("type") in ("tool_call", "message")
@@ -767,7 +769,16 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
     # Paths are shown from the seat's own work folder, also once it is idle.
     cwd = str((session or {}).get("worktree") or "")
     if not cwd:
-        folders = {f"coder-{i + 1}": str(w) for i, w in enumerate(cfg.coder_worktrees())}
+        folders = {
+            f"coder-{i + 1}": str(w) for i, w in enumerate(cfg.coder_worktrees(expanded=True))
+        }
+        folders.update(
+            zip(
+                cfg.reviewer_slots(expanded=True),
+                map(str, cfg.reviewer_worktrees(expanded=True)),
+                strict=True,
+            )
+        )
         cwd = folders.get(seat) or str(cfg.worktree_root / slot)
     steps = grouped(
         [
@@ -809,7 +820,7 @@ def gather_seat(project: Project, seat: str, lines: int = 200) -> dict[str, Any]
                 "who": cfg.agent_name("tester"),
                 "task": f"{title_of(str(there[0].get('title') or ''))} ({there[0].get('bead')})",
             }
-    if seat == "review" and (session or last):
+    if is_review and (session or last):
         role = "reviewer"  # the pane is the reviewer's, whoever sat down last
     return {
         **extra,
@@ -1236,6 +1247,6 @@ def register(add: Any) -> None:
         )
 
     p = add("agent", agent, "What one seat of the team is doing, step by step, in sentences.")
-    p.add_argument("seat", help="coder-1, coder-2, ..., review or lead")
+    p.add_argument("seat", help="coder-1, review, review-2, tester, judge or lead")
     p.add_argument("--watch", action="store_true", help="keep the screen up to date")
     p.add_argument("--interval", type=float, default=2.0, help="seconds between updates")
