@@ -41,7 +41,7 @@ SEAT_ROLES = {
     "classifier": "sizing",
     "lead": "deciding a question on",
 }
-WAITING_KINDS = ("broken-main", "spec-question", "parked", "plan", "merge", "blocked")
+WAITING_KINDS = ("broken-main", "spec-question", "parked", "plan", "merge", "verify", "blocked")
 BAR = 24
 
 

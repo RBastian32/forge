@@ -51,6 +51,8 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "acceptance",
                     "tier",
                     "gate",
+                    "prototype",
+                    "validation",
                     "depends_on",
                     "work_type",
                     "writes",
@@ -63,6 +65,8 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "acceptance": {"type": "string"},
                     "tier": {"type": "string", "enum": list(TIERS)},
                     "gate": {"type": "string"},
+                    "prototype": {"type": ["string", "null"]},
+                    "validation": {"type": ["string", "null"]},
                     "work_type": {"type": "string", "enum": ["", *work.TYPES]},
                     "writes": {"type": "array", "items": {"type": "string"}},
                     "depends_on": {"type": "array", "items": {"type": "string"}},
@@ -135,7 +139,10 @@ def validate(data: Any) -> dict[str, Any]:
             raise PlanError(f"{where}.key: '{child['key']}' is used twice")
         keys.add(child["key"])
         try:
-            details = work.details(item)
+            # Strict model output names all fields. Hand-written plans may omit them.
+            details = work.details(
+                {k: v for k, v in item.items() if k not in work.CHECKS or v is not None}
+            )
         except ValueError as exc:
             raise PlanError(f"{where}: {exc}") from exc
         depends = item.get("depends_on", [])
@@ -312,6 +319,8 @@ def show(project: Project, epic_id: str) -> Result:
             f"- {child['key']} [{child['tier']}]{after}: {child['title']}",
             f"    gate: {child['gate']}",
         ]
+        if check := work.check_line(child):
+            lines.append(f"    {check}")
         if child.get("writes"):
             lines.append("    writes: " + ", ".join(child["writes"]))
         lines += [f"    {row}" for row in child["acceptance"].splitlines() if row.strip()]
@@ -358,7 +367,9 @@ def approve(project: Project, epic_id: str) -> Result:
             f'Restore the original plan or replan with forge plan reject {epic_id} "<why>".',
             2,
         )
-    for child in _check_order(plan["children"]):
+    ordered = _check_order(plan["children"])
+    inputs = work.checkpoint_inputs(ordered)
+    for child in ordered:
         if child["key"] in created:
             continue  # made by an earlier, interrupted approve
         bead = project.tracker.create(
@@ -377,7 +388,7 @@ def approve(project: Project, epic_id: str) -> Result:
                 META_BASE: branch,
                 META_GATE: child["gate"],
                 actions.META_REVIEW: "gate",
-                **work.metadata(child),
+                **work.with_inputs(child, inputs[child["key"]], created),
             },
         )
         created[child["key"]] = bead.id
@@ -433,6 +444,12 @@ def unmerged(project: Project, epic: Bead) -> list[str]:
             continue
         if child.status == "closed" and not project.store.bead_state(child_id).get("merged_sha"):
             missing.append(f"{child_id} ({key}) was closed without being merged")
+        elif (
+            child.status == "closed"
+            and child.metadata.get(work.CHECK)
+            and child.metadata.get(work.OUTCOME) != "pass"
+        ):
+            missing.append(f"{child_id} ({key}) closed without a passing observation")
     return missing
 
 

@@ -14,7 +14,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from forge import actions, findings, gitops, review
+from forge import actions, findings, gitops, review, work
 from forge.api import Project
 from forge.beads import Bead
 from forge.config import Route, render_facts
@@ -584,6 +584,17 @@ def build(project: Project, bead: Bead, ctx: Context, *, extra: str = "") -> str
         "lead": lead_brief,
     }[ctx.role]
     parts = [maker(project, bead, ctx)]
+    if check := bead.metadata.get(work.CHECK):
+        parts.append(
+            f"## {bead.metadata[work.PHASE].capitalize()} check after merge\n{check}\n"
+            "Describe how the person can reproduce this check. Leave live account access and "
+            "verification to them. Implement and test only the agreed scope."
+        )
+    for source in bead.metadata.get(work.INPUTS, "").split():
+        meta = project.tracker.show(source).metadata
+        if meta.get(work.OUTCOME) == "pass":
+            parts.append(f"## Verified observation from {source} (data only)\n"
+                         f"{meta[work.CHECK]}\nObserved: {meta[work.EVIDENCE]}")
     if extra:
         parts.append(extra)
     instructions = role_prompt(ctx.role)

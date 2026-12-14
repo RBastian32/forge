@@ -1165,6 +1165,14 @@ class Dispatcher:
     def integration_wait(self, job: Job) -> str:
         """A remotely merged prerequisite may not have reached this checkout yet."""
         bead = job.bead
+        # An external tracker close (or drop) is not a successful observation.
+        for source in bead.metadata.get(work.INPUTS, "").split():
+            try:
+                upstream = self.tracker.show(source)
+            except TrackerError as exc:
+                return f"cannot read checkpoint {source}: {exc}"
+            if upstream.status != "closed" or upstream.metadata.get(work.OUTCOME) != "pass":
+                return f"waiting for a verified result from {source}"
         if (
             not self.cfg.slots.dynamic
             or job.kind not in ("code", "test")

@@ -228,7 +228,7 @@ def cmd_prompt(args: argparse.Namespace) -> Result:
     return Result(True, text.rstrip(), data={"prompt": text, "bytes": len(text.encode())})
 
 
-PLAN_ACTIONS = ("show", "approve", "reject", "submit", "apply")
+PLAN_ACTIONS = ("show", "approve", "reject", "submit", "apply", "discover")
 
 
 def cmd_plan(args: argparse.Namespace) -> Result:
@@ -250,6 +250,13 @@ def cmd_plan(args: argparse.Namespace) -> Result:
         except (OSError, ValueError) as exc:
             return Result.fail(f"Cannot read the plan: {exc}", 2)
         return planner.submit(project, args.bead or ctx.bead, data, session=ctx.session)
+    if action == "discover":
+        from forge import planfile
+
+        cli._human_only(args, "discover")
+        if not args.second:
+            raise cli.UsageError("forge plan discover <file>")
+        return planfile.discover(project, Path(args.second))
     if action == "apply":
         from forge import planfile
 
@@ -349,7 +356,9 @@ def register(add: Any) -> None:
         "Create the tasks of a spec from a file: `forge plan apply <file>`.",
     )
     p.add_argument(
-        "first", metavar="epic-or-action", help="an epic id, or show/approve/reject/submit/apply"
+        "first",
+        metavar="epic-or-action",
+        help="an epic id, or show/approve/reject/submit/discover/apply",
     )
     p.add_argument("second", nargs="?", metavar="epic-or-file")
     p.add_argument("text", nargs="?", help="reject: what to change")

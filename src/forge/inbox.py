@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from forge import work
 from forge.api import Project, Result
 from forge.beads import LABEL_BROKEN_MAIN, LABEL_FOLLOW_UP, Bead
 from forge.states import NEW, state_of
@@ -21,6 +22,7 @@ KINDS: tuple[tuple[str, str], ...] = (
     ("parked", "Parked: needs you"),
     ("plan", "Plans to review"),
     ("merge", "Pull requests to merge"),
+    ("verify", "Checks waiting for you"),
     ("merged", "Merged work to look over"),
     ("follow-up", "Suggested follow-ups"),
     ("blocked", "Blocked"),
@@ -83,6 +85,17 @@ def collect(project: Project, open_beads: list[Bead] | None = None) -> list[Item
     def by_state(state: str) -> list[Bead]:
         return [b for b in open_beads if state_of(b) == state]
 
+    for bead in by_state("verify"):
+        meta = bead.metadata
+        why = f"{meta[work.PHASE].capitalize()} · {meta[work.CHECK]}"
+        if base := meta.get("forge.base"):
+            why += f" Test on {base}."
+        if meta.get(work.OUTCOME) == "fail":
+            why += f" Last attempt failed: {meta[work.EVIDENCE]}"
+            why += f' To revise: forge decide {bead.id} "<change>" --fix'
+        if reminders := speccheck.look_items(bead.acceptance):
+            why += " Also review: " + "; ".join(reminders)
+        add("verify", bead, why, f'forge verify {bead.id} "<observation>" [--failed]')
     for bead in by_state("escalated"):
         why = _last_line(bead.notes, "Escalated to") or "A question about the spec."
         add("spec-question", bead, why, f'forge decide {bead.id} "<answer>"')

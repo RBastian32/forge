@@ -160,6 +160,11 @@ def cmd_decide(args: argparse.Namespace) -> Result:
     )
 
 
+def cmd_verify(args: argparse.Namespace) -> Result:
+    _human_only(args, "verify")
+    return actions.verify(_project(args), args.bead, args.text, failed=args.failed)
+
+
 def cmd_done(args: argparse.Namespace) -> Result:
     _human_only(args, "done")
     return actions.done(_project(args), args.bead)
@@ -330,6 +335,11 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--fix", action="store_true", help="send it to the coder")
     group.add_argument("--review", action="store_true", help="run the review again")
     p.add_argument("--rule", help="the short rule to add to the precedents (default: the text)")
+
+    p = add("verify", cmd_verify, "Human: record a prototype or validation result.")
+    p.add_argument("bead")
+    p.add_argument("text", help="short observation without sensitive data")
+    p.add_argument("--failed", action="store_true", help="keep dependent work waiting")
 
     p = add("done", cmd_done, "Human: mark a merged bead as accepted.")
     p.add_argument("bead")

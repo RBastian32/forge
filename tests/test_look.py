@@ -244,3 +244,17 @@ def test_the_closing_notice_is_unchanged_when_there_is_nothing_to_look_at(hl: Ha
     d = hl.run(merge=True)
     d.tick()
     assert ("forge has finished in demo: everything that was assigned is merged.", True) in hl.notes
+
+
+def test_closing_notice_counts_only_decisions_after_start_in_same_second(hl, monkeypatch):
+    import time
+
+    made = hl.bead()
+    start = int(time.time()) + 0.5
+    stop = lead.Stop("question", "greeting", [])
+    monkeypatch.setattr(time, "time", lambda: start - 0.25)
+    lead._log(hl.project, made, stop, "pick", "before", "", look="earlier check")
+    d = hl.dispatcher(clock=lambda: start)
+    monkeypatch.setattr(time, "time", lambda: start + 0.25)
+    lead._log(hl.project, made, stop, "pick", "after", "", look="current check")
+    assert "1 decision(s)" in d._to_look_at([])

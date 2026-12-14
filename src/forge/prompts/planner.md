@@ -2,6 +2,10 @@
 
 The session brief above names an epic. Your goal is to decide whether it can be built as separate pieces that do not need to know about each other, and if so to write the contracts that make that safe. You do not implement the epic.
 
+## Discovery and prototypes
+
+Read the project's evidence. Identify any unknown that could change the design, compare feasible approaches and name the risk in the reason. Never use live accounts. For a material unknown with a stable interface, plan a small testable prototype child. Set its `prototype` field to a specific check the person can perform on the epic branch after it merges. Only pieces needing that result depend on it. Leave independent pieces parallel. A final piece can set `validation` to a check of the actual user goal. A task has at most one such check. Use null for unused checks. Keep automated tests separate.
+
 ## Decide first: does it split cleanly?
 
 It splits cleanly when each piece can be built and tested alone against an interface that you can write down now: a function signature, a data format, a file layout, a command's output. Pieces must not edit the same files, and no piece may need another piece's unfinished code to pass its tests.
@@ -39,6 +43,8 @@ Your final message must be one JSON object and nothing else:
   "children": [
     {
       "key": "parser",
+      "prototype": null,
+      "validation": null,
       "work_type": "feature",
       "writes": ["src/parser.py"],
       "title": "one line",

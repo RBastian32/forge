@@ -131,6 +131,55 @@ forge lead check                                       # reads them against your
 
 When you revise an existing plan, run the dry run again. It lists changed fields and removed tasks. Reconcile changes with the tracker before using `--assign`. Forge leaves removed tasks untouched.
 
+### When the design depends on something untested
+
+Studio's planning chat and the spec skill look for assumptions that could change the design. For instance, a test with a fictional course page can show that the reader handles that page. A separate check can establish whether the student can actually reach a document through their course site.
+
+1. **Discovery.** Compare available approaches with the evidence and access you have. For a second opinion on a draft, use `forge plan discover <file>`. This asks the configured lead for one review with a $3 session budget. It creates no tasks. The regular dry run uses no model.
+2. **Prototype.** Add a small task with a `prototype` string describing what a person should try after merge. Include automated acceptance criteria as usual.
+3. **Planning.** Keep independent work in the plan. If the design is uncertain, add the dependent tasks after reviewing the observation. Reuse the same plan name and task keys.
+4. **Execution.** Use `depends_on` for consumers. After approval, `forge plan apply <file> --assign` assigns work. The existing dispatcher runs ready tasks in parallel and gives dependent agents the observations that informed their task.
+5. **Validation.** Put a `validation` check on the task that delivers the user outcome. The check happens on the merge target, including the epic branch for a planned child. It can hold subsequent work and epic integration. It does not delay the merge of the checked task itself.
+
+For example, save this as `.forge/plan/import.json` in a project.
+
+```json
+{
+  "name": "import",
+  "tasks": [
+    {
+      "key": "reader", "title": "Prototype a single document import", "tier": "standard",
+      "description": "Read one visible item through normal controls. Supported: one course and one PDF.",
+      "acceptance": ["The test course yields one PDF", "An empty module yields no files"],
+      "prototype": "Open one real course and confirm a PDF imports from a nested module."
+    },
+    {
+      "key": "calendar", "title": "Build a week view", "tier": "standard",
+      "description": "Show local events. Supported: up to 100 events per week.",
+      "acceptance": ["Seven days are visible", "An empty week shows zero events"]
+    },
+    {
+      "key": "sync", "title": "Sync the document list", "tier": "standard",
+      "description": "Update the local list. Supported: up to 100 PDFs.",
+      "acceptance": ["A duplicate is stored once", "A changed PDF replaces its old version"],
+      "depends_on": ["reader"],
+      "validation": "Run the sync twice and confirm the real document appears exactly once."
+    }
+  ]
+}
+```
+
+Use **Review result** in Studio or find the task ID in `forge inbox`. Enter a short, non-sensitive observation. It goes into the tracker and can appear in prompts and history. Never include credentials, private links, account data or document contents.
+
+```sh
+forge verify demo-1 --failed "No download control appeared"  # keep dependent work waiting
+forge decide demo-1 "Support nested modules" --fix       # optional, request a revision
+# Retest after the correction merges.
+forge verify demo-1 "One document imported from a nested module"
+```
+
+Use at most one check per task. Both fields are optional. Ordinary `LOOK:` items remain review reminders. Studio can submit a named plan through `forge plan apply -` on standard input. Only a person can record a result.
+
 **By hand**, one bead at a time:
 
 1. Write a bead.

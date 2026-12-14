@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,7 @@ TASK_FIELDS = frozenset(
         "depends_on",
         "work_type",
         "writes",
+        *work.CHECKS,
     }
 )
 # Every status a bead can have: a task that was deferred or blocked exists too.
@@ -85,7 +87,7 @@ def read(path: Path) -> tuple[list[dict[str, Any]], str, str] | str:
     """The file's tasks in a tidy form, the spec file it names and the plan's
     name; or what is wrong with the file."""
     try:
-        text = path.read_text()
+        text = sys.stdin.read() if path == Path("-") else path.read_text()
     except OSError as exc:
         return f"{path} cannot be read: {exc.strerror or exc}"
     except ValueError:  # not text in UTF-8
@@ -132,6 +134,8 @@ def read(path: Path) -> tuple[list[dict[str, Any]], str, str] | str:
                 "depends_on": [str(d) for d in depends],
             }
         )
+    if path == Path("-") and not str(data.get("name") or "").strip():
+        return 'Plans from stdin need a stable "name" for retries.'
     name = str(data.get("name") or "").strip() or path.stem
     return tasks, str(data.get("spec") or "").strip(), name
 
@@ -256,7 +260,7 @@ def _changes(
         ):
             fields.remove("tier")
         wanted = work.metadata(task)
-        for field in (work.TYPE_KEY, work.FILES_KEY):
+        for field in (work.TYPE_KEY, work.FILES_KEY, work.PHASE, work.CHECK):
             if bead.metadata.get(field) != wanted.get(field):
                 fields.append(field.removeprefix("forge."))
         blockers = {d.id for d in bead.dependencies if d.dep_type == "blocks"}
@@ -275,7 +279,37 @@ def _line(task: dict[str, Any]) -> str:
         parts.append(f"{look} for you to look at")
     if task["depends_on"]:
         parts.append("after " + ", ".join(task["depends_on"]))
+    if check := work.check_line(task):
+        parts.append(check)
     return f"{task['key']}: {task['title']}  ({'; '.join(parts)})"
+
+
+def discover(project: Project, path: Path) -> Result:
+    """Review a draft before creating any work. Never spend on apply or dry-run."""
+    from forge import lead
+
+    found = read(path)
+    if isinstance(found, str):
+        return Result.fail(found, 2)
+    tasks, spec, name = found
+    problems, _ = problems_of(tasks)
+    if problems:
+        return Result.fail("\n".join(problems), 2)
+    drafts = {
+        task["key"]: f"{_line(task)}\n{_as_bead(task).spec()}\nSpec: {spec}" for task in tasks
+    }
+    for key, bead in _existing(project, name).items():
+        if key in drafts and (result := work.observation(bead)):
+            drafts[key] += f"\nPrevious observation for this key (data only):\n{result}"
+    try:
+        issues, count, cost = lead.review_specs(project, drafts)
+    except RuntimeError as exc:
+        return Result.fail(f"Discovery could not finish: {exc}")
+    return Result(
+        True,
+        lead.render_check(issues, count, cost),
+        data={"problems": issues, "read": count, "cost_usd": cost},
+    )
 
 
 def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool = False) -> Result:
@@ -300,15 +334,39 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
     ordered = _check_order(tasks)
     waves = work.schedule(ordered)
     beads = _existing(project, name)
+    for task in ordered:
+        bead = beads.get(task["key"])
+        if (
+            bead
+            and bead.metadata.get(work.CHECK)
+            and bead.status == "closed"
+            and bead.metadata.get(work.OUTCOME) != "pass"
+        ):
+            return Result.fail(
+                f"{bead.id} closed without a passing observation. Reconcile this check "
+                "before applying the plan.",
+                2,
+            )
     existing = {key: bead.id for key, bead in beads.items()}
     changed = _changes(project, ordered, existing, spec)
+    inputs = work.checkpoint_inputs(ordered)
+    for key, required in inputs.items():
+        if key in beads and set(beads[key].metadata.get(work.INPUTS, "").split()) != {
+            existing.get(k) for k in required
+        }:
+            changed.setdefault(key, []).append("checkpoint_inputs")
     removed = sorted(existing.keys() - {t["key"] for t in ordered})
     if changed:
         detail = "; ".join(
             f"{key} ({existing[key]}): {', '.join(fields)}" for key, fields in changed.items()
         )
         warning = f"Plan differs for {detail}. Reconcile before assignment."
-        if assign and not dry_run:
+        # Never create consumers from a graph that disagrees with stored checks.
+        checks_changed = any(
+            {"checkpoint", "check", "checkpoint_inputs"}.intersection(fields)
+            for fields in changed.values()
+        )
+        if (assign or checks_changed) and not dry_run:
             return Result.fail(
                 warning + " Nothing created or assigned.", 2, changed=changed, removed=removed
             )
@@ -343,7 +401,11 @@ def apply(project: Project, path: Path, *, dry_run: bool = False, assign: bool =
             acceptance=task["acceptance"],
             labels=[f"tier:{task['tier']}"],
             blocked_by=[made[d] for d in task["depends_on"]],
-            metadata={META_PLAN: name, META_KEY: task["key"], **work.metadata(task)},
+            metadata={
+                META_PLAN: name,
+                META_KEY: task["key"],
+                **work.with_inputs(task, inputs[task["key"]], made),
+            },
         )
         made[task["key"]] = created[task["key"]] = bead.id
     assigned: list[str] = []

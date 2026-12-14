@@ -12,6 +12,12 @@ from forge.beads import Bead
 TYPES = ("fix", "feature", "refactor")
 TYPE_KEY = "forge.work_type"
 FILES_KEY = "forge.writes"
+CHECKS = ("prototype", "validation")
+PHASE = "forge.checkpoint"
+CHECK = "forge.check"
+EVIDENCE = "forge.observation"
+OUTCOME = "forge.outcome"
+INPUTS = "forge.checkpoint_inputs"
 
 
 def classify(bead: Bead) -> str:
@@ -56,7 +62,17 @@ def details(item: dict[str, Any]) -> dict[str, Any]:
         ):
             raise ValueError("writes needs literal project-relative file or folder paths")
         files.append(str(PurePosixPath(path)))
-    return {"work_type": kind, "writes": sorted(set(files))}
+    checkpoints: dict[str, str] = {}
+    for field in CHECKS:
+        if field not in item:
+            continue
+        text = item[field]
+        if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+            raise ValueError(f"{field} needs a specific check (1–1000 characters)")
+        checkpoints[field] = text.strip()
+    if len(checkpoints) > 1:
+        raise ValueError("use separate tasks for prototype and validation")
+    return {"work_type": kind, "writes": sorted(set(files)), **checkpoints}
 
 
 def metadata(task: dict[str, Any]) -> dict[str, str]:
@@ -65,7 +81,50 @@ def metadata(task: dict[str, Any]) -> dict[str, str]:
         result[TYPE_KEY] = task["work_type"]
     if task.get("writes"):
         result[FILES_KEY] = json.dumps(task["writes"], ensure_ascii=False)
+    for field in CHECKS:
+        if task.get(field):
+            result[PHASE] = field
+            result[CHECK] = task[field]
     return result
+
+
+def checkpoint_inputs(ordered: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Which experiments inform each task, including indirect prerequisites."""
+    inputs: dict[str, list[str]] = {}
+    checks = {t["key"] for t in ordered if any(t.get(k) for k in CHECKS)}
+    for task in ordered:
+        keys: dict[str, None] = {}
+        for dep in task["depends_on"]:
+            keys.update(dict.fromkeys(inputs[dep]))
+            if dep in checks:
+                keys[dep] = None
+        inputs[task["key"]] = list(keys)
+    return inputs
+
+
+def with_inputs(task: dict[str, Any], inputs: list[str], made: dict[str, str]) -> dict[str, str]:
+    meta = metadata(task)
+    if inputs:
+        meta[INPUTS] = " ".join(made[key] for key in inputs)
+    return meta
+
+
+def observation(bead: Bead) -> str:
+    """Keep the original check next to the result when passing context on."""
+    meta = bead.metadata
+    check = meta.get(CHECK, "")
+    if not check:
+        return ""
+    outcome = meta.get(OUTCOME, "pending")
+    evidence = meta.get(EVIDENCE, "")
+    return f"Check {bead.id}: {check}\nResult ({outcome}): {evidence}"
+
+
+def check_line(task: dict[str, Any]) -> str:
+    for field in CHECKS:
+        if task.get(field):
+            return f"{field.capitalize()} · human check after merge: {task[field]}"
+    return ""
 
 
 def schedule(ordered: list[dict[str, Any]]) -> list[list[str]]:

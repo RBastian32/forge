@@ -95,10 +95,15 @@ ROLE_WORDS = {
 COLUMNS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("queued", "Queued", ("new", "blocked", "planning", "planned", "plan-review")),
     ("building", "Building", ("coding", "returned", "rebase", "parked")),
-    ("review", "In review", ("review", "judge", "rebased", "merge-wait", "merge", "escalated")),
+    (
+        "review",
+        "In review",
+        ("review", "judge", "rebased", "merge-wait", "merge", "verify", "escalated"),
+    ),
     ("done", "Done", ("accept", "done")),
 )
 WAITS = {
+    "verify": "needs your check",
     "parked": "waits for your answer",
     "escalated": "waits for your answer",
     "plan-review": "its plan waits for you",
@@ -115,6 +120,7 @@ STATE_WORDS = {
     "merge-wait": "being merged",
     "merge": "its pull request waits for you",
     "accept": "merged",
+    "verify": "merged · waiting for your check",
     "escalated": "waits for your answer",
     "parked": "waits for your answer",
     "blocked": "waiting: the main branch fails its checks",
@@ -610,7 +616,12 @@ def bead_detail(project: Project, bead_id: str) -> Result:
             "description": bead.description.strip(),
             "design": bead.design.strip(),
             "acceptance": bead.acceptance.strip(),
-            "look": speccheck.look_items(bead.acceptance) if state == "accept" else [],
+            "check": bead.metadata.get(work.CHECK),
+            "phase": bead.metadata.get(work.PHASE),
+            "observation": bead.metadata.get(work.EVIDENCE),
+            "outcome": bead.metadata.get(work.OUTCOME),
+            "check_base": bead.metadata.get("forge.base", cfg.project.base),
+            "look": speccheck.look_items(bead.acceptance) if state in ("accept", "verify") else [],
             "people": list(people.values()),
             "findings": found,
             "history": history,
@@ -693,6 +704,18 @@ going as beads the team can implement without asking questions.
 - {human} writes short messages in a chat panel; answer briefly and plainly, in a few \
 sentences or a short list. Ask one question at a time when something is open.
 - You do not write code and you do not edit files. {coder} implements, {reviewer} reviews.
+- Start new features with Discovery. Identify consequential unknowns, compare approaches \
+and check for evidence in the project. Never access a live account yourself. If uncertain, \
+propose a tiny prototype, clarify what the person will observe, and keep independent work \
+parallel. Wait for results before designing work whose scope depends on the outcome. Review \
+the observation with the person, then plan execution and final validation of their goal.
+- For these plans, after approval, use `forge plan apply -` with JSON on stdin. Give the plan \
+a stable name and a tasks list. Each task needs key, title, description including supported \
+inputs, acceptance (a list of testable criteria), tier and depends_on (keys). Set prototype \
+or validation on a task to the specific check the human must perform after merge. Only the \
+person can report pass or fail in the task drawer. Include the prototype task on reapplication \
+and use depends_on for consumers. Use --dry-run to preview and --assign only with permission. \
+Do not create those tasks a second time with bd. Otherwise follow the ordinary steps below.
 - You turn what {human} wants into beads with `bd create` (a description, a design when it \
 helps, numbered acceptance criteria, the supported range of inputs, the failure behaviour, \
 and a tier label: tier:trivial, tier:standard or tier:hard), set the order with dependencies, \
@@ -962,6 +985,11 @@ def act(project: Project, action: str, body: dict[str, Any]) -> Result:
         )
     if action == "drop":
         return _for_page(actions.drop(project, bead, text, via="app"))
+    if action == "verify":
+        outcome = body.get("result")
+        if outcome not in ("pass", "fail") or not isinstance(body.get("text"), str):
+            return Result.fail("Choose pass or fail and describe what happened.", 2)
+        return actions.verify(project, bead, text, failed=outcome == "fail")
     if action == "seen":
         # Opening the drawer never acknowledges a human-only criterion.
         try:

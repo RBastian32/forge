@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from forge import gitops
+from forge import gitops, work
 from forge.api import Project, Result
 from forge.beads import (
     LABEL_BROKEN_MAIN,
@@ -818,6 +818,29 @@ def decide(
             from forge import findings
 
             findings.supersede(project.store.bead_dir(bead_id), max(bead.round, 1))
+        elif action == "decide-fix" and state_of(bead) == "verify":
+            # Start from the current target. A PR for the previous version may still
+            # be visible as MERGED, so give the correction a distinct branch too.
+            branch = gitops.branch_name(bead_id, f"retry {time.time_ns()} {bead.title}")
+            planned = transition(
+                project,
+                bead,
+                action,
+                "human",
+                reason=reason,
+                extra=Update(metadata={META_BRANCH: branch}),
+            )
+            project.store.set_bead_state(
+                bead_id,
+                branch=branch,
+                pr=None,
+                pr_url=None,
+                pr_checked=0,
+                pushed_head=None,
+                head=None,
+                reviewed_head=None,
+                merged_sha=None,
+            )
         else:
             planned = transition(project, bead, action, "human", reason=reason)
     except InvalidTransition as exc:
@@ -889,6 +912,12 @@ def drop(project: Project, bead_id: str, why: str = "", *, via: str = "") -> Res
     reason = (f"({via}) " if via else "") + (why.strip() or "no reason given")
     try:
         bead = project.tracker.show(bead_id)
+        if bead.metadata.get(work.CHECK):
+            for other in project.tracker.list(
+                statuses=("open", "in_progress", "blocked", "deferred")
+            ):
+                if bead_id in other.metadata.get(work.INPUTS, "").split():
+                    return Result.fail(f"Drop dependent work ({other.id}) before {bead_id}.", 2)
         planned = transition(
             project, bead, "drop", "human", reason=reason, extra=Update(add_labels=(LABEL_DROPPED,))
         )
@@ -901,6 +930,31 @@ def drop(project: Project, bead_id: str, why: str = "", *, via: str = "") -> Res
         f"{bead_id} is dropped: closed, nothing merged.",
         data={"bead": bead_id, "state": planned.target},
     )
+
+
+def verify(project: Project, bead_id: str, text: str, *, failed: bool = False) -> Result:
+    """A real observation and the dependency release are one tracker update."""
+    text = text.strip()
+    if not text or len(text) > 1000:
+        return Result.fail("Describe what you observed in 1–1000 characters.", 2)
+    outcome = "fail" if failed else "pass"
+    try:
+        planned = transition(
+            project,
+            bead_id,
+            "check-failed" if failed else "verified",
+            "human",
+            reason=text,
+            extra=Update(metadata={work.EVIDENCE: text, work.OUTCOME: outcome}),
+        )
+    except InvalidTransition as exc:
+        return Result.fail(f"{bead_id}: {exc}", 2)
+    message = (
+        "Check failed. Dependent work waits. Revise the approach and check again."
+        if failed
+        else "Check passed. Dependent tasks can proceed when ready."
+    )
+    return Result(True, message, data={"bead": bead_id, "state": planned.target})
 
 
 def done(project: Project, bead_id: str) -> Result:

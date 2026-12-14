@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from forge import work
 from forge.beads import LOOP, ROUND, TIER, Bead, Update, labels_with
 from forge.config import TIERS, Config
 
@@ -28,6 +29,7 @@ STATES: tuple[str, ...] = (
     "rebased",  # rebase done; code checks whether the diff changed
     "merge-wait",  # passed; waiting in the merge queue (local mode)
     "merge",  # passed; the pull request waits for the human (pr mode)
+    "verify",  # merged, still blocks consumers until a person verifies the result
     "accept",  # merged and closed; the human looks it over (local mode)
     "escalated",  # a spec question for the human
     "parked",  # needs the human for another reason
@@ -50,6 +52,7 @@ WAITING_ON: dict[str, str] = {
     "merge-wait": "forge",
     "merge": "human",
     "accept": "human",
+    "verify": "human",
     "escalated": "human",
     "parked": "human",
     "blocked": "coder",
@@ -213,11 +216,28 @@ RULES: tuple[Rule, ...] = (
         status="closed",
         note="Pull request merged. {reason}",
     ),
+    Rule(
+        "verified",
+        ("verify",),
+        (HUMAN,),
+        "done",
+        "keep",
+        status="closed",
+        note="Verified by {human}: {reason}",
+    ),
+    Rule(
+        "check-failed",
+        ("verify",),
+        (HUMAN,),
+        "verify",
+        "keep",
+        note="Check failed for {human}: {reason}",
+    ),
     Rule("done", ("accept",), (HUMAN, FORGE), "done", "keep", status="keep", note="Accepted."),
     # ---- the human decides ----
     Rule(
         "decide-fix",
-        ("escalated", "parked", "blocked", "accept", "merge", "merge-wait"),
+        ("escalated", "parked", "blocked", "accept", "verify", "merge", "merge-wait"),
         (HUMAN,),
         "coding",
         "coder",
@@ -354,6 +374,9 @@ def plan(
 
     target = rule.target
     assignee_role = rule.assignee
+    checkpoint = action in ("merged", "pr-merged") and bool(bead.metadata.get(work.CHECK))
+    if checkpoint:
+        target, assignee_role = "verify", "human"
     if target == PASS:
         # In local mode forge merges itself. A bead whose base is not the
         # project's base (a planned child of an epic) merges into that branch
@@ -382,6 +405,8 @@ def plan(
         add.append(f"{ROUND}{new_round}")
 
     new_status: str | None = rule.status if status is None else status
+    if checkpoint:
+        new_status = "in_progress"
     if new_status == "keep" or new_status == bead.status:
         new_status = None
     if action == "decide-fix" and bead.status == "closed":
