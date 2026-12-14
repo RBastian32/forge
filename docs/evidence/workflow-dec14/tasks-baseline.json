@@ -1,0 +1,62 @@
+{
+  "case": "tasks",
+  "contract": "87dbde24038940a9195a66848eac8737fe3adfd7a4570d280878f3ee20e3924d",
+  "design": {
+    "goal": "Write one JavaScript function that accepts an array of tasks with ASCII string ids, ISO due dates and boolean done values. Exclude completed tasks, sort unfinished tasks by ascending due date and then ascending alphabetical id, and return only their ids. Return an empty array when there are no unfinished tasks.",
+    "check": "",
+    "validation": "The returned array contains every unfinished task\u2019s id in earliest-due-first order, with alphabetical ordering for equal due dates. Completed tasks are absent. Empty input and fully completed task lists produce an empty array."
+  },
+  "initial": "async input => input.filter(task => !task.done).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(task => task.id)",
+  "code": "async input => input.filter(task => !task.done).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(task => task.id)",
+  "first": {
+    "empty-queue": true,
+    "finished-only": true,
+    "earliest": true,
+    "tie-break": true
+  },
+  "final": {
+    "empty-queue": true,
+    "finished-only": true,
+    "earliest": true,
+    "tie-break": true
+  },
+  "review": "",
+  "repair": false,
+  "held": false,
+  "verified": false,
+  "first_seconds": 12.674,
+  "seconds": 17.223,
+  "state": "accept",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 6.231,
+      "tokens": 13975,
+      "cached": 0,
+      "output": 118,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 5.698,
+      "tokens": 12687,
+      "cached": 0,
+      "output": 81,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 4.021,
+      "tokens": 12728,
+      "cached": 0,
+      "output": 15,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "baseline",
+  "model": "gpt-6.3-astra",
+  "revision": "2dc16300976ab01662d686a33346cd2e747d6a29"
+}

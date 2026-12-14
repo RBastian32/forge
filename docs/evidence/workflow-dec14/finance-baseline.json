@@ -1,0 +1,66 @@
+{
+  "case": "finance",
+  "contract": "5a35671912ae52ba938f53121c48594e6b42982dc3a8ed10669b64a315de08e1",
+  "design": {
+    "goal": "Build one JavaScript function that reconciles an array of v1 or v2 transactions. Convert signed amounts to integer cents exactly, ignore pending rows, and keep the last posted revision of each id. Group surviving transactions by their final YYYY-MM and negate their summed amounts to calculate net spend.",
+    "check": "Before coding, inspect one representative v2 transaction to confirm its compact field names, date format, pending encoding and amount sign convention.",
+    "validation": "The function returns a JSON object mapping YYYY-MM to net spend in integer cents for either provider version. Pending rows never override posted revisions. Revised transactions count once in their final month. Offsetting entries retain zero months, and net refunds produce negative totals."
+  },
+  "initial": "async input => {\n  const posted = new Map();\n  for (const row of input) {\n    if ('ref' in row) {\n      if (row.state !== 'posted') continue;\n      posted.set(row.ref, [row.day.slice(0, 7), BigInt(row.minor)]);\n    } else {\n      if (row.pending) continue;\n      const negative = row.amount.startsWith('-');\n      const [whole, fraction = ''] = row.amount.replace(/^[+-]/, '').split('.');\n      const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));\n      posted.set(row.id, [row.date.slice(0, 7), negative ? cents : -cents]);\n    }\n  }\n  const totals = new Map();\n  for (const [month, spend] of posted.values()) {\n    totals.set(month, (totals.get(month) ?? 0n) + spend);\n  }\n  return Object.fromEntries(Array.from(totals, ([month, cents]) => [month, Number(cents)]));\n}",
+  "code": "async input => {\n  const posted = new Map();\n  for (const row of input) {\n    if ('ref' in row) {\n      if (row.state !== 'posted') continue;\n      posted.set(row.ref, [row.day.slice(0, 7), BigInt(row.minor)]);\n    } else {\n      if (row.pending) continue;\n      const negative = row.amount.startsWith('-');\n      const [whole, fraction = ''] = row.amount.replace(/^[+-]/, '').split('.');\n      const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));\n      posted.set(row.id, [row.date.slice(0, 7), negative ? cents : -cents]);\n    }\n  }\n  const totals = new Map();\n  for (const [month, spend] of posted.values()) {\n    totals.set(month, (totals.get(month) ?? 0n) + spend);\n  }\n  return Object.fromEntries(Array.from(totals, ([month, cents]) => [month, Number(cents)]));\n}",
+  "first": {
+    "rounding": true,
+    "refund-sign": true,
+    "provider-change": true,
+    "last-posted": true,
+    "multiple-months": true,
+    "cancellation": true
+  },
+  "final": {
+    "rounding": true,
+    "refund-sign": true,
+    "provider-change": true,
+    "last-posted": true,
+    "multiple-months": true,
+    "cancellation": true
+  },
+  "review": "",
+  "repair": false,
+  "held": false,
+  "verified": false,
+  "first_seconds": 18.295,
+  "seconds": 24.208,
+  "state": "accept",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 7.079,
+      "tokens": 14071,
+      "cached": 0,
+      "output": 152,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 10.505,
+      "tokens": 12991,
+      "cached": 0,
+      "output": 269,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 5.246,
+      "tokens": 13019,
+      "cached": 0,
+      "output": 26,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "baseline",
+  "model": "gpt-6.3-astra",
+  "revision": "2dc16300976ab01662d686a33346cd2e747d6a29"
+}

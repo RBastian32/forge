@@ -1,0 +1,64 @@
+{
+  "case": "concepts",
+  "contract": "fd2997c57c320ddcb7ba82b77b5e79a19b1cbfd7a129612b0031c602e0488457",
+  "design": {
+    "goal": "Build a JS function accepting an array of slide text strings. Skip slides headed Practice Exam or Answer Key. Read only explicit Concept: or Topic: lines, ignoring case and surrounding whitespace. Split on semicolons, trim topics and discard blanks. Deduplicate case-insensitively, preserving first spelling and occurrence order. Return [{topic,slide}] with 1-based original slide numbers.",
+    "check": "",
+    "validation": "Each unique topic appears once, in first occurrence order, with its original spelling and first eligible source slide. Excluded slides, unlabeled text and blank entries contribute nothing. Empty input or no eligible topics yields an empty array."
+  },
+  "initial": "async input => {\n  const result = [], seen = new Set();\n  input.forEach((text, index) => {\n    const lines = text.split(/\\r\\n?|\\n/).map(line => line.trim());\n    const heading = lines.find(Boolean) || '';\n    if (/^(?:practice\\s+exam|answer\\s+key)\\b/i.test(heading)) return;\n    for (const line of lines) {\n      const match = /^(?:concept|topic)\\s*:\\s*(.*)$/i.exec(line);\n      if (!match) continue;\n      for (const part of match[1].split(';')) {\n        const topic = part.trim();\n        const key = topic.toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        result.push({topic, slide: index + 1});\n      }\n    }\n  });\n  return result;\n}",
+  "code": "async input => {\n  const result = [], seen = new Set();\n  input.forEach((text, index) => {\n    const lines = text.split(/\\r\\n?|\\n/).map(line => line.trim());\n    const heading = lines.find(Boolean) || '';\n    if (/^(?:practice\\s+exam|answer\\s+key)\\b/i.test(heading)) return;\n    for (const line of lines) {\n      const match = /^(?:concept|topic)\\s*:\\s*(.*)$/i.exec(line);\n      if (!match) continue;\n      for (const part of match[1].split(';')) {\n        const topic = part.trim();\n        const key = topic.toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        result.push({topic, slide: index + 1});\n      }\n    }\n  });\n  return result;\n}",
+  "first": {
+    "grounded": true,
+    "first-evidence": true,
+    "assessments": true,
+    "multi-line": true,
+    "empty-source": true
+  },
+  "final": {
+    "grounded": true,
+    "first-evidence": true,
+    "assessments": true,
+    "multi-line": true,
+    "empty-source": true
+  },
+  "review": "",
+  "repair": false,
+  "held": false,
+  "verified": false,
+  "first_seconds": 15.813,
+  "seconds": 20.753,
+  "state": "accept",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 6.998,
+      "tokens": 14042,
+      "cached": 0,
+      "output": 141,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 8.046,
+      "tokens": 12911,
+      "cached": 0,
+      "output": 232,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 3.994,
+      "tokens": 12918,
+      "cached": 0,
+      "output": 15,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "baseline",
+  "model": "gpt-6.3-astra",
+  "revision": "2dc16300976ab01662d686a33346cd2e747d6a29"
+}

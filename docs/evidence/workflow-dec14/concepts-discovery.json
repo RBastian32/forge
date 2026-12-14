@@ -1,0 +1,64 @@
+{
+  "case": "concepts",
+  "contract": "fd2997c57c320ddcb7ba82b77b5e79a19b1cbfd7a129612b0031c602e0488457",
+  "design": {
+    "goal": "Implement a JS function taking an array of slide text strings. Return unique {topic, slide} objects in first occurrence order, using 1-based slide numbers. Read only explicit Concept: or Topic: lines, ignoring case and surrounding whitespace. Split on semicolons, trim and skip blanks. Deduplicate case-insensitively, preserving first spelling. Skip slides headed Practice Exam or Answer Key.",
+    "check": "",
+    "validation": "Run the function on representative slides and confirm every returned topic is explicitly listed, appears once in first occurrence order with its original spelling and first eligible slide number, and excludes blank topics and topics from skipped slides. Confirm empty input returns an empty array."
+  },
+  "initial": "async (input) => {\n  const seen = new Set();\n  const result = [];\n  input.forEach((text, index) => {\n    const lines = text.split(/\\r\\n?|\\n/);\n    const heading = lines.find(line => line.trim())?.trim() || '';\n    if (/^(?:practice\\s+exam|answer\\s+key)\\b/i.test(heading)) return;\n    for (const line of lines) {\n      const match = line.match(/^\\s*(?:concept|topic)\\s*:\\s*(.*)$/i);\n      if (!match) continue;\n      for (const part of match[1].split(';')) {\n        const topic = part.trim();\n        const key = topic.toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        result.push({ topic, slide: index + 1 });\n      }\n    }\n  });\n  return result;\n}",
+  "code": "async (input) => {\n  const seen = new Set();\n  const result = [];\n  input.forEach((text, index) => {\n    const lines = text.split(/\\r\\n?|\\n/);\n    const heading = lines.find(line => line.trim())?.trim() || '';\n    if (/^(?:practice\\s+exam|answer\\s+key)\\b/i.test(heading)) return;\n    for (const line of lines) {\n      const match = line.match(/^\\s*(?:concept|topic)\\s*:\\s*(.*)$/i);\n      if (!match) continue;\n      for (const part of match[1].split(';')) {\n        const topic = part.trim();\n        const key = topic.toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        result.push({ topic, slide: index + 1 });\n      }\n    }\n  });\n  return result;\n}",
+  "first": {
+    "grounded": true,
+    "first-evidence": true,
+    "assessments": true,
+    "multi-line": true,
+    "empty-source": true
+  },
+  "final": {
+    "grounded": true,
+    "first-evidence": true,
+    "assessments": true,
+    "multi-line": true,
+    "empty-source": true
+  },
+  "review": "",
+  "repair": false,
+  "held": false,
+  "verified": false,
+  "first_seconds": 15.84,
+  "seconds": 20.475,
+  "state": "done",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 7.114,
+      "tokens": 14073,
+      "cached": 0,
+      "output": 147,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 7.878,
+      "tokens": 12918,
+      "cached": 0,
+      "output": 239,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 3.646,
+      "tokens": 12928,
+      "cached": 0,
+      "output": 15,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "discovery",
+  "model": "gpt-6.3-astra",
+  "revision": "e8aec9a85590837f5e439f1b802195b5f9dba56a"
+}

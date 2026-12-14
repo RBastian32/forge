@@ -1,0 +1,15 @@
+{
+  "model": "gpt-6.3-astra",
+  "refs": {
+    "baseline": "2dc16300976ab01662d686a33346cd2e747d6a29",
+    "discovery": "e8aec9a85590837f5e439f1b802195b5f9dba56a"
+  },
+  "cases": [
+    "portal",
+    "concepts",
+    "finance",
+    "tasks",
+    "maintenance"
+  ],
+  "driver": "6fabd21c96e87ee33eb978bbfa270b05e9a339da64f5ba1ada68b3f65c5360de"
+}

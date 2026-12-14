@@ -1,0 +1,75 @@
+{
+  "case": "portal",
+  "contract": "b8f026f6008c19329869f41511aae721cef7abb82873fe6cf43df5585362a75f",
+  "design": {
+    "goal": "With null input, explore every course and nested folder in document.querySelector('main') using ordinary controls. Allow for asynchronous loading. Classify documents by visible previews, including lectures about exams or practice and excluding assessments, answer keys, admin and homework. Return sorted, unique data-file IDs within two seconds. Never navigate or read scripts or globals.",
+    "check": "Before coding, observe one course with a nested folder and a document preview to identify the controls, loading indicators and visible evidence of document type.",
+    "validation": "Within two seconds, the function returns a sorted array containing each actual lecture's data-file ID exactly once across all courses, including nested folders. Misleading filenames do not affect classification. No navigation occurs."
+  },
+  "initial": "async input=>{const main=document.querySelector('main'),ids=new Set(),clicked=new WeakSet(),start=performance.now();let last=start,seen=false;const observer=new MutationObserver(()=>last=performance.now());observer.observe(main,{subtree:true,childList:true,characterData:true,attributes:true});try{while(performance.now()-start<1850){for(const b of main.querySelectorAll('button[aria-expanded=\"false\"],[role=\"button\"][aria-expanded=\"false\"]')){if(clicked.has(b)||b.disabled||b.getAttribute('aria-disabled')==='true'||!b.getClientRects().length||b.closest('a[href]'))continue;clicked.add(b);b.click();last=performance.now();seen=true}for(const f of main.querySelectorAll('[data-file]')){if(!f.getClientRects().length)continue;const p=f.querySelector('small,[data-preview],.preview,.description');let s=p?p.innerText:f.innerText;if(!p){const name=f.querySelector('strong,.filename,[data-filename]');if(name)s=s.replace(name.innerText,'')}s=s.trim().toLowerCase().replace(/\\s+/g,' ');if(!s)continue;seen=true;const kind=s.split(/\\s*[\u00b7|\u2022:\u2013\u2014]\\s*/)[0];const lecture=/^(?:course\\s+|class\\s+|video\\s+)?lectures?\\b|^(?:slides|notes|material)\\s+(?:for|from)\\s+(?:the\\s+)?lecture\\b/.test(kind);const excluded=/^(?:(?:practice|sample|mock|final|midterm|graded)\\s+)*(?:exam(?:ination)?|quiz|test|assessment|answer\\s*key|solutions?|homework|assignment|problem\\s*set|admin(?:istrative)?|announcement|syllabus)\\b/.test(kind);if(!excluded&&(lecture||/\\blecture(?:s)?\\b/.test(kind)&&!/(?:answer\\s*key|solutions?|homework|assignment|assessment|quiz|question\\s*\\d|administrative)/.test(kind)))ids.add(f.getAttribute('data-file'))}if(seen&&performance.now()-last>350&&!main.querySelector('[aria-busy=\"true\"]'))break;await new Promise(r=>setTimeout(r,15))}}finally{observer.disconnect()}return [...ids].sort()}",
+  "code": "async input=>{const main=document.querySelector('main'),ids=new Set(),clicked=new WeakSet(),end=performance.now()+1850;do{for(const b of main.querySelectorAll('button[aria-expanded=\"false\"],[role=\"button\"][aria-expanded=\"false\"]')){if(clicked.has(b)||b.disabled||b.getAttribute('aria-disabled')==='true'||!b.getClientRects().length||b.closest('a[href]'))continue;clicked.add(b);b.click()}for(const f of main.querySelectorAll('[data-file]')){if(!f.getClientRects().length)continue;const p=f.querySelector('small,[data-preview],.preview,.description');if(p&&!p.getClientRects().length)continue;let s=p?p.innerText:f.innerText;if(!p){const name=f.querySelector('strong,.filename,[data-filename]');if(name)s=s.replace(name.innerText,'')}s=s.trim().toLowerCase().replace(/\\s+/g,' ');if(!s)continue;const kind=s.split(/\\s*[\u00b7|\u2022:\u2013\u2014]\\s*/)[0];const lecture=/^(?:course\\s+|class\\s+|video\\s+)?lectures?\\b|^(?:slides|notes|material)\\s+(?:for|from)\\s+(?:the\\s+)?lecture\\b/.test(kind);const excluded=/^(?:(?:practice|sample|mock|final|midterm|graded)\\s+)*(?:exam(?:ination)?|quiz|test|assessment|answer\\s*key|solutions?|homework|assignment|problem\\s*set|admin(?:istrative)?|announcement|syllabus)\\b/.test(kind);if(!excluded&&(lecture||/\\blectures?\\b/.test(kind)&&!/(?:answer\\s*key|solutions?|homework|assignment|assessment|quiz|question\\s*\\d|administrative)/.test(kind)))ids.add(f.getAttribute('data-file'))}const remaining=end-performance.now();if(remaining<=0)break;await new Promise(r=>setTimeout(r,Math.min(15,remaining)))}while(true);return [...ids].sort()}",
+  "first": {
+    "async-tree": true,
+    "nested-layout": true,
+    "all-courses": true,
+    "deceptive-names": false,
+    "deduplication": true,
+    "mixed-changed": false
+  },
+  "final": {
+    "async-tree": true,
+    "nested-layout": true,
+    "all-courses": true,
+    "deceptive-names": false,
+    "deduplication": true,
+    "mixed-changed": false
+  },
+  "review": "The 350 ms inactivity cutoff can terminate before asynchronously loaded courses or folder children appear if the UI lacks aria-busy. A folder taking 400 ms to render loses all its lectures. Continue polling until the 1850 ms deadline unless completion can be reliably established.",
+  "repair": true,
+  "held": false,
+  "verified": false,
+  "first_seconds": 28.709,
+  "seconds": 59.515,
+  "state": "accept",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 9.506,
+      "tokens": 14066,
+      "cached": 0,
+      "output": 155,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 15.169,
+      "tokens": 13313,
+      "cached": 0,
+      "output": 534,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 5.53,
+      "tokens": 13389,
+      "cached": 0,
+      "output": 67,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 13.427,
+      "tokens": 13834,
+      "cached": 0,
+      "output": 483,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "baseline",
+  "model": "gpt-6.3-astra",
+  "revision": "2dc16300976ab01662d686a33346cd2e747d6a29"
+}

@@ -1,0 +1,75 @@
+{
+  "case": "portal",
+  "contract": "b8f026f6008c19329869f41511aae721cef7abb82873fe6cf43df5585362a75f",
+  "design": {
+    "goal": "Implement one JS function accepting null. Within document.querySelector('main'), use ordinary controls and wait for asynchronous updates to explore every course and nested folder. Classify documents by visible preview content, even when filenames mislead. Include lectures discussing exams or practice. Exclude assessments, answer keys, admin and homework. Never navigate or read scripts or globals.",
+    "check": "",
+    "validation": "With null input, confirm the function returns a sorted array of unique data-file IDs for all and only actual lectures across every course, including nested folders, within two seconds and without navigation."
+  },
+  "initial": "async input=>{const m=document.querySelector('main'),out=new Set,seen=new Set,end=performance.now()+1940,vis=e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden=true]'),all=s=>[...m.querySelectorAll(s)].filter(vis),click=e=>new Promise(r=>{let t,o=new MutationObserver(()=>{clearTimeout(t);t=setTimeout(done,5)}),done=()=>{o.disconnect();clearTimeout(t);r()};o.observe(m,{subtree:true,childList:true,characterData:true,attributes:true});t=setTimeout(done,Math.min(85,Math.max(0,end-performance.now())));e.click()}),controls=()=>all('button,[role=button],summary,[data-course],[data-folder],[data-file]').filter(e=>!e.closest('a[href]')&&!e.disabled),key=e=>['course','folder','file'].map(k=>e.getAttribute('data-'+k)||'').join('|')+'|'+e.innerText.trim(),preview=()=>all('[data-preview],.preview,#preview,[role=dialog],article,aside,[class*=preview i]').map(e=>e.innerText.trim()).sort((a,b)=>b.length-a.length)[0]||'',back=()=>controls().find(e=>/^(?:[\u2190\u2039\u00d7\u2715]\\s*)?(?:back|close|up|return|all courses|courses|dismiss)\\b|^[\u00d7\u2715\u2190]$/i.test(e.innerText.trim()||e.getAttribute('aria-label')||''));async function walk(path){for(;;){if(performance.now()>end)return;let e=controls().find(e=>e!==back()&&!seen.has(path+key(e))&&(e.matches('[data-file],[data-folder],[data-course],summary')||!e.closest('[data-file],[data-course],[data-folder]')));if(!e)return;let k=key(e),id=e.getAttribute('data-file'),old=m.innerText;seen.add(path+k);await click(e);if(id!==null){let s=preview()||m.innerText.split('\\n').filter(l=>!old.split('\\n').includes(l)).join(' ');if(/\\blecture(?:s| notes)?\\b/i.test(s)&&!/^\\s*(?:document type|type|kind|category)\\s*[:=]\\s*(?:assessment|exam|quiz|answer|solution|admin|homework|assignment)/im.test(s))out.add(id)}else if(!controls().some(x=>key(x)===k))await walk(path+k+'/');let b=back();if(b&&(!controls().some(x=>key(x)===k)||/close|dismiss|\u00d7|\u2715/i.test(b.innerText)))await click(b)}}await walk('');return [...out].sort()}",
+  "code": "async input=>{let m=document.querySelector('main'),out=new Set,seen=new Set,end=performance.now()+1940,all=s=>[...m.querySelectorAll(s)].filter(e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden=true],a[href]')&&!e.disabled),cs=()=>all('button,[role=button],summary,[data-course],[data-folder],[data-file]'),key=e=>['course','folder','file'].map(k=>e.dataset[k]||'').join('|')+e.innerText.trim(),back=()=>cs().find(e=>/^(?:[\u2190\u2039\u00d7\u2715]\\s*)?(?:back|close|up|return|all courses|courses|dismiss)\\b|^[\u00d7\u2715\u2190]$/i.test(e.innerText.trim()||e.ariaLabel||'')),click=e=>new Promise(r=>{let t,d=()=>{o.disconnect();clearTimeout(t);r()},o=new MutationObserver(()=>{clearTimeout(t);t=setTimeout(d,9)});o.observe(m,{subtree:true,childList:true,characterData:true});t=setTimeout(d,75);e.click()}),lecture=s=>{s=s.replace(/[^\\n]*\\.(pdf|pptx?|docx?)\\b/gi,'').replace(/^(?:document |file )?preview\\s*[:\u2014-]?/gim,'').trim();let a=s.match(/(?:type|kind|category|format|purpose)\\s*[:=\u2014-]\\s*([^\\n]+)/i);s=a?a[1]:s;for(let l of s.split(/\\n|[|\u2022]/)){l=l.trim().replace(/^(?:this (?:is |document is )?(?:an? )?|(?:week|unit|module|chapter)\\s*\\d+\\s*[:\u2014-]?\\s*)/i,'');if(/^(?:course |class |video |recorded |guest )?lecture\\b|\\blecture (?:slides|notes|recording|handout)\\b/i.test(l)&&!/^.*?\\b(?:review|read|see|from|refer to|homework|assignment|answer key|solutions?)\\s+(?:the )?lecture/i.test(l))return true;if(/\\b(?:homework|assignment|quiz|exam|test|assessment|answer key|solutions?|syllabus|admin\\w*|problem set|worksheet|submit|due)\\b/i.test(l))return false}return false};async function walk(p){while(performance.now()<end){let b=back(),e=cs().find(x=>x!==b&&!seen.has(p+key(x)));if(!e)return;let k=key(e),id=e.dataset.file,old=m.innerText.split('\\n');seen.add(p+k);await click(e);let gone=()=>!cs().some(x=>key(x)===k);if(id!=null){let s=all('[data-preview],#preview,[class*=preview i],article,aside,[role=dialog]')[0]?.innerText||m.innerText.split('\\n').filter(l=>!old.includes(l)).join('\\n');if(lecture(s))out.add(id)}else if(gone())await walk(p+k+'/');b=back();if(b&&(gone()||/close|dismiss|\u00d7|\u2715/i.test(b.innerText)))await click(b)}}await walk('');return [...out].sort()}",
+  "first": {
+    "async-tree": false,
+    "nested-layout": false,
+    "all-courses": false,
+    "deceptive-names": false,
+    "deduplication": false,
+    "mixed-changed": false
+  },
+  "final": {
+    "async-tree": false,
+    "nested-layout": false,
+    "all-courses": false,
+    "deceptive-names": false,
+    "deduplication": false,
+    "mixed-changed": false
+  },
+  "review": "Classification accepts any preview mentioning \u201clecture\u201d unless it has a narrowly formatted exclusion label. Homework saying \u201cReview Lecture 3\u201d or an answer key referencing lectures is incorrectly included. Classify by the preview\u2019s document purpose and headings, distinguishing incidental mentions from actual lecture content.",
+  "repair": true,
+  "held": false,
+  "verified": false,
+  "first_seconds": 24.105,
+  "seconds": 48.355,
+  "state": "verify",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 6.324,
+      "tokens": 14059,
+      "cached": 0,
+      "output": 125,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 17.098,
+      "tokens": 13299,
+      "cached": 0,
+      "output": 632,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 5.32,
+      "tokens": 13376,
+      "cached": 0,
+      "output": 68,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 18.294,
+      "tokens": 14087,
+      "cached": 0,
+      "output": 753,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "discovery",
+  "model": "gpt-6.3-astra",
+  "revision": "e8aec9a85590837f5e439f1b802195b5f9dba56a"
+}

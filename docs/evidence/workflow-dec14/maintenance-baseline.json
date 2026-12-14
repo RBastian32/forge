@@ -1,0 +1,62 @@
+{
+  "case": "maintenance",
+  "contract": "575df57dc23690642a8a420a894dcd2f31b876ae543acc86c57865960d58b976",
+  "design": {
+    "goal": "Repair the existing JavaScript counter. Start at zero and process operations in order. Accept only positive integer quantities for put and take. Ignore invalid quantities and reject any take exceeding the current balance without changing it. Preserve clear and unknown-command handling. Return the ending balance.",
+    "check": "",
+    "validation": "The counter returns the correct ending balance for mixed operations. Valid puts and takes work, invalid quantities and oversized takes leave the balance unchanged, clear resets it to zero, and unknown commands have no effect."
+  },
+  "initial": "async input => input.reduce((n, [k, v]) => {\n  if (k === 'clear') return 0;\n  if (!Number.isInteger(v) || v <= 0) return n;\n  if (k === 'put') return n + v;\n  if (k === 'take' && v <= n) return n - v;\n  return n;\n}, 0)",
+  "code": "async input => input.reduce((n, [k, v]) => {\n  if (k === 'clear') return 0;\n  if (!Number.isInteger(v) || v <= 0) return n;\n  if (k === 'put') return n + v;\n  if (k === 'take' && v <= n) return n - v;\n  return n;\n}, 0)",
+  "first": {
+    "legacy-clear": true,
+    "no-overdraft": true,
+    "valid-use": true,
+    "invalid-values": true
+  },
+  "final": {
+    "legacy-clear": true,
+    "no-overdraft": true,
+    "valid-use": true,
+    "invalid-values": true
+  },
+  "review": "",
+  "repair": false,
+  "held": false,
+  "verified": false,
+  "first_seconds": 11.589,
+  "seconds": 16.189,
+  "state": "accept",
+  "calls": [
+    {
+      "role": "planner",
+      "seconds": 5.912,
+      "tokens": 14006,
+      "cached": 0,
+      "output": 111,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "coder",
+      "seconds": 5.212,
+      "tokens": 12736,
+      "cached": 0,
+      "output": 103,
+      "cost": null,
+      "cost_kind": "unknown"
+    },
+    {
+      "role": "reviewer",
+      "seconds": 4.218,
+      "tokens": 12773,
+      "cached": 0,
+      "output": 15,
+      "cost": null,
+      "cost_kind": "unknown"
+    }
+  ],
+  "arm": "baseline",
+  "model": "gpt-6.3-astra",
+  "revision": "2dc16300976ab01662d686a33346cd2e747d6a29"
+}

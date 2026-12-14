@@ -133,6 +133,8 @@ When you revise an existing plan, run the dry run again. It lists changed fields
 
 ### When the design depends on something untested
 
+[Replay the workflow benchmark](docs/evidence/workflow-method.md) to compare two Forge versions on a simulated course portal and four smaller tasks. [See the measured results](docs/evidence/workflow-dec14.md).
+
 Studio's planning chat and the spec skill look for assumptions that could change the design. For instance, a test with a fictional course page can show that the reader handles that page. A separate check can establish whether the student can actually reach a document through their course site.
 
 1. **Discovery.** Compare available approaches with the evidence and access you have. For a second opinion on a draft, use `forge plan discover <file>`. This asks the configured lead for one review with a $3 session budget. It creates no tasks. The regular dry run uses no model.
