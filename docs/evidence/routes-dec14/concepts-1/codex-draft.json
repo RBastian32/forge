@@ -1,0 +1,17 @@
+{
+  "digest": "46a4fd68b8bdccc1d14d0a7de78976b0cd692eba028706d2fb36754850d7a9b0",
+  "answer": {
+    "code": "async input => {\n  const seen = new Set();\n  const result = [];\n  input.forEach((text, index) => {\n    const lines = text.trim().split(/\\r\\n?|\\n/);\n    if (/^(?:practice\\s+exam|answer\\s+key)\\b/i.test(lines[0])) return;\n    for (const line of lines) {\n      const match = line.match(/^\\s*(?:concept|topic)\\s*:\\s*(.*)$/i);\n      if (!match) continue;\n      for (const item of match[1].split(';')) {\n        const topic = item.trim();\n        const key = topic.toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        result.push({topic, slide: index + 1});\n      }\n    }\n  });\n  return result;\n}"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 8.169,
+    "tokens": 12804,
+    "cached": 11008,
+    "output": 222,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

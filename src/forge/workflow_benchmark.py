@@ -424,6 +424,8 @@ def live_call(
         answer = engine.structured(t, launch)
         if (
             result.exit_code
+            or not t.finished
+            or not t.context_tokens
             or t.is_error
             or not isinstance(answer, dict)
             or not all(isinstance(answer.get(k), str) for k in fields)
@@ -464,7 +466,15 @@ def merge(project: Project, key: str) -> None:
 Ask = Callable[[str, str, list[str]], dict[str, str]]
 
 
-def trial(home: Path, case: str, chrome: Any, ask: Ask) -> dict[str, Any]:
+def trial(
+    home: Path,
+    case: str,
+    chrome: Any,
+    ask: Ask,
+    *,
+    observation: str | None = None,
+    grader: Callable[[str], dict[str, bool]] | None = None,
+) -> dict[str, Any]:
     from importlib.resources import files
 
     from forge import ui
@@ -507,7 +517,7 @@ user outcome. No test answers, invented data or code. Limit each field to 400 ch
     if probe:
         key = ids["probe"]
         actions.transition(project, key, "claim", "forge")
-        evidence = observe(chrome, case)
+        evidence = observation if observation is not None else observe(chrome, case)
         merge(project, key)
         held = target not in ready()
         if project.tracker.show(key).loop == "verify":
@@ -537,7 +547,8 @@ storage, eval, tools or navigation. Use only input and the visible UI where rele
 Keep code under 2500 characters. Implement generally without hardcoding examples."""
     )
     initial = ask("coder", contract, ["code"])["code"]
-    first = grade(chrome, case, initial)
+    score = grader or (lambda code: grade(chrome, case, code))
+    first = score(initial)
     first_seconds = round(time.monotonic() - start, 3)
     review = ask(
         "reviewer",
@@ -564,7 +575,7 @@ Keep code under 2500 characters. Implement generally without hardcoding examples
             "Return the full corrected function. Keep sound behavior.",
             ["code"],
         )["code"]
-    final = grade(chrome, case, code)
+    final = score(code)
     merge(project, target)
     if project.tracker.show(target).loop == "verify":
         out = actions.verify(

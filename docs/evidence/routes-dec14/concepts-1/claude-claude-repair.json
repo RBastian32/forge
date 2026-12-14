@@ -1,0 +1,16 @@
+{
+  "digest": "f216d39ddee9bb2dc75c2cde178dc820da9b9c8ed6858fa6fd37385a33847f54",
+  "answer": {
+    "code": "async (input) => {\n  const seen = new Set();\n  const out = [];\n  input.forEach((text, i) => {\n    const lines = String(text ?? '').split(/\\r\\n|[\\r\\n\\v\\f\\u0085\\u2028\\u2029]/);\n    const heading = (lines.find(l => l.trim()) || '')\n      .trim()\n      .replace(/^[#*_\\s]+/, '')\n      .replace(/[*_\\s]+$/, '')\n      .replace(/\\s+/g, ' ');\n    if (/^(practice exam|answer key)(?=$| ?[:\\-\u2013\u2014(\\[#|.]| \\d)/i.test(heading)) return;\n    for (const line of lines) {\n      const m = line.trim().match(/^(?:[-*\u2022\u2023\u25e6\u25aa]\\s*)?(?:concept|topic)\\s*[:\uff1a](.*)$/i);\n      if (!m) continue;\n      for (const part of m[1].split(';')) {\n        const topic = part.trim();\n        const key = topic.normalize('NFC').toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        out.push({ topic, slide: i + 1 });\n      }\n    }\n  });\n  return out;\n}"
+  },
+  "usage": {
+    "seconds": 7.894,
+    "tokens": 2312,
+    "cached": 0,
+    "output": 932,
+    "cost": 0.014836000000000002,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder"
+}

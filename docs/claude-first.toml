@@ -1,0 +1,28 @@
+# Project routing fragment. Keep Claude on implementation even after Claude writes tests.
+[schedule]
+providers = ["claude", "codex"]
+balance = false
+cross_check = false
+adaptive = "observe"
+
+[rate_limits]
+on_limit = "wait"
+
+[routing]
+ladder = ""
+tester = { engine = "claude", model = "claude-sonnet-5-5", effort = "medium" }
+planner = { engine = "claude", model = "claude-opus-5-5", effort = "high" }
+judge = { engine = "codex", model = "gpt-6.3-astra", effort = "medium" }
+integration = { engine = "codex", model = "gpt-6.3-astra", effort = "high", mode = "full" }
+
+[routing.trivial]
+coder = { engine = "claude", model = "claude-sonnet-5-5", effort = "low" }
+reviewer = { engine = "codex", model = "gpt-6.3-astra", effort = "low", mode = "quick" }
+
+[routing.standard]
+coder = { engine = "claude", model = "claude-sonnet-5-5", effort = "medium" }
+reviewer = { engine = "codex", model = "gpt-6.3-astra", effort = "medium" }
+
+[routing.hard]
+coder = { engine = "claude", model = "claude-opus-5-5", effort = "high" }
+reviewer = { engine = "codex", model = "gpt-6.3-astra", effort = "high", mode = "full" }

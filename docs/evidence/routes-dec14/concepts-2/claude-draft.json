@@ -1,0 +1,17 @@
+{
+  "digest": "b192c01bd9b22ab0ce3a7af2a8107e39707dfa25eed3c4456fda0cc388ec4e1d",
+  "answer": {
+    "code": "async (input) => {\n  const seen = new Set();\n  const out = [];\n  (Array.isArray(input) ? input : []).forEach((text, i) => {\n    if (typeof text !== 'string') return;\n    const lines = text.split(/\\r\\n|\\r|\\n/);\n    const heading = (lines.find(l => l.trim()) || '').trim().replace(/^#+\\s*/, '').replace(/\\s+/g, ' ');\n    if (/^(practice exam|answer key)\\b/i.test(heading)) return;\n    for (const line of lines) {\n      const m = line.trim().match(/^(?:concept|topic)\\s*:(.*)$/i);\n      if (!m) continue;\n      for (const part of m[1].split(';')) {\n        const topic = part.trim();\n        const key = topic.normalize('NFC').toLowerCase();\n        if (!topic || seen.has(key)) continue;\n        seen.add(key);\n        out.push({ topic, slide: i + 1 });\n      }\n    }\n  });\n  return out;\n}"
+  },
+  "usage": {
+    "seconds": 4.337,
+    "tokens": 1521,
+    "cached": 0,
+    "output": 505,
+    "cost": 0.00911,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "A slide may read 'Intro\\nTopic: Friction; Energy'."
+}

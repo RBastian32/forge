@@ -1,0 +1,17 @@
+{
+  "digest": "4e84ebcdc258cd52a310b1b19a40bdba27f0759387c31fc2afe4348aac8168ae",
+  "answer": {
+    "code": "async input=>{const end=performance.now()+1850,seen=new WeakSet(),ids=new Set(),visible=e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden=\"true\"]')&&getComputedStyle(e).visibility==='visible';while(performance.now()<end){const main=document.querySelector('main');if(main){for(const b of main.querySelectorAll('button,[role=\"button\"],summary')){if(seen.has(b)||!visible(b)||b.matches(':disabled,[aria-disabled=\"true\"],[aria-expanded=\"true\"]')||b.closest('[data-file],a')||b.tagName==='SUMMARY'&&b.parentElement.open)continue;seen.add(b);b.click()}for(const f of main.querySelectorAll('[data-file]')){if(!visible(f))continue;const n=f.querySelector('strong,.filename,[data-filename]');let s=f.innerText||'';s=(n?s.replace(n.innerText,''):s.replace(/^.*?\\.(?:pdf|pptx?|docx?)\\b/i,'')).trim().toLowerCase().replace(/\\s+/g,' ');if(!s)continue;const type=s.split(/\\s*[\u00b7|\u2014\u2013:]\\s*|\\s+-\\s+/)[0],teach=/\\b(?:lectures?|slides?|class notes|course notes|lessons?|teaching material|instructional material|learning objectives?|today we|in this class|we (?:will |shall )?(?:explore|derive|introduce|discuss|study|explain|examine|learn|cover)|introduction to|overview of)\\b/,bad=/\\b(?:homework|hw\\s*\\d*|assignments?|problem sets?|worksheets?|quizz?es|quiz|exams?|examinations?|midterms?|finals?|tests?|assessments?|answer keys?|solutions?|grading|rubrics?|admin(?:istrative)?|syllabus|announcements?|polic(?:y|ies)|schedules?|deadlines?|office hours|logistics|submission|due|submit|question\\s*#?\\d+|\\d+\\s*(?:points?|pts?)|multiple choice|true or false)\\b/;const a=type.search(teach),b=type.search(bad);if(b>=0&&(a<0||b<a)||/\\b(?:lecture|slides?)\\s+(?:quiz|test|exam|assignment|homework|answer key)\\b/.test(type))continue;if(a<0&&bad.test(s))continue;ids.add(f.dataset.file)}}await new Promise(r=>setTimeout(r,20))}return [...ids].sort()}"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 16.016,
+    "tokens": 13811,
+    "cached": 0,
+    "output": 590,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

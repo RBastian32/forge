@@ -194,3 +194,71 @@ def test_spec_instructions_offer_parallel_task_fields():
 
     text = files("forge").joinpath("skills/forge-spec/SKILL.md").read_text()
     assert '"writes"' in text and '"work_type"' in text
+
+
+def test_insights_include_coder_usage_across_rework_and_mark_unknown_history(project):
+    store = project.store
+    for sid, outcome in (("first", "return"), ("second", "pass"), ("pending", "")):
+        store.session_record(
+            dict(
+                role="coder",
+                work_type="fix",
+                tier="standard",
+                bead="one",
+                session=sid,
+                engine=HOME.engine,
+                model=HOME.model,
+                effort=HOME.effort,
+                wall_seconds=15,
+                input_tokens=50,
+                cache_read_tokens=20,
+                cache_write_tokens=10,
+                output_tokens=5,
+            )
+        )
+        store.event("state_changed", action="handoff", bead="one", session=sid)
+        if outcome:
+            store.event("state_changed", action=outcome, bead="one", session="review")
+    past(store, ALT, "older", "fix", 60)
+    rows = {r["model"]: r for r in ui.overview(project, [], [])["routes"]}
+    assert rows[HOME.model]["tokens"] == 170
+    assert rows[HOME.model]["cached"] == 40
+    assert rows[HOME.model]["accepted"] == 1
+    assert rows[ALT.model]["tokens"] is None
+    past(store, HOME, "older-same-route", "fix", 60)
+    assert all(r["tokens"] is None for r in ui.overview(project, [], [])["routes"])
+
+
+def test_no_reported_prompt_is_unknown_instead_of_free(project):
+    project.store.session_record(
+        dict(
+            role="coder",
+            bead="one",
+            session="s",
+            wall_seconds=3,
+            outcome="crash",
+            input_tokens=0,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            output_tokens=100,
+        )
+    )
+    row = ui.overview(project, [], [])["routes"][0]
+    assert row["tokens"] is None and row["cached"] is None
+
+
+def test_insights_credit_reported_model_before_requested_alias(project):
+    project.store.session_record(
+        dict(
+            role="coder",
+            bead="one",
+            session="s",
+            wall_seconds=3,
+            engine="claude",
+            model="claude-opus-5-5",
+            requested_model="sonnet",
+        )
+    )
+    project.store.event("state_changed", action="handoff", bead="one", session="s")
+    project.store.event("state_changed", action="pass", bead="one", session="review")
+    assert ui.overview(project, [], [])["routes"][0]["model"] == "claude-opus-5-5"

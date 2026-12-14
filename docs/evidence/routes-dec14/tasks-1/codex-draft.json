@@ -1,0 +1,17 @@
+{
+  "digest": "7c25fdd9411944cf07e5afff4661cc3b953e548d9a1fb547ce7e6319a66e03d3",
+  "answer": {
+    "code": "async input => input.filter(task => !task.done).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(task => task.id)"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 6.938,
+    "tokens": 12624,
+    "cached": 0,
+    "output": 81,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

@@ -859,12 +859,19 @@ function renderOutcomes(o) {
   const rows = o.routes.filter(r => !type || r.work_type === type);
   $("outcomes").replaceChildren(...rows.map(r => {
     const item = el("article");
-    const cost = r.cost === null ? "unpriced" : money(r.cost / r.accepted);
+    const cost = !r.accepted || r.cost === null ? "unpriced" : money(r.cost / r.accepted);
     const detail = r.accepted ? (r.seconds / r.accepted).toFixed(1) + "s · " + cost + " per acceptance" : "No accepted work yet";
     item.append(el("b", "", r.model + (r.effort ? " · " + r.effort : "")),
       el("div", "small soft", [r.engine, r.tier, r.work_type].join(" · ")),
       gauge(r.accepted / r.attempts),
       el("span", "small", r.accepted + "/" + r.attempts + " accepted · " + detail));
+    if (r.tokens != null) {
+      const usage = r.tokens.toLocaleString() + " tokens total · " + r.cached.toLocaleString() + " cached";
+      const average = r.accepted ? " · " + Math.round(r.tokens / r.accepted).toLocaleString() + " tokens per acceptance" : "";
+      item.append(el("div", "small soft", usage + average));
+    } else {
+      item.append(el("div", "small soft", "Token usage unavailable"));
+    }
     return item;
   }));
   if (!rows.length) $("outcomes").append(el("p", "soft", "Results appear after a coding attempt has an outcome."));

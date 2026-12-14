@@ -1,0 +1,16 @@
+{
+  "digest": "20948c42ef34082d6a71261c8dc59a2502e9d5d5ff601b42d972cbc929aa670c",
+  "answer": {
+    "problem": "Any non-title row text (e.g. \"PDF \u00b7 2 MB\" or a date) is treated as the document's content, so its preview is never opened and misleading quizzes or answer keys pass as lectures. Fix: for every file with a preview control, open it, wait for that file's preview, and classify from it; use row descriptions only when no preview exists."
+  },
+  "usage": {
+    "seconds": 5.711,
+    "tokens": 2992,
+    "cached": 0,
+    "output": 499,
+    "cost": 0.014957999999999999,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "reviewer"
+}

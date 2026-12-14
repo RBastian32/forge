@@ -128,6 +128,9 @@ def test_desktop_overview_interactions_and_mobile_layout(project):
     history(project.cfg)
     lessons.add(project.cfg, "Check chart labels")
     data = dict(ui.snapshot(project), app={"projects": []})
+    for row in data["overview"]["routes"]:
+        if row["work_type"] == "refactor":
+            row.update(tokens=900, cached=150)
     with sync_playwright() as pw:
         binary = shutil.which("google-chrome") or shutil.which("chromium")
         engine = pw.chromium.launch(
@@ -149,6 +152,8 @@ def test_desktop_overview_interactions_and_mobile_layout(project):
         page.locator("#insights").click()
         page.locator("#workfilter").select_option("refactor")
         assert "refactor" in page.locator("#outcomes").inner_text()
+        assert "300 tokens per acceptance" in page.locator("#outcomes").inner_text()
+        assert "150 cached" in page.locator("#outcomes").inner_text()
         assert "fix" not in page.locator("#outcomes").inner_text()
         assert "Check chart labels" in page.locator("#drawerbody").inner_text()
         page.keyboard.press("Escape")

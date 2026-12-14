@@ -1,0 +1,17 @@
+{
+  "digest": "a2bac4016553e71efd8d44e714000d52a1b4d1a7dd15d080c41041da34496d82",
+  "answer": {
+    "code": "async (input) => {\n  const latest = new Map();\n  for (const t of input) {\n    const v2 = t.ref !== undefined;\n    if (v2 ? t.state !== 'posted' : t.pending) continue;\n    let spend;\n    if (v2) {\n      spend = Number(t.minor);\n    } else {\n      const s = String(t.amount).trim();\n      const negative = s.startsWith('-');\n      const [whole, frac = ''] = s.replace(/^[+-]/, '').split('.');\n      let cents = Number(whole || 0) * 100 + Number((frac + '00').slice(0, 2));\n      if (frac.length > 2 && frac[2] >= '5') cents += 1;\n      spend = negative ? cents : -cents;\n    }\n    latest.set(String(v2 ? t.ref : t.id), { month: (v2 ? t.day : t.date).slice(0, 7), spend });\n  }\n  const totals = {};\n  for (const { month, spend } of latest.values()) {\n    totals[month] = (totals[month] || 0) + spend;\n  }\n  return totals;\n}"
+  },
+  "usage": {
+    "seconds": 5.937,
+    "tokens": 1727,
+    "cached": 0,
+    "output": 656,
+    "cost": 0.010839999999999999,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "v2 debit {\"ref\":\"txn\",\"day\":\"2025-05-01\",\"minor\":481,\"state\":\"posted\"}. ref matches v1 id. Refunds are negative minor. Pending rows have state \"pending\"."
+}

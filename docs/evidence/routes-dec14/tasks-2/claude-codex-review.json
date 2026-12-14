@@ -1,0 +1,17 @@
+{
+  "digest": "0bb7aefee85caa881945e9f6bbee357229b560afda6e51dfca77332fa5f3723d",
+  "answer": {
+    "problem": ""
+  },
+  "usage": {
+    "role": "reviewer",
+    "seconds": 4.379,
+    "tokens": 12667,
+    "cached": 0,
+    "output": 15,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "reviewer"
+}

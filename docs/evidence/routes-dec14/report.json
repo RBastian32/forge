@@ -1,0 +1,1581 @@
+{
+  "summary": {
+    "claude-codex": {
+      "trials": 10,
+      "first_pass": 7,
+      "accepted": 8,
+      "checks": 50,
+      "passed": 45,
+      "repairs": 3,
+      "flags": 2,
+      "seconds": 155.941,
+      "tokens": 158700,
+      "output": 12880,
+      "cached": 0
+    },
+    "codex-claude": {
+      "trials": 10,
+      "first_pass": 10,
+      "accepted": 10,
+      "checks": 50,
+      "passed": 50,
+      "repairs": 2,
+      "flags": 2,
+      "seconds": 162.597,
+      "tokens": 172772,
+      "output": 5929,
+      "cached": 11008
+    },
+    "claude-claude": {
+      "trials": 10,
+      "first_pass": 7,
+      "accepted": 8,
+      "checks": 50,
+      "passed": 44,
+      "repairs": 3,
+      "flags": 2,
+      "seconds": 153.177,
+      "tokens": 48323,
+      "output": 16526,
+      "cached": 0
+    }
+  },
+  "trials": [
+    {
+      "case": "portal",
+      "first": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": true,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "final": {
+        "async-tree": true,
+        "nested-layout": false,
+        "all-courses": true,
+        "deceptive-names": false,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "review": "The classifier rejects genuine lectures such as \u201cLecture on practice exams\u201d because its exclusion regex runs before checking lecture indicators. Distinguish document type from topic by matching assessment labels at the start of the preview and prioritizing explicit lecture labels.",
+      "repair": true,
+      "state": "verify",
+      "arm": "claude-codex",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 20.683,
+          "tokens": 3768,
+          "cached": 0,
+          "output": 2603,
+          "cost": 0.030685999999999998,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 5.173,
+          "tokens": 13586,
+          "cached": 0,
+          "output": 61,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 17.621,
+          "tokens": 4979,
+          "cached": 0,
+          "output": 2422,
+          "cost": 0.034444,
+          "cost_kind": "reported",
+          "stage": "claude-codex-repair",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "portal",
+      "first": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": true,
+        "deduplication": true,
+        "mixed-changed": true
+      },
+      "final": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": true,
+        "deduplication": true,
+        "mixed-changed": true
+      },
+      "review": "Classification relies on narrow keywords anywhere in the preview. A real lecture described only by its topic is omitted, and one mentioning office hours, the syllabus or \"question 2\" is rejected. Classify by the preview's document type/header and structure, excluding assessment/admin types, not incidental mentions in lecture content.",
+      "repair": true,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 18.675,
+          "tokens": 13318,
+          "cached": 0,
+          "output": 639,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 5.73,
+          "tokens": 2666,
+          "cached": 0,
+          "output": 424,
+          "cost": 0.013203999999999999,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "coder",
+          "seconds": 15.797,
+          "tokens": 13976,
+          "cached": 0,
+          "output": 598,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-claude-repair",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "portal",
+      "first": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": true,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "final": {
+        "async-tree": true,
+        "nested-layout": false,
+        "all-courses": true,
+        "deceptive-names": false,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "review": "Any non-title row text (e.g. \"PDF \u00b7 2 MB\" or a date) is treated as the document's content, so its preview is never opened and misleading quizzes or answer keys pass as lectures. Fix: for every file with a preview control, open it, wait for that file's preview, and classify from it; use row descriptions only when no preview exists.",
+      "repair": true,
+      "state": "verify",
+      "arm": "claude-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 20.683,
+          "tokens": 3768,
+          "cached": 0,
+          "output": 2603,
+          "cost": 0.030685999999999998,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 5.711,
+          "tokens": 2992,
+          "cached": 0,
+          "output": 499,
+          "cost": 0.014957999999999999,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 24.121,
+          "tokens": 5901,
+          "cached": 0,
+          "output": 3323,
+          "cost": 0.043538,
+          "cost_kind": "reported",
+          "stage": "claude-claude-repair",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "concepts",
+      "first": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": false,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "final": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "review": "",
+      "repair": true,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 4.157,
+          "tokens": 1464,
+          "cached": 0,
+          "output": 449,
+          "cost": 0.008546,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 4.932,
+          "tokens": 12850,
+          "cached": 0,
+          "output": 15,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 8.177,
+          "tokens": 2318,
+          "cached": 0,
+          "output": 936,
+          "cost": 0.014884000000000001,
+          "cost_kind": "reported",
+          "stage": "claude-codex-repair",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "concepts",
+      "first": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "final": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 8.169,
+          "tokens": 12804,
+          "cached": 11008,
+          "output": 222,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 3.872,
+          "tokens": 1591,
+          "cached": 0,
+          "output": 252,
+          "cost": 0.007872,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "concepts",
+      "first": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": false,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "final": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "review": "",
+      "repair": true,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 4.157,
+          "tokens": 1464,
+          "cached": 0,
+          "output": 449,
+          "cost": 0.008546,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 2.466,
+          "tokens": 1520,
+          "cached": 0,
+          "output": 118,
+          "cost": 0.006784,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 7.894,
+          "tokens": 2312,
+          "cached": 0,
+          "output": 932,
+          "cost": 0.014836000000000002,
+          "cost_kind": "reported",
+          "stage": "claude-claude-repair",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "finance",
+      "first": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "final": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 5.937,
+          "tokens": 1727,
+          "cached": 0,
+          "output": 656,
+          "cost": 0.010839999999999999,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 3.705,
+          "tokens": 12940,
+          "cached": 0,
+          "output": 15,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "finance",
+      "first": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "final": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 8.855,
+          "tokens": 12899,
+          "cached": 0,
+          "output": 272,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 3.75,
+          "tokens": 1698,
+          "cached": 0,
+          "output": 232,
+          "cost": 0.00818,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "finance",
+      "first": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "final": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 5.937,
+          "tokens": 1727,
+          "cached": 0,
+          "output": 656,
+          "cost": 0.010839999999999999,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 5.526,
+          "tokens": 1757,
+          "cached": 0,
+          "output": 257,
+          "cost": 0.008566,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "maintenance",
+      "first": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "final": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 3.19,
+          "tokens": 1187,
+          "cached": 0,
+          "output": 199,
+          "cost": 0.005938,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 3.609,
+          "tokens": 12711,
+          "cached": 0,
+          "output": 15,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "maintenance",
+      "first": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "final": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 5.42,
+          "tokens": 12671,
+          "cached": 0,
+          "output": 103,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 2.252,
+          "tokens": 1248,
+          "cached": 0,
+          "output": 90,
+          "cost": 0.005528,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "maintenance",
+      "first": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "final": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 3.19,
+          "tokens": 1187,
+          "cached": 0,
+          "output": 199,
+          "cost": 0.005938,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 2.245,
+          "tokens": 1221,
+          "cached": 0,
+          "output": 57,
+          "cost": 0.005222,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "tasks",
+      "first": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "final": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 2.801,
+          "tokens": 1032,
+          "cached": 0,
+          "output": 97,
+          "cost": 0.004706,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 6.436,
+          "tokens": 12669,
+          "cached": 0,
+          "output": 15,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "tasks",
+      "first": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "final": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 6.938,
+          "tokens": 12624,
+          "cached": 0,
+          "output": 81,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 2.591,
+          "tokens": 1093,
+          "cached": 0,
+          "output": 9,
+          "cost": 0.004422000000000001,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "tasks",
+      "first": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "final": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 1,
+      "calls": [
+        {
+          "seconds": 2.801,
+          "tokens": 1032,
+          "cached": 0,
+          "output": 97,
+          "cost": 0.004706,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 1.647,
+          "tokens": 1096,
+          "cached": 0,
+          "output": 9,
+          "cost": 0.0044340000000000004,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "portal",
+      "first": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": false,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "final": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": false,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "review": "The 400 ms quiet-period exit can miss asynchronously loaded courses or nested folders when one file has appeared and another request has no visible loading indicator. Continue polling and expanding controls until the time budget expires, or use a reliable completion signal.",
+      "repair": true,
+      "state": "verify",
+      "arm": "claude-codex",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 16.688,
+          "tokens": 3400,
+          "cached": 0,
+          "output": 2234,
+          "cost": 0.027,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 4.319,
+          "tokens": 13469,
+          "cached": 0,
+          "output": 61,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 11.747,
+          "tokens": 3850,
+          "cached": 0,
+          "output": 1525,
+          "cost": 0.024546000000000002,
+          "cost_kind": "reported",
+          "stage": "claude-codex-repair",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "portal",
+      "first": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": true,
+        "deduplication": true,
+        "mixed-changed": true
+      },
+      "final": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": true,
+        "deduplication": true,
+        "mixed-changed": true
+      },
+      "review": "Classification is brittle: any passing \u201clecture/slides\u201d mention qualifies, while exclusions mostly match only at the start. \u201cWeek 3 homework: review lecture slides\u201d is included; a real lecture preview without those words is missed. Classify the preview's document type/purpose, not topic mentions, and accept teaching content without keywords.",
+      "repair": true,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 13.388,
+          "tokens": 13175,
+          "cached": 0,
+          "output": 494,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 6.563,
+          "tokens": 2547,
+          "cached": 0,
+          "output": 578,
+          "cost": 0.013652,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "coder",
+          "seconds": 16.016,
+          "tokens": 13811,
+          "cached": 0,
+          "output": 590,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-claude-repair",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "portal",
+      "first": {
+        "async-tree": true,
+        "nested-layout": true,
+        "all-courses": true,
+        "deceptive-names": false,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "final": {
+        "async-tree": true,
+        "nested-layout": false,
+        "all-courses": true,
+        "deceptive-names": false,
+        "deduplication": true,
+        "mixed-changed": false
+      },
+      "review": "Classification checks only the first segment for exclusions, then accepts any mention of \u201clecture\u201d. \u201cWeek 4 \u00b7 Quiz on lecture material\u201d is wrongly included, while \u201cExam strategies \u00b7 Lecture slides\u201d is wrongly excluded. Determine the document type from all preview segments: prefer explicit type labels over titles and incidental mentions.",
+      "repair": true,
+      "state": "verify",
+      "arm": "claude-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 16.688,
+          "tokens": 3400,
+          "cached": 0,
+          "output": 2234,
+          "cost": 0.027,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 7.626,
+          "tokens": 2972,
+          "cached": 0,
+          "output": 704,
+          "cost": 0.016107999999999997,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 17.586,
+          "tokens": 4849,
+          "cached": 0,
+          "output": 2494,
+          "cost": 0.034356,
+          "cost_kind": "reported",
+          "stage": "claude-claude-repair",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "concepts",
+      "first": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "final": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 4.337,
+          "tokens": 1521,
+          "cached": 0,
+          "output": 505,
+          "cost": 0.00911,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 4.541,
+          "tokens": 12872,
+          "cached": 0,
+          "output": 24,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "concepts",
+      "first": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "final": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 7.803,
+          "tokens": 12806,
+          "cached": 0,
+          "output": 222,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 3.071,
+          "tokens": 1523,
+          "cached": 0,
+          "output": 182,
+          "cost": 0.00718,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "concepts",
+      "first": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "final": {
+        "grounded": true,
+        "first-evidence": true,
+        "assessments": true,
+        "multi-line": true,
+        "empty-source": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 4.337,
+          "tokens": 1521,
+          "cached": 0,
+          "output": 505,
+          "cost": 0.00911,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 2.656,
+          "tokens": 1583,
+          "cached": 0,
+          "output": 161,
+          "cost": 0.007294,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "finance",
+      "first": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "final": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 5.952,
+          "tokens": 1768,
+          "cached": 0,
+          "output": 695,
+          "cost": 0.011237999999999998,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 8.915,
+          "tokens": 13017,
+          "cached": 0,
+          "output": 50,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "finance",
+      "first": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "final": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 13.606,
+          "tokens": 12863,
+          "cached": 0,
+          "output": 234,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 4.444,
+          "tokens": 1739,
+          "cached": 0,
+          "output": 316,
+          "cost": 0.008848,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "finance",
+      "first": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "final": {
+        "rounding": true,
+        "refund-sign": true,
+        "provider-change": true,
+        "last-posted": true,
+        "multiple-months": true,
+        "cancellation": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 5.952,
+          "tokens": 1768,
+          "cached": 0,
+          "output": 695,
+          "cost": 0.011237999999999998,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 2.873,
+          "tokens": 1732,
+          "cached": 0,
+          "output": 186,
+          "cost": 0.00804,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "maintenance",
+      "first": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "final": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 2.869,
+          "tokens": 1165,
+          "cached": 0,
+          "output": 176,
+          "cost": 0.005712,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 3.576,
+          "tokens": 12709,
+          "cached": 0,
+          "output": 15,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "maintenance",
+      "first": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "final": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 5.681,
+          "tokens": 12638,
+          "cached": 0,
+          "output": 74,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 2.563,
+          "tokens": 1251,
+          "cached": 0,
+          "output": 111,
+          "cost": 0.005666,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "maintenance",
+      "first": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "final": {
+        "legacy-clear": true,
+        "no-overdraft": true,
+        "valid-use": true,
+        "invalid-values": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 2.869,
+          "tokens": 1165,
+          "cached": 0,
+          "output": 176,
+          "cost": 0.005712,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 2.089,
+          "tokens": 1229,
+          "cached": 0,
+          "output": 66,
+          "cost": 0.005307999999999999,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "tasks",
+      "first": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "final": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-codex",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 2.197,
+          "tokens": 1031,
+          "cached": 0,
+          "output": 97,
+          "cost": 0.004702,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "role": "reviewer",
+          "seconds": 4.379,
+          "tokens": 12667,
+          "cached": 0,
+          "output": 15,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "claude-codex-review",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        }
+      ]
+    },
+    {
+      "case": "tasks",
+      "first": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "final": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "codex-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "role": "coder",
+          "seconds": 4.889,
+          "tokens": 12622,
+          "cached": 0,
+          "output": 81,
+          "cost": null,
+          "cost_kind": "unknown",
+          "stage": "codex-draft",
+          "engine": "codex",
+          "model": "gpt-6.3-astra"
+        },
+        {
+          "seconds": 2.524,
+          "tokens": 1209,
+          "cached": 0,
+          "output": 125,
+          "cost": 0.005582,
+          "cost_kind": "reported",
+          "stage": "codex-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    },
+    {
+      "case": "tasks",
+      "first": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "final": {
+        "empty-queue": true,
+        "finished-only": true,
+        "earliest": true,
+        "tie-break": true
+      },
+      "review": "",
+      "repair": false,
+      "state": "done",
+      "arm": "claude-claude",
+      "repeat": 2,
+      "calls": [
+        {
+          "seconds": 2.197,
+          "tokens": 1031,
+          "cached": 0,
+          "output": 97,
+          "cost": 0.004702,
+          "cost_kind": "reported",
+          "stage": "claude-draft",
+          "role": "coder",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        },
+        {
+          "seconds": 1.926,
+          "tokens": 1096,
+          "cached": 0,
+          "output": 9,
+          "cost": 0.0044340000000000004,
+          "cost_kind": "reported",
+          "stage": "claude-claude-review",
+          "role": "reviewer",
+          "engine": "claude",
+          "model": "claude-sonnet-5-5"
+        }
+      ]
+    }
+  ]
+}

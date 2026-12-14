@@ -1,0 +1,17 @@
+{
+  "digest": "2351e1f92dbdc501d8f67038364834673e00b493b573a45b60ad1268ee60c384",
+  "answer": {
+    "code": "async input => input.reduce((n, [k, v]) => {\n  if (k === 'clear') return 0;\n  if (!Number.isInteger(v) || v <= 0) return n;\n  if (k === 'put') return n + v;\n  if (k === 'take' && v <= n) return n - v;\n  return n;\n}, 0)"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 5.42,
+    "tokens": 12671,
+    "cached": 0,
+    "output": 103,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

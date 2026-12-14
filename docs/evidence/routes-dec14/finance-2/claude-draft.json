@@ -1,0 +1,17 @@
+{
+  "digest": "6413f0d615b8dc080e18c994a49330f1e5d0751d6cdd0dcd67c9120c5398eace",
+  "answer": {
+    "code": "async (input) => {\n  const latest = new Map();\n  const toCents = (text) => {\n    const m = /^\\s*([+-])?(\\d*)(?:\\.(\\d*))?\\s*$/.exec(String(text));\n    if (!m || !(m[2] || m[3]) || /[1-9]/.test((m[3] || '').slice(2))) throw new Error('Invalid amount: ' + text);\n    const cents = Number(m[2] || 0) * 100 + Number((m[3] || '').padEnd(2, '0').slice(0, 2));\n    return m[1] === '-' ? -cents : cents;\n  };\n  for (const row of input) {\n    const v2 = row.ref !== undefined;\n    if (v2 ? row.state === 'pending' : row.pending === true) continue;\n    latest.set(String(v2 ? row.ref : row.id), {\n      month: (v2 ? row.day : row.date).slice(0, 7),\n      spend: v2 ? Number(row.minor) : 0 - toCents(row.amount)\n    });\n  }\n  const totals = {};\n  for (const { month, spend } of latest.values()) {\n    totals[month] = (totals[month] || 0) + spend;\n  }\n  return totals;\n}"
+  },
+  "usage": {
+    "seconds": 5.952,
+    "tokens": 1768,
+    "cached": 0,
+    "output": 695,
+    "cost": 0.011237999999999998,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "v2 debit {\"ref\":\"txn\",\"day\":\"2025-05-01\",\"minor\":481,\"state\":\"posted\"}. ref matches v1 id. Refunds are negative minor. Pending rows have state \"pending\"."
+}

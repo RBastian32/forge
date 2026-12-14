@@ -1,0 +1,17 @@
+{
+  "digest": "fda68f36f165a421bc8dafb1545fb4f146ac6fcc9ebc69a914bc3c6f34598b9f",
+  "answer": {
+    "problem": "The 400 ms quiet-period exit can miss asynchronously loaded courses or nested folders when one file has appeared and another request has no visible loading indicator. Continue polling and expanding controls until the time budget expires, or use a reliable completion signal."
+  },
+  "usage": {
+    "role": "reviewer",
+    "seconds": 4.319,
+    "tokens": 13469,
+    "cached": 0,
+    "output": 61,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "reviewer"
+}

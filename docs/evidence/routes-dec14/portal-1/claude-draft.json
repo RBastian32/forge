@@ -1,0 +1,17 @@
+{
+  "digest": "aef496cbf629e2b499974c06810f47834663a26f33e34fc40c759a7d5c6b2abf",
+  "answer": {
+    "code": "async()=>{const R=document.querySelector('main'),seen=new Map(),done=new WeakSet(),tried=new Set(),t0=Date.now(),sleep=n=>new Promise(r=>setTimeout(r,n));const vis=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';const txt=e=>(e.innerText||'').trim();const q=s=>[...R.querySelectorAll(s)].filter(vis);const pv='[role=dialog],[data-preview],.preview,[aria-label*=review i],output';let last='',changed=Date.now(),pending=null;while(Date.now()-t0<1850){for(const e of q('[data-file]')){const id=e.dataset.file,c=e.cloneNode(true);c.querySelectorAll('strong,button,a,h1,h2,h3,h4').forEach(x=>x.remove());const s=(c.textContent||'').trim();if(!seen.has(id)||s)seen.set(id,s||seen.get(id)||'')}if(pending){const p=q(pv).map(txt).join('\\n').trim();if(p&&(p!==pending.old||Date.now()-pending.t>150)&&!/^loading/i.test(p)){seen.set(pending.id,p);pending=null}else if(Date.now()-pending.t>400)pending=null}let n=0;for(const b of q('[aria-expanded=\"false\"],details:not([open])>summary,button')){if(done.has(b)||b.closest('[data-file]'))continue;if(b.matches('button:not([aria-expanded])')&&!/^(load|show) more/i.test(txt(b)))continue;done.add(b);b.click();n++}const h=R.innerHTML;if(h!==last||n){last=h;changed=Date.now()}const busy=q('[aria-busy=true],[role=progressbar]').length||/\\bloading\\b/i.test(txt(R));if(!pending&&!busy&&Date.now()-changed>120){const e=q('[data-file]').find(x=>!seen.get(x.dataset.file)&&!tried.has(x.dataset.file));const tab=q('[role=tab]').find(x=>!done.has(x));if(e){const id=e.dataset.file;tried.add(id);pending={id,old:q(pv).map(txt).join('\\n').trim(),t:Date.now()};(e.matches('button,a')?e:e.querySelector('button,[role=button]')||e).click();changed=Date.now()}else if(tab){done.add(tab);if(tab.getAttribute('aria-selected')!=='true')tab.click();changed=Date.now()}else if(seen.size&&Date.now()-changed>450)break}await sleep(20)}const lec=s=>{s=s.replace(/^\\W*(document )?preview\\s*[:\\-]?\\s*/i,'').trim();if(!s)return false;const head=s.split(/[\u00b7:|\\n\u2014\u2013]/)[0];if(/answer key|marking|solutions|homework|assignment|assessment|practice (exam|test|quiz)|^admin/i.test(head))return false;if(/\\b(lecture|slides|class notes)\\b/i.test(head))return true;return !/^(mock|sample exam|exam\\b|mid-?term|final\\b|quiz|test\\b|answers?\\b|solution|problem set|worksheet|course admin|administrat|syllabus|schedule|announcement|logistics|polic|grading)|\\b(question\\s*\\d|answer key|submit|due (date|by|on)|total (marks|points)|time allowed|office hours|homework|enrol+ment)\\b/i.test(s)};return [...seen].filter(([,s])=>lec(s)).map(([id])=>id).sort()}"
+  },
+  "usage": {
+    "seconds": 20.683,
+    "tokens": 3768,
+    "cached": 0,
+    "output": 2603,
+    "cost": 0.030685999999999998,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "Initial markup: . After waiting for rendering, clicking each collapsed control and waiting for its children: <button aria-expanded=\"true\">Orchard</button><div><button aria-expanded=\"true\">Week 1</button><div><li data-file=\"sample-a\"><strong>Topic.pdf</strong> <small>Lecture material \u00b7 vectors</small></li><li data-file=\"sample-b\"><strong>Lecture quiz.pdf</strong> <small>Practice exam \u00b7 Question 2</small></li></div></div>"
+}

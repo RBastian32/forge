@@ -1,0 +1,17 @@
+{
+  "digest": "a23c86fcce35bb310387508acd2d87d0b9fb93350aed04c964460005319fa8d5",
+  "answer": {
+    "code": "async (input) => input.filter(t => !t.done).sort((a, b) => a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map(t => t.id)"
+  },
+  "usage": {
+    "seconds": 2.801,
+    "tokens": 1032,
+    "cached": 0,
+    "output": 97,
+    "cost": 0.004706,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "Example: [{\"id\":\"a\",\"due\":\"2025-09-08\",\"done\":false}]."
+}

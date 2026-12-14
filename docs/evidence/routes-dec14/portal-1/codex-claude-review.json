@@ -1,0 +1,16 @@
+{
+  "digest": "b185e4b9dc25707d65ecbf9ebe0b41f58524f3ec90a69a0ca1d3f8b1df1562f5",
+  "answer": {
+    "problem": "Classification relies on narrow keywords anywhere in the preview. A real lecture described only by its topic is omitted, and one mentioning office hours, the syllabus or \"question 2\" is rejected. Classify by the preview's document type/header and structure, excluding assessment/admin types, not incidental mentions in lecture content."
+  },
+  "usage": {
+    "seconds": 5.73,
+    "tokens": 2666,
+    "cached": 0,
+    "output": 424,
+    "cost": 0.013203999999999999,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "reviewer"
+}

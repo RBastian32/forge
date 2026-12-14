@@ -1,0 +1,16 @@
+{
+  "digest": "304b674624b468af4f63533de95181bcd5909d2e07bc53e0337c515509f14e49",
+  "answer": {
+    "problem": "Classification is brittle: any passing \u201clecture/slides\u201d mention qualifies, while exclusions mostly match only at the start. \u201cWeek 3 homework: review lecture slides\u201d is included; a real lecture preview without those words is missed. Classify the preview's document type/purpose, not topic mentions, and accept teaching content without keywords."
+  },
+  "usage": {
+    "seconds": 6.563,
+    "tokens": 2547,
+    "cached": 0,
+    "output": 578,
+    "cost": 0.013652,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "reviewer"
+}

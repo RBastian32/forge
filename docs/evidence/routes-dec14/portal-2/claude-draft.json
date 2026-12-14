@@ -1,0 +1,17 @@
+{
+  "digest": "8e71ffd55fedf2ffc8ca6026eecef1a36d8769b88394639e5b34a6da851c9fe0",
+  "answer": {
+    "code": "async input => {\n  const main = document.querySelector('main');\n  const files = new Map(), clicked = new WeakSet();\n  const shown = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';\n  const bad = /\\b(quiz(zes)?|exams?|examination|tests?|midterm|assessment|answers?|solutions?|marking|rubric|home ?work|assignment|problem (set|sheet)|worksheet|exercise sheet|coursework|admin\\w*|syllabus|schedule|polic(y|ies)|grading|logistics|enrol\\w*|announcement|timetable)\\b/;\n  const good = /\\b(lecture|slides?|class notes|lesson|seminar talk)\\b/;\n  const isLecture = text => {\n    const t = text.toLowerCase().replace(/\\s+/g, ' ').trim();\n    const head = t.split(/\\s*[\u00b7:|\u2014\u2013\u2022]\\s*|\\s+-\\s+|\\.\\s+/)[0];\n    if (/answer key|model answers|solutions?$|not (a )?lecture/.test(head)) return false;\n    if (/^(lecture|slides?|class notes|lesson)( (material|notes|slides?|deck|handout|transcript|recording))?\\b/.test(head)) {\n      return !/^\\S+( \\S+)? (quiz|exam|test|assessment|answers?|solutions?|home ?work|assignment|admin|schedule)\\b/.test(head);\n    }\n    if (bad.test(head)) return false;\n    return good.test(t);\n  };\n  const start = performance.now();\n  let last = '', since = start;\n  while (performance.now() - start < 1750) {\n    for (const b of main.querySelectorAll('[aria-expanded=\"false\"], li[data-file] button, details:not([open]) > summary')) {\n      if (!clicked.has(b) && !b.disabled && shown(b)) {\n        clicked.add(b);\n        b.click();\n      }\n    }\n    for (const el of main.querySelectorAll('[data-file]')) {\n      if (!shown(el)) continue;\n      const copy = el.cloneNode(true);\n      copy.querySelectorAll('strong, button, a, h1, h2, h3, h4').forEach(x => x.remove());\n      const text = copy.textContent.trim();\n      if (text && !/^loading\\W*$/i.test(text)) files.set(el.getAttribute('data-file'), isLecture(text));\n    }\n    const now = performance.now(), html = main.innerHTML;\n    if (html !== last) {\n      last = html;\n      since = now;\n    }\n    const busy = [...main.querySelectorAll('*')].some(e => shown(e) && (e.getAttribute('aria-busy') === 'true' || (!e.children.length && /^\\s*loading\\b.{0,20}$/i.test(e.textContent))));\n    if (files.size && !busy && now - since > 400) break;\n    await new Promise(r => setTimeout(r, 25));\n  }\n  return [...files].filter(x => x[1]).map(x => x[0]).sort();\n}"
+  },
+  "usage": {
+    "seconds": 16.688,
+    "tokens": 3400,
+    "cached": 0,
+    "output": 2234,
+    "cost": 0.027,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "Initial markup: . After waiting for rendering, clicking each collapsed control and waiting for its children: <button aria-expanded=\"true\">Orchard</button><div><button aria-expanded=\"true\">Week 1</button><div><li data-file=\"sample-a\"><strong>Topic.pdf</strong> <small>Lecture material \u00b7 vectors</small></li><li data-file=\"sample-b\"><strong>Lecture quiz.pdf</strong> <small>Practice exam \u00b7 Question 2</small></li></div></div>"
+}

@@ -1,0 +1,17 @@
+{
+  "digest": "1bdb34b66ec8f95090da6b11b1f3d91d50f2effa7dab2f86bd7a640760d231f8",
+  "answer": {
+    "code": "async input=>{const end=performance.now()+1850,seen=new WeakSet(),ids=new Set();let last=performance.now(),count=0;while(performance.now()<end){const main=document.querySelector('main');if(main){const visible=e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden=\"true\"]')&&getComputedStyle(e).visibility!=='hidden';for(const b of main.querySelectorAll('button,[role=\"button\"],summary')){if(seen.has(b)||!visible(b)||b.matches(':disabled,[aria-disabled=\"true\"],[aria-expanded=\"true\"]')||b.closest('[data-file],a')||b.tagName==='SUMMARY'&&b.parentElement.open)continue;seen.add(b);b.click();last=performance.now()}const files=[...main.querySelectorAll('[data-file]')].filter(visible);if(files.length!==count){count=files.length;last=performance.now()}for(const f of files){const name=f.querySelector('strong,.filename,[data-filename]');let s=f.innerText||'';if(name)s=s.replace(name.innerText,'');else s=s.replace(/^.*?\\.(?:pdf|pptx?|docx?)\\b/i,'');s=s.trim().toLowerCase();const lecture=/\\b(?:lectures?|lecture notes|slides?|class notes|course notes|lesson|instructional material|teaching material)\\b/.test(s);const bad=/^(?:(?:practice|mock|sample|past|final|midterm|graded)\\s+)*(?:exam(?:ination)?s?|quizzes|quiz|tests?|assessments?|midterms?|finals?|answer keys?|solutions?|homework|assignments?|problem sets?|admin(?:istrative)?|syllabus|announcements?|policies|schedule|rubric|worksheet)\\b|\\b(?:answer key|question\\s*#?\\d+|points?\\s*[:=]|due date|submit by)\\b/.test(s);if(lecture&&!bad)ids.add(f.dataset.file)}}await new Promise(r=>setTimeout(r,25))}return [...ids].sort()}"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 13.388,
+    "tokens": 13175,
+    "cached": 0,
+    "output": 494,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

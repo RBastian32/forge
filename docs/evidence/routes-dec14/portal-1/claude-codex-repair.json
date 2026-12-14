@@ -1,0 +1,16 @@
+{
+  "digest": "0e71d2933e21a25a6ffb5671326c5f19edac171985308010ae21dde14a246341",
+  "answer": {
+    "code": "async()=>{const R=document.querySelector('main'),S=new Map(),D=new WeakSet(),T=new Set(),t0=Date.now();const q=s=>[...R.querySelectorAll(s)].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'),txt=e=>(e.innerText||'').trim();const pv=()=>q('[role=dialog],[data-preview],.preview,[aria-label*=review i],output').map(txt).join('\\n').trim();let last='',at=t0,p;while(Date.now()-t0<1850){for(const e of q('[data-file]')){const id=e.dataset.file,c=e.cloneNode(true);c.querySelectorAll('strong,button,a,h1,h2,h3,h4').forEach(x=>x.remove());const s=c.textContent.trim();if(!S.has(id)||s)S.set(id,s||S.get(id))}if(p){const v=pv(),d=Date.now()-p.t;if(v&&(v!==p.old||d>150)&&!/^loading/i.test(v)){S.set(p.id,v);p=0}else if(d>400)p=0}let n=0;for(const b of q('[aria-expanded=false],details:not([open])>summary,button')){if(D.has(b)||b.closest('[data-file]')||b.matches('button:not([aria-expanded])')&&!/^(load|show) more/i.test(txt(b)))continue;D.add(b);b.click();n++}if(R.innerHTML!==last||n){last=R.innerHTML;at=Date.now()}if(!p&&Date.now()-at>120&&!q('[aria-busy=true],[role=progressbar]').length&&!/\\bloading\\b/i.test(txt(R))){const e=q('[data-file]').find(x=>!S.get(x.dataset.file)&&!T.has(x.dataset.file)),tab=q('[role=tab]').find(x=>!D.has(x));if(e){const id=e.dataset.file;T.add(id);p={id,old:pv(),t:Date.now()};(e.matches('button,a')?e:e.querySelector('button,[role=button]')||e).click();at=Date.now()}else if(tab){D.add(tab);if(tab.getAttribute('aria-selected')!=='true')tab.click();at=Date.now()}else if(S.size&&Date.now()-at>450)break}await new Promise(r=>setTimeout(r,20))}const lec=s=>{s=(s||'').replace(/^\\W*(document )?preview\\s*[:\\-]?\\s*/i,'').trim();const h=s.split(/[\u00b7:|\\n\u2014\u2013]/)[0].trim();if(!s||/^lecture\\s*(\\d+\\s*)?(quiz|test|exam(?! (prep|review|revision|strateg|technique))|assessment|homework|assignment|answers?|solutions?)\\b|^(lecture\\b.*)?(answer key|marking (scheme|guide))/i.test(h))return false;if(/^(lecture|slides|class notes)\\b/i.test(h))return true;if(/^(answers?\\b|marking|solutions?\\b|homework|assignment|assessment|practice (exam|test|quiz|question|problem)|mock|sample (exam|test)|exam\\b(?!.*lecture$)|mid-?term(?!.*lecture$)|final\\b(?!.*lecture$)|quiz|test\\b|problem (set|sheet)|worksheet|admin|course (admin|info|outline)|syllabus|schedule|announcement|logistics|polic|grading)|answer key/i.test(h))return false;return /\\b(lecture|slides|class notes)\\b/i.test(h)||!/\\b(question\\s*\\d|answer key|submit|due (date|by|on)|total (marks|points)|time allowed|office hours|homework|enrol+ment)\\b/i.test(s)};return [...S].filter(x=>lec(x[1])).map(x=>x[0]).sort()}"
+  },
+  "usage": {
+    "seconds": 17.621,
+    "tokens": 4979,
+    "cached": 0,
+    "output": 2422,
+    "cost": 0.034444,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder"
+}

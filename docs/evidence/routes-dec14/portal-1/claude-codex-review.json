@@ -1,0 +1,17 @@
+{
+  "digest": "7198cf1aa4628b6cd429409ed87a57a895470267d5e6cd3259df7a43832c1eb4",
+  "answer": {
+    "problem": "The classifier rejects genuine lectures such as \u201cLecture on practice exams\u201d because its exclusion regex runs before checking lecture indicators. Distinguish document type from topic by matching assessment labels at the start of the preview and prioritizing explicit lecture labels."
+  },
+  "usage": {
+    "role": "reviewer",
+    "seconds": 5.173,
+    "tokens": 13586,
+    "cached": 0,
+    "output": 61,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "reviewer"
+}

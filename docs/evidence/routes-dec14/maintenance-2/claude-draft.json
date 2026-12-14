@@ -1,0 +1,17 @@
+{
+  "digest": "d28b71cae0b58849f85f32ad314bded8101f4601a64406d1296fa9b07bb766fe",
+  "answer": {
+    "code": "async (ops) => ops.reduce((n, [k, v]) => {\n  if (k === 'clear') return 0;\n  if (!Number.isInteger(v) || v <= 0) return n;\n  if (k === 'put') return n + v;\n  if (k === 'take') return v > n ? n : n - v;\n  return n;\n}, 0)"
+  },
+  "usage": {
+    "seconds": 2.869,
+    "tokens": 1165,
+    "cached": 0,
+    "output": 176,
+    "cost": 0.005712,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "coder",
+  "observation": "Existing callers send [\"clear\"] without a quantity."
+}

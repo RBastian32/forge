@@ -156,7 +156,7 @@ def overview(
     for session, outcome, seconds in adaptive.counted(project.store):
         engine = str(session.get("engine") or "unknown")
         kind = str(session.get("work_type") or "other")
-        model = str(session.get("requested_model") or session.get("model") or engine)
+        model = str(session.get("model") or session.get("requested_model") or engine)
         tier = str(session.get("tier") or "unknown")
         effort = str(session.get("effort") or "")
         key = (engine, model, effort, kind, tier)
@@ -170,6 +170,8 @@ def overview(
                 effort=effort,
                 attempts=0,
                 accepted=0,
+                tokens=0,
+                cached=0,
                 seconds=0.0,
                 cost=0.0,
             ),
@@ -179,6 +181,20 @@ def overview(
         row["seconds"] += seconds
         cost = adaptive.number(session.get("cost_usd"))
         row["cost"] = row["cost"] + cost if cost is not None and row["cost"] is not None else None
+        # Missing usage on a return would understate the cost of an eventual pass.
+        counts = [
+            session.get(k, -1)
+            for k in ("input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens")
+        ]
+        if (
+            row["tokens"] is not None
+            and all(type(v) is int and v >= 0 for v in counts)
+            and any(counts[:3])
+        ):
+            row["tokens"] += sum(counts)
+            row["cached"] += counts[2]
+        else:
+            row["tokens"] = row["cached"] = None
         credit = (key, session["bead"])
         if outcome == "pass" and credit not in credits:
             credits.add(credit)

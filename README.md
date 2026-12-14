@@ -329,6 +329,8 @@ Run `forge lessons search "file or topic"` to see what earlier reviews found. [P
 
 ## Models and usage
 
+The [Claude-first project settings](docs/claude-first.toml) pair Claude implementation with Codex review. See the [three-way comparison and replay instructions](docs/evidence/routes-dec14.md) for results on five small tasks. The Results & lessons drawer shows coder tokens per acceptance by model and work type.
+
 [Adaptive coder routing](docs/ADAPTIVE_ROUTING.md) compares review results, time and estimated cost per accepted task. Add candidates to a tier and run `forge route show` to preview recommendations. Automatic switching is opt-in. The [20-task benchmark](docs/evidence/phase3.md) compares reliability and speed.
 
 The shorter coder prompt is opt-in with `minimal_coder = true` under `[routing]`. [Pilot results and FreeHand replay](docs/CODER_PILOT.md) explain what was measured. The [experimental FreeHand coder](docs/FREEHAND.md) is available on macOS.

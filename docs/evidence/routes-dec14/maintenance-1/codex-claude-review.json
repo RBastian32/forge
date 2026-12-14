@@ -1,0 +1,16 @@
+{
+  "digest": "51c2470d696b1306d60da9eb19902a3f7f0e8734405be319cc3767037342ffed",
+  "answer": {
+    "problem": ""
+  },
+  "usage": {
+    "seconds": 2.252,
+    "tokens": 1248,
+    "cached": 0,
+    "output": 90,
+    "cost": 0.005528,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "reviewer"
+}

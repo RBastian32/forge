@@ -1,0 +1,17 @@
+{
+  "digest": "d58cb14de40feaff9e151770db3e4d9872e756bc7ae6689e4c2fdd8aaa130af1",
+  "answer": {
+    "code": "async input => {\n  const posted = new Map();\n  for (const row of input) {\n    if (row.pending || row.state === 'pending') continue;\n    const id = row.ref ?? row.id;\n    const month = (row.day ?? row.date).slice(0, 7);\n    let cents = row.minor;\n    if (cents === undefined) {\n      const [whole, fraction = ''] = row.amount.replace(/^[+-]/, '').split('.');\n      cents = (Number(whole) * 100 + Number(fraction.padEnd(2, '0'))) * (row.amount.startsWith('-') ? 1 : -1);\n    }\n    posted.set(id, { month, cents });\n  }\n  const totals = {};\n  for (const { month, cents } of posted.values()) {\n    totals[month] = (totals[month] ?? 0) + cents;\n  }\n  return totals;\n}"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 13.606,
+    "tokens": 12863,
+    "cached": 0,
+    "output": 234,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

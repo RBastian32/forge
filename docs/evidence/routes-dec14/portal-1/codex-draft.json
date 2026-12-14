@@ -1,0 +1,17 @@
+{
+  "digest": "bbe1d84b40d5a6a78a14bb8207c867cfd83d3e9472711dbf6b78879c247b4f21",
+  "answer": {
+    "code": "async input=>{const root=document.querySelector('main'),end=performance.now()+1900,ids=new Set,clicked=new WeakSet,wait=ms=>new Promise(r=>setTimeout(r,ms)),visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible';let last='',quiet=0;while(performance.now()<end){let changed=false;for(const b of root.querySelectorAll('button,[role=\"button\"],[aria-expanded],summary')){if(!visible(b)||clicked.has(b)||b.disabled||b.closest('a,[data-file]')||b.getAttribute('aria-expanded')==='true'||b.matches('details[open]>summary'))continue;if(b.getAttribute('aria-expanded')!=='false'&&!b.matches('summary')&&/\\b(download|delete|submit|logout|sign out|back|close|collapse)\\b/i.test(b.innerText))continue;clicked.add(b);b.click();changed=true}for(const f of root.querySelectorAll('[data-file]')){if(!visible(f))continue;const id=f.dataset.file;if(!id)continue;let p=[...f.querySelectorAll('small,[data-preview],.preview,.description,.snippet,p')].filter(visible).map(e=>e.innerText).join(' ').trim();if(!p){p=f.innerText.trim();const name=f.querySelector('strong,b,.filename,[data-filename]');if(name&&visible(name))p=p.replace(name.innerText,'').trim();else p=p.replace(/^.*?\\.(pdf|pptx?|docx?|html?|txt)\\b/i,'').trim()}if(!p)continue;p=p.toLowerCase().replace(/\\s+/g,' ');const lecture=/\\b(lectures?|slides?|class notes?|course notes?|lesson|talk|seminar|recording|instructional material)\\b/.test(p),bad=/\\b(answer keys?|solutions? manual|grading rubric|marking scheme|syllabus|administrative|administration|announcements?|office hours|due date|submit your|points? each)\\b/.test(p),assessment=/^(?:practice |mock |sample |past |midterm |final |take.home )*(?:exams?|quizzes|quiz|tests?|assessments?|midterms?|finals?|homework|assignments?|problem sets?|worksheets?|solutions?|answers?|admin|hw\\b)|\\bquestion\\s*#?\\d+|\\b(?:exam|quiz|homework|assignment)\\s+(?:questions?|solutions?|answers?|instructions?)\\b/.test(p);if(lecture&&!bad&&!assessment)ids.add(id)}const state=root.innerText;if(changed||state!==last){quiet=0;last=state}else quiet++;if(quiet>=18&&ids.size&&!root.querySelector('[aria-busy=\"true\"]'))break;await wait(25)}return [...ids].sort()}"
+  },
+  "usage": {
+    "role": "coder",
+    "seconds": 18.675,
+    "tokens": 13318,
+    "cached": 0,
+    "output": 639,
+    "cost": null,
+    "cost_kind": "unknown"
+  },
+  "model": "gpt-6.3-astra",
+  "role": "coder"
+}

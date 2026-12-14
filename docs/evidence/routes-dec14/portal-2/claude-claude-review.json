@@ -1,0 +1,16 @@
+{
+  "digest": "88871d96787e706c79c2a5776d3f73d2adf0a76a5a098e87a690532dd3895ff6",
+  "answer": {
+    "problem": "Classification checks only the first segment for exclusions, then accepts any mention of \u201clecture\u201d. \u201cWeek 4 \u00b7 Quiz on lecture material\u201d is wrongly included, while \u201cExam strategies \u00b7 Lecture slides\u201d is wrongly excluded. Determine the document type from all preview segments: prefer explicit type labels over titles and incidental mentions."
+  },
+  "usage": {
+    "seconds": 7.626,
+    "tokens": 2972,
+    "cached": 0,
+    "output": 704,
+    "cost": 0.016107999999999997,
+    "cost_kind": "reported"
+  },
+  "model": "claude-sonnet-5-5",
+  "role": "reviewer"
+}
