@@ -1,6 +1,6 @@
 [project]
 name = "forge"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A multi-agent software development suite: plan, code, review, judge and ship work through beads."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -19,6 +19,9 @@ visual = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "src/forge/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/forge"]
 
@@ -31,6 +34,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
 markers = ["realbd: runs against the real bd CLI (slow; skipped when bd is not installed)"]

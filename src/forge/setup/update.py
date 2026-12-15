@@ -61,6 +61,11 @@ def write_stamp(cfg: Config, *, keep_installed: bool = True) -> bool:
 
 
 def _version(text: object) -> tuple[int, ...]:
+    # A final release follows every candidate for that same version.
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:rc(\d+))?", str(text))
+    if match:
+        major, minor, patch, candidate = match.groups()
+        return int(major), int(minor), int(patch), int(candidate is None), int(candidate or 0)
     return tuple(int(n) for n in re.findall(r"\d+", str(text))[:4])
 
 

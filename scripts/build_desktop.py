@@ -10,6 +10,7 @@ import json
 import os
 import plistlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src/forge"
+# Read the source being bundled even if another Forge is installed.
+VERSION = runpy.run_path(str(SRC / "__init__.py"))["__version__"]
 
 
 def run(*args: str | Path) -> None:
@@ -45,7 +48,7 @@ def update(keys: Path, seq: int, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.writestr("version.json", json.dumps(dict(sequence=seq, runtime=1)))
+        z.writestr("version.json", json.dumps(dict(version=VERSION, sequence=seq, runtime=1)))
         for p in sorted(SRC.rglob("*")):
             if p.is_file() and "__pycache__" not in p.parts and not p.name.startswith("."):
                 z.write(p, p.relative_to(SRC.parent))
@@ -79,6 +82,23 @@ def app_icon(resources: Path, work: Path) -> None:
             png = icons / f"icon_{size}x{size}{suffix}.png"
             subprocess.check_output(["sips", "-Z", str(size * scale), source, "--out", png])
     run("iconutil", "-c", "icns", icons, "-o", resources / "Forge.icns")
+
+
+def bundle_info(seq: int) -> dict[str, object]:
+    """Keep the numeric Mac version and update sequence separate from the full release."""
+    return dict(
+        CFBundleIconFile="Forge.icns",
+        CFBundleIdentifier="local.forge.desktop",
+        CFBundleName="Forge",
+        CFBundleDisplayName="Forge",
+        CFBundleExecutable="Forge",
+        CFBundlePackageType="APPL",
+        CFBundleShortVersionString=VERSION.split("rc")[0],
+        ForgeVersion=VERSION,
+        CFBundleVersion=str(seq),
+        NSHighResolutionCapable=True,
+        NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
+    )
 
 
 def build(public: Path, seq: int, feed: str) -> None:
@@ -129,18 +149,7 @@ def build(public: Path, seq: int, feed: str) -> None:
         shim.write_text('#!/bin/sh\nexec "$(dirname "$0")/python3" -I -m forge "$@"\n')
         shim.chmod(0o755)
         app_icon(resources, Path(tmp))
-        info = dict(
-            CFBundleIconFile="Forge.icns",
-            CFBundleIdentifier="local.forge.desktop",
-            CFBundleName="Forge",
-            CFBundleDisplayName="Forge",
-            CFBundleExecutable="Forge",
-            CFBundlePackageType="APPL",
-            CFBundleShortVersionString="0.1.0",
-            CFBundleVersion=str(seq),
-            NSHighResolutionCapable=True,
-            NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
-        )
+        info = bundle_info(seq)
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         run("/usr/bin/swiftc", "-O", ROOT / "scripts/Forge.swift", "-o", mac / "Forge")
         run("/usr/bin/codesign", "--force", "--sign", "-", app)

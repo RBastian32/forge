@@ -2,6 +2,8 @@
 
 Forge is a software development workspace for your desktop, browser and terminal. You write down what you want as small tasks, and forge has AI agents write the tests, write the code, review it and merge it. Independent tasks can run in parallel. A lead agent answers the team's questions from your plan, so the work keeps moving while you do something else.
 
+See the [changelog and Git versioning guide](CHANGELOG.md) for release history and instructions for checking out a specific build. Run `forge --version` to identify your installed version.
+
 ## Get started
 
 **[Download Forge for Apple silicon Macs](https://github.com/RBastian32/forge/releases/latest/download/Forge-macOS-arm64.zip)** · [Release notes and checksums](https://github.com/RBastian32/forge/releases/latest) · [Windows preview via WSL2](docs/STUDIO.md#windows-preview)
