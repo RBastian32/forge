@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from forge.discovery import iterate
 from forge.discovery.compare import code, count, names, safe, scope_line
 from forge.discovery.public import PREFIX
 from forge.records import write_json_atomic
@@ -94,6 +95,11 @@ def render(record: dict[str, Any]) -> str:
             if record.get("experiments")
             else ""
         )
+        + (
+            f" · {count(len(record['iteration']['rounds']), 'follow-up round')}"
+            if record.get("iteration")
+            else ""
+        )
         + f" · {model}",
         "",
         *([scope_line(plan), ""] if plan.get("scope") else []),
@@ -104,7 +110,7 @@ def render(record: dict[str, Any]) -> str:
         "## What I found",
         "",
     ]
-    out[-2:-2] = _asked(record) + _documents(record)
+    out[-2:-2] = iterate.story(record) + _asked(record) + _documents(record)
     shown = [f for f in analysis["findings"] if f["kind"] != "source"]
     out += [f"{n}. **{f['kind'].capitalize()}** · {f['text']}" for n, f in enumerate(shown, 1)] or [
         "Nothing was observed."
@@ -196,7 +202,13 @@ def render(record: dict[str, Any]) -> str:
 def _experiments(record: dict[str, Any]) -> list[str]:
     """Each generated experiment: what it asks, what it does, how it was to be
     judged, what was checked before it ran, and what became of it."""
-    trials = record.get("experiments") or []
+    trials = list(record.get("experiments") or [])
+    # The follow-up checks of the rounds are experiments like the others. What
+    # became of one is worked out again from its numbers, as everything else
+    # about the rounds is.
+    followed = [step["trial"] for step in (record.get("iteration") or {}).get("rounds", [])]
+    again = {id(trial): iterate.said(trial) for trial in followed}
+    trials += followed
     if not trials:
         return []
     out = [
@@ -210,8 +222,9 @@ def _experiments(record: dict[str, Any]) -> list[str]:
         "read), and only when that cell has just been shown to be closed. It is judged by a "
         "rule fixed beforehand. Each one below says whether it ran.",
     ]
+    weighed = {entry["id"]: entry for entry in record["analysis"].get("experiments") or []}
     for number, trial in enumerate(trials, 1):
-        spec, said = trial["spec"], trial["verdict"]
+        spec, said = trial["spec"], again.get(id(trial), trial["verdict"])
         out += [
             "",
             f"### {number}. {safe(spec.get('question', trial['id']), 400)}",
@@ -220,6 +233,15 @@ def _experiments(record: dict[str, Any]) -> list[str]:
             "",
             f"- Answers: “{safe(spec.get('ask', ''))}”",
         ]
+        confounds = weighed.get(trial["id"], {}).get("confounded_by")
+        if confounds:
+            # Found by the rounds: this experiment counted rows on which a
+            # recorded condition differs between the options.
+            out.append(
+                f"- Mind: {names(confounds)} differ{'s' if len(confounds) == 1 else ''} "
+                f"between the options on the rows it counted, so this is not a result about "
+                f"{code(iterate.compared(spec))} alone."
+            )
         if trial["explained"]:
             out.append(f"- What it does: {trial['explained']}")
             out.append(
@@ -530,7 +552,10 @@ def handoff(record: dict[str, Any]) -> dict[str, Any]:
         )
     if record.get("public"):
         avoid.append("A fetched page as an authority: each is a lead that nobody has checked.")
+    avoid += analysis.get("iteration", {}).get("do_not_claim", [])
+    looped = {"iteration": iterate.handoff(record)} if record.get("iteration") else {}
     return {
+        **looped,
         "approach": {"id": pick["id"], "name": pick["name"], "basis": advice["text"]}
         if pick
         else None,

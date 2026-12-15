@@ -35,6 +35,9 @@ from typing import Any
 from forge.discovery.words import stem, terms
 
 LANGUAGE = "forge-experiment/1"
+# The same language with two steps that keep rows (``within``, ``among``). Only
+# a follow-up check is drafted in it (``iterate``): the first pass never is.
+RESTRICTED = "forge-experiment/2"
 MAX_DRAFTS = 3
 DRAFT_SECONDS = 2.0
 
@@ -387,12 +390,10 @@ def _blocked(
     return [_per_block(asks, best[1], prior, "per-block")]
 
 
-def _per_block(
-    asks: list[str], got: dict[str, str], prior: list[dict[str, Any]], ident: str
-) -> dict[str, Any]:
-    stems = set(terms(got["by"])) | set(terms(got["outcome"]))
-    # The sentence that asks for a choice, and names most of what is compared.
-    ask = max(
+def sentence(asks: list[str], by: str, outcome: str) -> str:
+    """The sentence that asks for a choice, and names most of what is compared."""
+    stems = set(terms(by)) | set(terms(outcome))
+    return max(
         asks,
         key=lambda a: (
             bool(set(terms(a)) & stems),
@@ -400,6 +401,12 @@ def _per_block(
             len(set(terms(a)) & stems),
         ),
     )
+
+
+def _per_block(
+    asks: list[str], got: dict[str, str], prior: list[dict[str, Any]], ident: str
+) -> dict[str, Any]:
+    ask = sentence(asks, got["by"], got["outcome"])
     # What the rows said, when a probe has compared them: that is the prediction to test.
     seen = [
         m
@@ -467,6 +474,14 @@ def draft(
     return results
 
 
+def _plain(text: Any) -> str:
+    """A cell's value as one line that cannot be read as markup."""
+    line = " ".join(
+        "".join(c if c.isalnum() or c in " .,:;_-+/%()'#&=@" else "·" for c in str(text)).split()
+    )
+    return line[:80]
+
+
 def explain(spec: dict[str, Any]) -> str:
     """The experiment in plain words, for a person who will not read the steps."""
     unit = spec["unit"]
@@ -485,6 +500,19 @@ def explain(spec: dict[str, Any]) -> str:
             )
         elif step["op"] == "label":
             parts.append(f"For each `{unit}`, take its `{step['column']}` from `{step['file']}`.")
+        elif step["op"] == "within":
+            parts.append(
+                f"Keep only the rows of `{step['file']}` where `{step['column']}` is between "
+                f"{step['low']:g} and {step['high']:g}."
+            )
+        elif step["op"] == "among":
+            values = ", ".join(f"`{_plain(value)}`" for value in step["values"][:6])
+            if len(step["values"]) > 6:
+                values += f" and {len(step['values']) - 6} more"
+            parts.append(
+                f"Keep only the rows of `{step['file']}` where `{step['column']}` is one of "
+                f"{values}."
+            )
         elif step["op"] == "relate":
             parts.append(
                 "Then ask whether the two go together: when one is higher, is the other mostly "

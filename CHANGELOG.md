@@ -4,6 +4,14 @@ Forge uses Git tags for source releases. Run `forge --version` to check an insta
 
 ## Unreleased
 
+## v0.2.0-rc.2 (2026-12-15)
+
+The Python package and CLI report `0.2.0rc2`. This candidate adds Phase 6 iterative discovery.
+
+- `forge investigate --iterate` goes on after the first pass. For a comparison that is still open it designs a follow-up check from what was observed, has the validator recompute it, runs it in the same closed cell and records what changed. It stops on sufficient evidence, missing data, no meaningful new experiment, a failed safety check or its budget (`--max-rounds`, `--iterate-seconds`, and what is left of `--max-checks`). Off unless asked for. See [Investigating a goal](docs/DISCOVERY_GOALS.md).
+- Follow-ups keep whole sessions when matching conditions. If a fair comparison is impossible, the report explains what evidence is missing. Experiments require verified isolation on macOS.
+- The planning handoff records what changed, where the conclusion applies and why the investigation stopped. Existing single-pass investigations remain the default.
+
 ## v0.2.0-rc.1 (2026-12-15)
 
 This release candidate is for testing the Discovery workflow. The Python package and CLI report `0.2.0rc1`.
@@ -39,6 +47,6 @@ uv run --locked forge --version
 1. Set `__version__` in `src/forge/__init__.py` to the Python version, for example `0.2.0rc2` or `0.2.0`. The package, CLI and Mac builder read it from there. The desktop update sequence remains independent.
 2. Run `uv lock` and move the relevant notes from Unreleased to a dated heading matching the Git tag.
 3. Run `uv run --locked python -m pytest` and `uv build --wheel`. Commit the reviewed release files and check `git status`.
-4. Create a local annotated tag on the release commit. For example, for the second candidate use `git tag -a v0.2.0-rc.2 -m "Forge 0.2.0 release candidate 2"`. Confirm it with `git describe --tags --exact-match`.
+4. Create a local annotated tag on the release commit. For example, for a future third candidate use `git tag -a v0.2.0-rc.3 -m "Forge 0.2.0 release candidate 3"`. Confirm it with `git describe --tags --exact-match`.
 
 Publishing a tag, making a GitHub release and distributing a Mac app are separate actions. A local tag is visible only in this repository and its worktrees.

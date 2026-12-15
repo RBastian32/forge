@@ -43,6 +43,7 @@ from forge.discovery import (
     research,
     triage,
 )
+from forge.discovery import iterate as rounds
 from forge.discovery import plan as planning
 from forge.records import now_iso
 
@@ -104,6 +105,9 @@ def investigate(
     web_limits: dict[str, Any] | None = None,
     transport: public.Send | None = None,
     experiments: bool = True,
+    iterate: bool = False,
+    max_rounds: int = rounds.ROUNDS,
+    iterate_seconds: float = rounds.SECONDS,
 ) -> Outcome:
     """Investigate ``problem`` and save a report under ``out``.
 
@@ -125,10 +129,26 @@ def investigate(
     closed, and judged by a rule fixed before they ran. Where the cell cannot
     be verified they are shown and not run. ``experiments=False`` leaves the
     step out.
+
+    ``iterate=True`` goes on after that first pass (``iterate``): for a
+    comparison that is still open it designs a follow-up check from what was
+    observed, has it validated, runs it in the same cell, and records what
+    changed, for at most ``max_rounds`` rounds that share ``iterate_seconds``
+    and what the first pass left of ``max_checks``. Without it nothing here is
+    different from one pass.
     """
     tell = say or (lambda line: None)
     if wrong := limits_problem(max_checks, time_limit):
         return Outcome("refused", wrong)
+    if iterate:
+        if wrong := rounds.limits_problem(max_rounds, iterate_seconds):
+            return Outcome("refused", wrong)
+        if not experiments:
+            return Outcome(
+                "refused",
+                "Iteration designs and runs follow-up experiments, so it cannot be combined "
+                "with --no-experiment.",
+            )
     bounds = dict(web_limits or {})
     queries: list[str] = []
     if web not in ("", "preview", "public"):
@@ -317,6 +337,12 @@ def investigate(
     except experiment.SampleError as exc:
         return Outcome("refused", str(exc))
     trials: list[dict[str, Any]] = []
+    iteration: dict[str, Any] | None = None
+    if iterate:
+        iteration = rounds.idle(
+            "There are no tables that a follow-up check could compare options in, so the "
+            "first pass is all there is."
+        )
     if experiments and sample is not None and snapshot and not compare.listing(checks):
         try:
             files = experiment.snapshot(sample)
@@ -329,8 +355,29 @@ def investigate(
                 trials = lab.run(found.asks, files, prior, say=tell)
             except recipe.DraftLimit as exc:
                 return Outcome("refused", str(exc))
+            if iterate:
+                # One limit on work for the whole investigation: the rounds
+                # draw on what the table checks and the experiments left.
+                spent = sum(1 for r in rows if r.get("ran")) + len(trials)
+                iteration = rounds.run(
+                    found.asks,
+                    files,
+                    checks,
+                    rows,
+                    trials,
+                    rounds=max_rounds,
+                    seconds=iterate_seconds,
+                    checks_left=max(0, max_checks - spent),
+                    max_checks=max_checks,
+                    say=tell,
+                )
     context["experiments"] = trials
+    if iteration is not None:
+        context["iteration"] = iteration
     analysis = compare.analyse(checked, checks, rows, context)
+    for change in analysis["changed"]:
+        if change["kind"] == "iteration":
+            tell(f"    → changes the plan: {change['text']}")
     for change in analysis["changed"]:
         if change["kind"] == "course":
             tell(f"    → changes the plan: {change['text']}")
@@ -355,6 +402,8 @@ def investigate(
         "experiments": trials,
         "analysis": analysis,
     }
+    if iteration is not None:
+        record["iteration"] = iteration
     record["handoff"] = report.handoff(record)
     text = report.render(record)
     path = report.save(out, record, text)

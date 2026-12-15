@@ -741,7 +741,12 @@ what {human} is asked to do first. Hold only the tasks that depend on `unsupport
 `next_check`. Say plainly what a document says and what was observed: they are not the same. \
 `experiments` lists the experiments forge generated and ran in a closed cell: build only on one \
 whose state is `supported`, call it an association and not a cause, and treat every other state \
-(inconclusive, withheld, nothing shown, not run) as not known.
+(inconclusive, withheld, nothing shown, not run) as not known. When a table check found that \
+something else differs between the options, add `--iterate`: forge then designs, validates and \
+runs follow-up checks itself, and the handoff gains `iteration`. In it, `decisions` says for each \
+question which option to prefer, if any, and `scope` the rows that holds for: plan nothing \
+that needs it to hold outside them. `stop` says why forge went no further, and `needs` what \
+{human} has to record before it can: those are what to ask for, not something to work around.
 - You cannot search the web, and you never send anything out. If documents are missing, run the \
 same command with `--research preview`: it sends nothing and prints the search queries a public \
 search would send. Show them to {human}. Only {human} can send them (`--research public`, in \

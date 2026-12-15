@@ -29,6 +29,17 @@ or takes an expression.
                        factor that moved with it cannot be told apart from
                        whatever else changed meanwhile
 
+    forge-experiment/2
+
+    The same, with two more steps that keep rows of a table and do nothing
+    else. They go with a comparison of options: what is compared is then only
+    the rows that every option can be compared in.
+
+              within   keep the rows in which a column of numbers lies between
+                       two bounds (both included)
+              among    keep the rows in which a column has one of the listed
+                       values
+
 It measures and reports numbers. It does not judge them: the rule for that was
 fixed in the experiment before it ran, and is applied outside (``lab``).
 """
@@ -47,6 +58,11 @@ Table = tuple[list[str], list[list[str]]]
 Samples = list[tuple[float, float]]
 
 LANGUAGE = "forge-experiment/1"
+RESTRICTED = "forge-experiment/2"
+LANGUAGES = (LANGUAGE, RESTRICTED)
+KEEPS = ("within", "among")
+MAX_KEEPS = 3
+MAX_VALUES = 40
 MAX_ROWS = 20000
 MAX_COLUMNS = 60
 MAX_UNITS = 500
@@ -169,8 +185,50 @@ def shape(samples: Samples, threshold: float, measure: str) -> float | None:
     return median(values) if values else None
 
 
-def step_feature(folder: str, unit: str, step: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def keeping(
+    header: list[str], rows: list[list[str]], name: str, keeps: list[dict[str, Any]]
+) -> list[list[str]]:
+    """The rows of table ``name`` that every restriction on it keeps. A
+    restricted comparison counts only rows that have an option and a number to
+    judge by (``usable``, added by ``analyse``): its units and its population
+    are then the same rows."""
+    for step in keeps:
+        if step["file"] != name:
+            continue
+        if step["op"] == "usable":
+            option = column(header, step["option"], name)
+            judged = column(header, step["outcome"], name)
+            rows = [row for row in rows if row[option] and number(row[judged]) is not None]
+            continue
+        index = column(header, step["column"], name)
+        if step["op"] == "within":
+            low, high = step["low"], step["high"]
+            for bound in (low, high):
+                if isinstance(bound, bool) or not isinstance(bound, int | float):
+                    raise Problem("a range is two numbers")
+                if not math.isfinite(bound):
+                    raise Problem("a range is two numbers")
+            rows = [
+                row for row in rows if (v := number(row[index])) is not None and low <= v <= high
+            ]
+        else:
+            values = step["values"]
+            if (
+                not isinstance(values, list)
+                or not 1 <= len(values) <= MAX_VALUES
+                or not all(isinstance(value, str) and value for value in values)
+            ):
+                raise Problem("the values to keep are a short list of texts")
+            allowed = set(values)
+            rows = [row for row in rows if row[index] in allowed]
+    return rows
+
+
+def step_feature(
+    folder: str, unit: str, step: dict[str, Any], keeps: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
     header, rows = load(folder, step["file"])
+    rows = keeping(header, rows, step["file"], keeps)
     along = column(header, step["along"], step["file"])
     signal = column(header, step["signal"], step["file"])
     if step["measure"] not in MEASURES:
@@ -210,8 +268,11 @@ def step_feature(folder: str, unit: str, step: dict[str, Any]) -> tuple[dict[str
     return values, listed
 
 
-def step_value(folder: str, unit: str, step: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def step_value(
+    folder: str, unit: str, step: dict[str, Any], keeps: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
     header, rows = load(folder, step["file"])
+    rows = keeping(header, rows, step["file"], keeps)
     index = column(header, step["column"], step["file"])
     reduce = step.get("reduce", "median")
     if reduce not in REDUCES:
@@ -234,8 +295,11 @@ def step_value(folder: str, unit: str, step: dict[str, Any]) -> tuple[dict[str, 
     return values, list(units)
 
 
-def step_label(folder: str, unit: str, step: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def step_label(
+    folder: str, unit: str, step: dict[str, Any], keeps: list[dict[str, Any]]
+) -> tuple[dict[str, Any], list[str]]:
     header, rows = load(folder, step["file"])
+    rows = keeping(header, rows, step["file"], keeps)
     index = column(header, step["column"], step["file"])
     values = {}
     units = grouped(header, rows, unit, step["file"])
@@ -415,8 +479,28 @@ def spread(values: list[float]) -> dict[str, float]:
 def analyse(spec: dict[str, Any], folder: str) -> dict[str, Any]:
     unit = spec["unit"]
     steps = spec["steps"]
-    if not isinstance(steps, list) or not 2 <= len(steps) <= MAX_STEPS:
+    if not isinstance(steps, list) or not steps:
         raise Problem(f"an experiment has two to {MAX_STEPS} steps")
+    # Only the second language keeps rows. In the first there is no such step.
+    keeps = [step for step in steps[:-1] if step["op"] in KEEPS]
+    if keeps and (spec.get("language") != RESTRICTED or len(keeps) > MAX_KEEPS):
+        raise Problem("no such step")
+    if not 2 <= len(steps) - len(keeps) <= MAX_STEPS:
+        raise Problem(f"an experiment has two to {MAX_STEPS} steps")
+    if keeps:
+        labels = [step for step in steps if step["op"] == "label"]
+        judged = [step for step in steps if step["op"] == "value"]
+        if len(labels) != 1 or len(judged) != 1 or labels[0]["file"] != judged[0]["file"]:
+            raise Problem("rows are kept in the one table that is compared")
+        usable = {
+            "op": "usable",
+            "file": labels[0]["file"],
+            "option": labels[0]["column"],
+            "outcome": judged[0]["column"],
+        }
+    if keeps and steps[-1]["op"] != "compare":
+        raise Problem("rows are kept for a comparison of options, and for nothing else")
+    kept = [usable, *keeps] if keeps else []
     shuffles = int(spec["decide"]["shuffles"])
     seed = int(spec["decide"]["seed"])
     if not 1 <= shuffles <= MAX_SHUFFLES:
@@ -426,12 +510,14 @@ def analyse(spec: dict[str, Any], folder: str) -> dict[str, Any]:
     recorded: list[str] | None = None
     timed = False
     for step in steps[:-1]:
+        if step["op"] in KEEPS:
+            continue
         if step["op"] == "feature":
-            values, order = step_feature(folder, unit, step)
+            values, order = step_feature(folder, unit, step, kept)
         elif step["op"] == "value":
-            values, order = step_value(folder, unit, step)
+            values, order = step_value(folder, unit, step, kept)
         elif step["op"] == "label":
-            values, order = step_label(folder, unit, step)
+            values, order = step_label(folder, unit, step, kept)
         else:
             raise Problem("no such step")
         held[step["as"]] = values
@@ -480,6 +566,8 @@ def analyse(spec: dict[str, Any], folder: str) -> dict[str, Any]:
             "order": {"effect": None, "chance": 1.0},
         },
     }
+    if keeps:
+        measure["population"] = population(folder, steps, keeps, str(spec["unit"]))
     if len(units) < 3:
         return measure
     controls = measure["controls"]
@@ -515,11 +603,43 @@ def analyse(spec: dict[str, Any], folder: str) -> dict[str, Any]:
     return measure
 
 
+def population(
+    folder: str, steps: list[dict[str, Any]], keeps: list[dict[str, Any]], unit: str
+) -> dict[str, Any]:
+    """Which rows were compared: of the rows that have an option and a number
+    to judge by, how many the restrictions kept and a unit counted (a row that
+    names no unit is in none), and what the restrictions were."""
+    label = next(step for step in steps if step["op"] == "label")
+    value = next(step for step in steps if step["op"] == "value")
+    name = label["file"]
+    if value["file"] != name or any(step["file"] != name for step in keeps):
+        raise Problem("rows are kept in the one table that is compared")
+    header, rows = load(folder, name)
+    option = column(header, label["column"], name)
+    judged = column(header, value["column"], name)
+    usable = [row for row in rows if row[option] and number(row[judged]) is not None]
+    where: list[dict[str, Any]] = []
+    for step in keeps:
+        if step["op"] == "within":
+            where.append({"column": step["column"], "low": step["low"], "high": step["high"]})
+        else:
+            where.append({"column": step["column"], "values": list(step["values"])})
+    counted = keeping(header, usable, name, keeps)
+    if unit in header:
+        counted = [row for row in counted if row[header.index(unit)]]
+    return {
+        "file": name,
+        "rows": len(usable),
+        "kept": len(counted),
+        "where": where,
+    }
+
+
 def main(argv: list[str]) -> int:
     try:
         spec = json.loads(sys.stdin.read())
-        if not isinstance(spec, dict) or spec.get("language") != LANGUAGE:
-            raise Problem("not an experiment in " + LANGUAGE)
+        if not isinstance(spec, dict) or spec.get("language") not in LANGUAGES:
+            raise Problem("not an experiment in " + " or ".join(LANGUAGES))
         result: dict[str, Any] = {"measure": analyse(spec, argv[1])}
     except Problem as exc:
         result = {"problem": str(exc)[:300]}

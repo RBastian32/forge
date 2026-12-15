@@ -457,7 +457,7 @@ def analyse(plan: Row, checks: list[Row], rows: list[Row], context: Row | None =
         )
         beliefs.append({**belief, "status": status, "checks": tested})
     advice = _advice(ways, len(known))
-    return {
+    listed = {
         "known": known,
         "alternatives": [{k: v for k, v in w.items() if k != "open"} for w in ways],
         "assumptions": beliefs,
@@ -471,3 +471,11 @@ def analyse(plan: Row, checks: list[Row], rows: list[Row], context: Row | None =
         "unknowns": _unknowns(plan, checks, by, ways, clashes, beliefs),
         "next_check": _next(checks, rows, ways, clashes),
     }
+    iteration = (context or {}).get("iteration")
+    if iteration:
+        # Iteration was asked for, and a plan that lists items compares no
+        # options: the rounds had nothing to work on, and the record says so.
+        from forge.discovery import iterate
+
+        listed["iteration"] = iterate.unused(iteration)
+    return listed

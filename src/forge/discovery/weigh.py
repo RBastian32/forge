@@ -761,4 +761,11 @@ def analyse(plan: Row, checks: list[Row], rows: list[Row], context: Row | None =
         from forge.discovery import lab
 
         lab.revise(analysis, context["experiments"])
+    if context.get("iteration"):
+        # And then against the follow-up rounds, when iteration was asked for.
+        from forge.discovery import iterate
+
+        iterate.apply(
+            analysis, checks, rows, context.get("experiments") or [], context["iteration"]
+        )
     return analysis

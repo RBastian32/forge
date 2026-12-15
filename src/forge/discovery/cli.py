@@ -5,6 +5,8 @@
     forge investigate "<what you want>" --research preview      the queries it would send
     forge investigate "<what you want>" --research public --topic "<public words>"
     forge investigate "<what you want>" --replay DIR   a recorded public search, offline
+    forge investigate "<what you want>" --sample DIR --iterate   go on after the first pass:
+                                                       design, validate and run follow-up checks
     forge investigate "<what you want>"                is a look needed at all?
     forge investigate --plan FILE [--sample DIR]       run a written investigation
     forge investigate "<what you want>" --ask          have the lead draft the plan
@@ -57,12 +59,17 @@ def _result(done: Any) -> Result:
             handoff=done.record["handoff"],
             public=done.record.get("public"),
         )
+        if done.record.get("iteration"):
+            data.update(
+                rounds=len(done.record["iteration"]["rounds"]),
+                stop=done.record["iteration"]["stop"]["reason"],
+            )
     return Result(True, done.message, data=data)
 
 
 def cmd_investigate(args: argparse.Namespace) -> Result:
     from forge import cli, discovery
-    from forge.discovery import experiment, report
+    from forge.discovery import experiment, iterate, report
     from forge.discovery import plan as planning
 
     ctx = cli._ctx(args)
@@ -91,6 +98,25 @@ def cmd_investigate(args: argparse.Namespace) -> Result:
     if wrong := discovery.limits_problem(args.max_checks, args.time_limit):
         # Before anything else: a run that cannot happen must not cost a session.
         return Result.fail(wrong, 2)
+    if not args.iterate and (args.max_rounds is not None or args.iterate_seconds is not None):
+        raise cli.UsageError("--max-rounds and --iterate-seconds go with --iterate.")
+    max_rounds: int = iterate.ROUNDS if args.max_rounds is None else args.max_rounds
+    iterate_seconds: float = (
+        iterate.SECONDS if args.iterate_seconds is None else args.iterate_seconds
+    )
+    if args.iterate:
+        if wrong := iterate.limits_problem(max_rounds, iterate_seconds):
+            return Result.fail(wrong, 2)
+        if args.no_experiment:
+            raise cli.UsageError(
+                "--iterate designs and runs follow-up experiments: it does not go with "
+                "--no-experiment."
+            )
+        if args.what in ACTIONS:
+            raise cli.UsageError(
+                "--iterate goes with a request and a sample, not with "
+                f"`forge investigate {args.what}`."
+            )
     if args.what == "list":
         rows = report.listing(out)
         lines = [
@@ -182,6 +208,9 @@ def cmd_investigate(args: argparse.Namespace) -> Result:
         replay=Path(args.replay) if args.replay else None,
         web_limits=web_limits,
         experiments=not args.no_experiment,
+        iterate=bool(args.iterate),
+        max_rounds=max_rounds,
+        iterate_seconds=iterate_seconds,
         **limits,
     )
     result = _result(done)
@@ -238,6 +267,21 @@ def register(add: Any) -> None:
         "--no-experiment",
         action="store_true",
         help="do not generate experiments for what the table checks cannot answer",
+    )
+    p.add_argument(
+        "--iterate",
+        action="store_true",
+        help="after the first pass, design, validate and run follow-up checks for what it left "
+        "open, and record what each one changed (off unless given)",
+    )
+    p.add_argument(
+        "--max-rounds", type=int, metavar="N", help="with --iterate: rounds, default 3, most 6"
+    )
+    p.add_argument(
+        "--iterate-seconds",
+        type=float,
+        metavar="S",
+        help="with --iterate: seconds for all rounds together, default 60, most 300",
     )
     p.add_argument("--plan", metavar="FILE", help="a written investigation plan (- for stdin)")
     p.add_argument("--ask", action="store_true", help="have the lead draft the plan (up to $1)")

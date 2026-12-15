@@ -246,45 +246,74 @@ def run(
     """Draft, vet, confine, run and judge. Always returns every experiment that
     was drafted, with what became of it."""
     tell = say or (lambda line: None)
-    trials: list[Row] = []
-    for spec in recipe.draft(asks, files, prior):
-        trial: Row = {
-            "id": spec.get("id", ""),
-            "spec": spec,
-            "explained": "",
-            "rule": "",
-            "problems": vet.check(spec, asks, files),
-            "status": "",
-            "detail": "",
-            "isolation": None,
-            "measure": None,
-            "seconds": 0.0,
-            "fingerprint": experiment._digest(files),
-        }
-        tell(f"Experiment {code(trial['id'])}: {safe(spec.get('question', ''))}")
-        if trial["problems"]:
-            trial.update(status="invalid", detail="; ".join(trial["problems"])[:600])
-            tell(f"    refused by the validator: {safe(trial['detail'])}")
+    return [
+        attempt(spec, asks, files, time_limit, tell) for spec in recipe.draft(asks, files, prior)
+    ]
+
+
+OUT_OF_TIME = "the time shared with the other checks ran out before it could be run"
+
+
+def attempt(
+    spec: Row,
+    asks: list[str],
+    files: dict[str, bytes],
+    time_limit: float,
+    tell: Callable[[str], None],
+    left: Callable[[], float] | None = None,
+) -> Row:
+    """One drafted experiment through the validator, the proof of the cell and
+    the run, with its verdict. Nothing runs that the validator refused, and
+    nothing runs in a cell that was not just shown to be closed.
+
+    ``left`` says how many seconds remain of a limit shared with other work. It
+    is asked after each stage: when none remain the experiment is not executed,
+    and the run itself gets no more than what remains."""
+    trial: Row = {
+        "id": spec.get("id", ""),
+        "spec": spec,
+        "explained": "",
+        "rule": "",
+        "problems": vet.check(spec, asks, files),
+        "status": "",
+        "detail": "",
+        "isolation": None,
+        "measure": None,
+        "seconds": 0.0,
+        "fingerprint": experiment._digest(files),
+    }
+    tell(f"Experiment {code(trial['id'])}: {safe(spec.get('question', ''))}")
+    if trial["problems"]:
+        trial.update(status="invalid", detail="; ".join(trial["problems"])[:600])
+        tell(f"    refused by the validator: {safe(trial['detail'])}")
+    else:
+        trial["explained"], trial["rule"] = recipe.explain(spec), recipe.rule(spec)
+        # The walls are tested before every run, not once for all of them.
+        proof: Row | None = None
+        closed = ""
+        spent = left is not None and left() <= 0
+        try:
+            proof = None if spent else cell.verify()
+        except cell.Unenforced as exc:
+            closed = str(exc)
+        if spent:
+            trial.update(status="timeout", detail=OUT_OF_TIME)
+            tell(f"    not run: {OUT_OF_TIME}")
+        elif proof is None:
+            trial.update(status="blocked", detail=closed)
+            tell(f"    not run: the cell could not be verified ({safe(closed)})")
         else:
-            trial["explained"], trial["rule"] = recipe.explain(spec), recipe.rule(spec)
-            # The walls are tested before every run, not once for all of them.
-            proof: Row | None = None
-            closed = ""
-            try:
-                proof = cell.verify()
-            except cell.Unenforced as exc:
-                closed = str(exc)
-            if proof is None:
-                trial.update(status="blocked", detail=closed)
-                tell(f"    not run: the cell could not be verified ({safe(closed)})")
+            trial["isolation"] = proof
+            remaining = time_limit if left is None else min(time_limit, left())
+            if remaining <= 0:
+                trial.update(status="timeout", detail=OUT_OF_TIME)
+                tell(f"    not run: {OUT_OF_TIME}")
             else:
-                trial["isolation"] = proof
-                _execute(trial, files, time_limit)
-        trial["verdict"] = verdict(spec, trial["status"], trial["measure"], trial["detail"])
-        if trial["status"] == "observed":
-            tell(f"    {trial['verdict']['state'].replace('_', ' ')}: {trial['verdict']['text']}")
-        trials.append(trial)
-    return trials
+                _execute(trial, files, remaining)
+    trial["verdict"] = verdict(spec, trial["status"], trial["measure"], trial["detail"])
+    if trial["status"] == "observed":
+        tell(f"    {trial['verdict']['state'].replace('_', ' ')}: {trial['verdict']['text']}")
+    return trial
 
 
 def _execute(trial: Row, files: dict[str, bytes], time_limit: float) -> None:
