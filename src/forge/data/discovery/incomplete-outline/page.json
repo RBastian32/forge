@@ -1,0 +1,32 @@
+{
+  "after_ms": 30,
+  "children": [
+    {
+      "folder": "Unit A",
+      "children": [
+        {
+          "file": "notes-a"
+        },
+        {
+          "folder": "Labs",
+          "children": [
+            {
+              "file": "lab-a1"
+            },
+            {
+              "file": "lab-a2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "folder": "Unit B",
+      "children": [
+        {
+          "file": "notes-b"
+        }
+      ]
+    }
+  ]
+}

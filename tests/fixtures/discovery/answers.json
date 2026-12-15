@@ -1,0 +1,32 @@
+{
+  "nested-portal": {
+    "items": [
+      "lecture-01",
+      "lecture-02",
+      "reading-01"
+    ],
+    "recommend": "outline",
+    "ruled_out": [],
+    "refuted": [
+      "first-view-complete",
+      "waiting-reveals"
+    ]
+  },
+  "incomplete-outline": {
+    "items": [
+      "lab-a1",
+      "lab-a2",
+      "notes-a",
+      "notes-b"
+    ],
+    "recommend": "page",
+    "ruled_out": [
+      "outline"
+    ],
+    "refuted": [
+      "first-view-complete",
+      "outline-complete",
+      "waiting-reveals"
+    ]
+  }
+}

@@ -415,6 +415,9 @@ def register(add: Any) -> None:
     service.register(add)
     skillcli.register(add)
     from forge import control, flaky, inbox, lessons, showbead, speccheck, spend, visual
+    from forge.discovery import cli as discovery_cli
+
+    discovery_cli.register(add)  # "investigate"
 
     flaky.register(add)
     speccheck.register(add)  # "assign" and "spec"

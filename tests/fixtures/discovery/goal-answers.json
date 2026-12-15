@@ -1,0 +1,36 @@
+{
+  "goals": {
+    "race": "Build a personal race engineer for Le Mans Ultimate. Track my lap times, setups and telemetry. Talk me through a stint with timely advice about my line, braking point, brake application and release. Between stints, virtually compare setup changes for my driving style, explain which one is worth trying, and let me drive it to see if I actually get faster. Learn from those results. Show me what you measured, what you predicted and what you still need to find out.",
+    "bakery": "Can I predict which loaves will sell out before noon using my bakery's past receipts and weather?"
+  },
+  "cases": {
+    "race-same-fuel": {
+      "goal": "race", "docs": "race/docs", "sample": "race/same-fuel",
+      "recommend": "as-recorded", "lower": "B", "ruled_out": [],
+      "refuted": [], "disagree": true,
+      "source_refuted": ["lmu-pitwall-readme.md"], "source_supported": ["rf2-shared-memory-readme.md"],
+      "unsupported": ["Learn from those results", "Show me what you measured, what you predicted and what you still need to find out"]
+    },
+    "race-same-fuel-reversed": {
+      "goal": "race", "docs": "race/docs", "sample": "race/same-fuel-reversed",
+      "recommend": "as-recorded", "lower": "A", "ruled_out": [],
+      "refuted": [], "disagree": true,
+      "source_refuted": ["lmu-pitwall-readme.md"], "source_supported": ["rf2-shared-memory-readme.md"],
+      "unsupported": ["Learn from those results", "Show me what you measured, what you predicted and what you still need to find out"]
+    },
+    "race-less-fuel": {
+      "goal": "race", "docs": "race/docs", "sample": "race/less-fuel",
+      "recommend": "matched-rows", "lower": "A", "ruled_out": ["as-recorded"],
+      "refuted": ["same-conditions"], "disagree": true,
+      "source_refuted": ["lmu-pitwall-readme.md"], "source_supported": ["rf2-shared-memory-readme.md"],
+      "unsupported": ["Learn from those results", "Show me what you measured, what you predicted and what you still need to find out"]
+    },
+    "bakery": {
+      "goal": "bakery", "docs": "bakery/docs", "sample": "bakery/sample",
+      "recommend": null, "lower": null, "ruled_out": [],
+      "refuted": [], "disagree": false,
+      "source_refuted": [], "source_supported": [],
+      "unsupported": [], "missing": ["weather", "noon"]
+    }
+  }
+}

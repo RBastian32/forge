@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "id": "notes-a",
+      "path": "Unit A"
+    },
+    {
+      "id": "lab-a1",
+      "path": "Unit A/Labs"
+    },
+    {
+      "id": "notes-b",
+      "path": "Unit B"
+    }
+  ]
+}

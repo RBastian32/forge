@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "id": "lecture-01",
+      "path": "Week 1"
+    },
+    {
+      "id": "lecture-02",
+      "path": "Week 1"
+    },
+    {
+      "id": "reading-01",
+      "path": "Week 1/Readings"
+    }
+  ]
+}

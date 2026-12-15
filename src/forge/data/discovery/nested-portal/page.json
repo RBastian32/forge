@@ -1,0 +1,24 @@
+{
+  "after_ms": 30,
+  "children": [
+    {
+      "folder": "Week 1",
+      "children": [
+        {
+          "file": "lecture-01"
+        },
+        {
+          "file": "lecture-02"
+        },
+        {
+          "folder": "Readings",
+          "children": [
+            {
+              "file": "reading-01"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
