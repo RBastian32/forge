@@ -29,6 +29,8 @@ Already downloaded the source ZIP? Unzip it, open Terminal in the folder contain
 
 If the shell cannot find `forge`, run `uv tool update-shell`, reopen Terminal and try `forge app` again. Leave the terminal running while you work. The default local address is [http://127.0.0.1:8765](http://127.0.0.1:8765). Press Control-C to stop the server.
 
+With the current source build, open a project and choose **Feedback** to record results and review a [local feedback report](docs/FEEDBACK.md). Feedback is off by default. You choose whether to share the totals.
+
 ### Update an existing install
 
 For a Git checkout, stop Forge and run these commands in the checkout.

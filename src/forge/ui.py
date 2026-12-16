@@ -37,6 +37,7 @@ from forge import (
     adaptive,
     describe,
     engines,
+    feedback,
     findings,
     forecast,
     gitops,
@@ -938,6 +939,8 @@ def _decided(project: Project, result: Result) -> Result:
 
 def act(project: Project, action: str, body: dict[str, Any]) -> Result:
     """One change asked for from the page."""
+    if action == "feedback":
+        return feedback.action(project, body)
     if action == "chat":
         return Chat(project).send(str(body.get("text") or ""))
     if action == "chat-clear":
@@ -987,6 +990,7 @@ def page() -> str:
         "create.js",
         "workbench.js",
         "product.js",
+        "feedback.js",
         "create.css",
     ):
         html = html.replace(f"/* {name} */", assets.joinpath(name).read_text())
@@ -1262,6 +1266,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(200, {"empty": True, "app": hub.about(None), "now": time.time()})
                 return
             data = snapshot(project, usage=hub.meter(project))
+            data["feedback_scope"] = feedback.scope(project)
             data["key"] = key or hub.default()
             data["app"] = hub.about(project)
             self._json(200, data)
@@ -1328,6 +1333,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result = self.hub.restart()
             elif project is None:
                 result = Result.fail("There is no project yet. Create one first.", 2)
+            elif action == "feedback":
+                if (body.get("verb") == "status" or body.get("scope")) and any(
+                    row["key"] == body.get("project") and row["path"] == str(project.cfg.primary)
+                    for row in self.hub.projects()
+                ):
+                    result = act(project, action, body)
+                else:
+                    result = Result.fail("Reopen the project before using Feedback.", 2)
             elif action in ("preview", "studio", "workbench"):
                 key = body.get("project", "")
                 if key and not any(
